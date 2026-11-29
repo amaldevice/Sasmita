@@ -1,0 +1,78 @@
+# Configuration
+
+Sasmita keeps provider profiles in SQLite and credentials in the macOS Keychain. An optional JSON file can **seed** profiles and model lists at startup; it never overwrites a profile you have edited in Settings.
+
+## Config file location
+
+The first existing file wins:
+
+1. `$SASMITA_CONFIG`
+2. `<current directory>/.sasmita/config.json`
+3. `~/Library/Application Support/Sasmita/config.json` (next to `sasmita.db`)
+
+An app launched from Finder usually has an unpredictable working directory, so use the app config directory or set `SASMITA_CONFIG` explicitly. A project-local file is useful when you launch the app from a terminal inside that project.
+
+## Format
+
+```json
+{
+  "providers": {
+    "orvix": {
+      "name": "Orvix",
+      "kind": "openai-compatible",
+      "baseUrl": "https://api.orvix.id/v1",
+      "secretRef": "orvix",
+      "apiKeyEnv": "ORVIX_API_KEY",
+      "models": [
+        { "id": "orvix/auto", "supportsTools": true },
+        { "id": "orvix/claude-sonnet-5", "contextWindow": 200000 }
+      ]
+    }
+  }
+}
+```
+
+Fields:
+
+| Field | Meaning |
+|---|---|
+| `name` | Display name; defaults to the provider ID. |
+| `kind` | `openai-compatible` (default) or `anthropic-compatible`. |
+| `baseUrl` | Endpoint root, with or without `/v1`. Both resolve to the same `/chat/completions`, `/messages`, and `/models` paths. |
+| `secretRef` | Keychain account name. Only this reference is stored in SQLite. |
+| `apiKeyEnv` | Optional environment variable whose value is copied into the Keychain at startup. Useful when launching from a terminal. |
+| `models` | Model IDs and optional capabilities. Missing capabilities stay unknown. |
+
+A raw `apiKey` field in the file is rejected.
+
+## Putting a key in the Keychain
+
+Use the same account as `secretRef`:
+
+```sh
+security add-generic-password -a orvix -s Sasmita -w -U -T ""
+```
+
+The command prompts for the key. Alternatively, set `apiKeyEnv` and launch the app from a terminal with that environment variable; Sasmita copies the value into the Keychain on startup and never writes it to disk.
+
+## How models are resolved
+
+- Configured models appear first in the composer and override provider-reported capabilities for the same ID.
+- Live provider models are appended when their IDs differ.
+- If the provider's model-list endpoint fails, configured models are used as a fallback.
+- `Test connection` uses the same normalized endpoints; `https://api.orvix.id/v1` therefore probes `/v1/models`, not `/v1/v1/models`.
+
+## Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `SASMITA_CONFIG` | Explicit config file path. |
+| `SASMITA_DB_PATH` | Move the SQLite database; artifacts live beside it. |
+| `SASMITA_OPENAI_BASE_URL` | Fallback adapter for a fresh install with no profile. Prefer a profile or config file. |
+| `SASMITA_MODEL` | Model used with that fallback adapter. |
+
+## Next
+
+- [Getting started](getting-started.md) — install and first run
+- [Using Sasmita](using-sasmita.md) — the interface
+- [Current features](../FEATURE.md) — full inventory and verification status
