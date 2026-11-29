@@ -4,6 +4,7 @@
   // canvas, and opening the canvas tucks the sidebar into the rail until it closes again.
   import { untrack } from 'svelte';
   import Composer from '../lib/Composer.svelte';
+  import CursorField from '../lib/CursorField.svelte';
   import Icon from '../lib/Icon.svelte';
   import Mark from '../lib/Mark.svelte';
   import NNFlow from '../lib/NNFlow.svelte';
@@ -104,7 +105,7 @@
   </aside>
 
   <main class="main">
-    <div class="glow" class:quiet={!home} aria-hidden="true"></div>
+    {#if home}<CursorField />{:else}<div class="glow quiet" aria-hidden="true"></div>{/if}
     <header class="top">
       <div class="mw">
         <button class="picker" aria-haspopup="listbox" aria-expanded={menu === 'model'} onclick={(e) => toggle(e, 'model')}>{proto.model}<Icon name="down" size={15} /></button>

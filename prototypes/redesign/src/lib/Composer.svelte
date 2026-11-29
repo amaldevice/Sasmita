@@ -11,14 +11,17 @@
   }: { layout?: 'dock' | 'pill' | 'classic'; placeholder?: string; showModel?: boolean } = $props();
 
   let text = $state('');
-  let open = $state<'mode' | 'model' | null>(null);
+  let open = $state<'mode' | 'model' | 'attach' | null>(null);
+  let files = $state<{ name: string; size: string }[]>([]);
   const working = $derived(proto.screen === 'thinking');
 
   function submit() {
     if (working) return proto.stop();
-    if (!text.trim()) return;
+    if (!text.trim() && !files.length) return;
+    const convo = files.length ? 'sales' : 'nn';
     text = '';
-    proto.send();
+    files = [];
+    proto.send(convo);
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -72,14 +75,54 @@
 {/snippet}
 
 <div class="composer {layout}" class:working>
+  {#snippet attach()}
+    <div class="menu-wrap">
+      <button
+        class="attach"
+        class:on={open === 'attach'}
+        aria-label="Lampirkan"
+        title="Lampirkan"
+        aria-haspopup="menu"
+        aria-expanded={open === 'attach'}
+        onclick={(e) => { e.stopPropagation(); open = open === 'attach' ? null : 'attach'; }}
+      >
+        <Icon name="clip" size={17} />
+      </button>
+      {#if open === 'attach'}
+        <div class="menu attach-menu" role="menu">
+          <button role="menuitem" class="opt rich" onclick={() => (files = [{ name: 'penjualan-2026.xlsx', size: '48 KB' }])}>
+            <span class="oi"><Icon name="file" size={16} /></span>
+            <span class="ot"><span>Unggah file</span><span class="oh">Excel, CSV, PDF, atau dokumen</span></span>
+          </button>
+          <button role="menuitem" class="opt rich">
+            <span class="oi"><Icon name="folder" size={16} /></span>
+            <span class="ot"><span>Dari folder proyek</span><span class="oh">File yang sudah ada di proyek ini</span></span>
+          </button>
+        </div>
+      {/if}
+    </div>
+  {/snippet}
+
+  {#if files.length && layout !== 'pill'}
+    <div class="files">
+      {#each files as f (f.name)}
+        <span class="file">
+          <span class="fi"><Icon name="file" size={15} /></span>
+          <span class="fn">{f.name}</span><span class="fs">{f.size}</span>
+          <button class="fx" aria-label="Hapus lampiran {f.name}" onclick={() => (files = files.filter((x) => x !== f))}><Icon name="close" size={13} /></button>
+        </span>
+      {/each}
+    </div>
+  {/if}
+
   {#if layout === 'pill'}
-    <button class="icon-btn" aria-label="Lampirkan file" title="Lampirkan file"><Icon name="plus" size={20} /></button>
+    {@render attach()}
     <textarea rows="1" bind:value={text} {placeholder} {onkeydown} {@attach autosize} aria-label="Pesan"></textarea>
     {@render chip('model', proto.model, models)}
   {:else}
     <textarea rows="1" bind:value={text} {placeholder} {onkeydown} {@attach autosize} aria-label="Pesan"></textarea>
     <div class="bar">
-      <button class="icon-btn" aria-label="Lampirkan file" title="Lampirkan file"><Icon name={layout === 'classic' ? 'plus' : 'clip'} size={19} /></button>
+      {@render attach()}
       {@render chip('mode', proto.mode, modes)}
       <span class="grow"></span>
       {#if showModel}{@render chip('model', proto.model, models)}{/if}
@@ -87,8 +130,8 @@
   {/if}
   <button
     class="send"
-    class:ready={text.trim() || working}
-    disabled={!text.trim() && !working}
+    class:ready={text.trim() || files.length || working}
+    disabled={!text.trim() && !files.length && !working}
     aria-label={working ? 'Hentikan' : 'Kirim'}
     title={working ? 'Hentikan' : 'Kirim (Enter)'}
     onclick={submit}
@@ -148,14 +191,39 @@
 
   .classic { border-radius: 24px; }
 
-  .icon-btn {
+  /* Attach: a quiet outlined circle that fills on hover and turns violet while its menu is open. */
+  .attach {
     flex: none;
     width: 34px; height: 34px; border-radius: 50%;
     display: grid; place-items: center;
+    border: 1px solid var(--line-strong);
     color: var(--mute);
-    transition: background-color 120ms var(--ease), color 120ms var(--ease);
+    transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease), transform 120ms var(--ease);
   }
-  .icon-btn:hover { background: var(--raise); color: var(--text); }
+  .attach :global(svg) { transition: transform 220ms var(--ease); }
+  .attach:hover { background: var(--raise); color: var(--text); }
+  .attach:hover :global(svg) { transform: rotate(-12deg); }
+  .attach:active { transform: scale(0.94); }
+  .attach.on { background: var(--violet-wash); border-color: color-mix(in oklab, var(--violet) 55%, var(--line)); color: var(--violet-ink); }
+
+  .menu.attach-menu { min-width: 270px; }
+  .pill .menu.attach-menu { left: 0; right: auto; transform-origin: bottom left; }
+  .opt.rich { justify-content: flex-start; gap: 12px; padding: 8px 10px; }
+  .oi { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--raise); color: var(--mute); flex: none; }
+  .opt.rich:hover .oi { color: var(--violet-ink); background: var(--violet-wash); }
+  .ot { display: grid; line-height: 1.35; }
+  .oh { font-size: 12.5px; color: var(--faint); }
+
+  .files { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 12px 0; }
+  .file {
+    display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 6px;
+    border-radius: 12px; background: var(--raise); border: 1px solid var(--line); font-size: 13.5px;
+    animation: pop 180ms var(--ease);
+  }
+  .fi { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: rgb(74 222 128 / 0.14); color: var(--ok); }
+  .fs { color: var(--faint); font-size: 12.5px; }
+  .fx { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); }
+  .fx:hover { background: var(--line); color: var(--text); }
 
   .chip {
     display: inline-flex; align-items: center; gap: 6px;

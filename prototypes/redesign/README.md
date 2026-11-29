@@ -16,6 +16,14 @@ option for artifacts, visuals and charts. D is that combination: visuals stay in
 default with "Buka di kanvas" on hover; opening the canvas tucks the sidebar into the rail and
 closing it restores the sidebar; the canvas has a full-screen mode (Esc exits).
 
+Feedback round 2: nicer attach button (outlined circle with paperclip, opens "Unggah file" /
+"Dari folder proyek", shows an attachment chip) in every variant; D's home gets a background that
+follows the pointer (violet bloom trails, gold light follows, dot field lights up under it).
+Three.js was rejected for this: PRODUCT.md allows one live WebGL context and reserves it for
+artifacts, and the idle budget is 150 MB. This is two transformed layers plus one mask; the rAF
+loop stops once the light settles, and reduced motion keeps it static. Home only: text being read
+never moves for style.
+
 Shared across variants: tokens (`src/tokens.css`), icon set, mark, answer content, approval card,
 settings dialog. Each variant owns its shell, navigation, home and composer placement.
 
