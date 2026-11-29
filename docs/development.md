@@ -15,6 +15,12 @@ Current state of Sasmita against [TAD v0.3](../SASMITA_TAD_v0.3.0.md), as of `v0
 
 Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outside this gap.
 
+### Attachments and media
+
+- **Requirement:** imported images reach the model as native media parts, and switching to a target that cannot carry a media part — or compacting an older turn — never sends unusable media. A one-line note stands in for the stored media while canonical history and the bubble keep it (user stories 20 and 23 in [#63](https://github.com/amaldevice/Sasmita/issues/63)).
+- **Current:** ticket #66 (parent #63) stores images in an app-owned content-addressed store and sends base64 `image_url` data URLs through the OpenAI-compatible adapter. Ticket [#67](https://github.com/amaldevice/Sasmita/issues/67) adds base64 `image` source blocks to the Anthropic-compatible adapter, a one-line placeholder in `modes.ActiveHistory` when the target cannot accept a media kind, and a one-line description for media folded by compaction. Encoding is deterministic from stored bytes, so the canonical golden prefix holds with media. Seam-1 tests cover text+image, the turn-2 prefix, a provider switch, and compaction with an image; canonical history is never rewritten and the UI still renders the media preview. Audio, video, documents, and the pre-send support gate remain open.
+- **Done when:** every supported media kind and provider has a golden request test plus a seam-1 switch/compaction case, and the send gate reports unsupported media before a run starts.
+
 ### Media egress notice (#69, part of #63)
 
 - **Requirement:** before sending, the user sees that media leaves the Mac and which named provider receives it; a local server shows nothing (TAD §15; user stories 14–15 in [#63](https://github.com/amaldevice/Sasmita/issues/63)).
@@ -44,8 +50,8 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 ### Long-form generation
 
 - **Requirement:** a generation task has its own ID, plan, section states, token/cost budget, and artifact IDs (TAD §12). Each section is persisted when complete; active context holds the outline, local section requirements, a continuity summary, and selected references instead of every previous paragraph. Provide pause/resume, cancel, regenerate section, rewrite selection, continue, and export. Store versions rather than overwriting approved work; clamp budgets to provider capability and safety limits; continue from partial output only through a controlled flow.
-- **Current:** [#86](https://github.com/amaldevice/Sasmita/issues/86) ships the core workflow: `generation_tasks` + `generation_sections` (migration 018), a `context.Summary`-shaped continuity summary and `modes.EstimateSwitch` preflight, a token budget clamped to a provider-advertised context window, pause/resume/cancel, and recovery of an interrupted report through `appsvc.RecoverStaleRuns`. The report view shows outline approval, per-section state and budget. See the next-phase spec [#63](https://github.com/amaldevice/Sasmita/issues/63).
-- **Done when:** a long report interrupted mid-run restores completed sections, resumes at the next queued section, and exports a versioned artifact without overwriting approved versions. The first two are covered by Go seam 1 (`tests/integration/longform_seam1_test.go`) and Playwright (`frontend/tests/report.spec.ts`); regenerate section, rewrite selection, versioned export and the cost budget remain in [#87](https://github.com/amaldevice/Sasmita/issues/87).
+- **Current:** [#86](https://github.com/amaldevice/Sasmita/issues/86) ships the core workflow: `generation_tasks` + `generation_sections` (migration 018), a `context.Summary`-shaped continuity summary and `modes.EstimateSwitch` preflight, a token budget clamped to a provider-advertised context window, pause/resume/cancel, and recovery of an interrupted report through `appsvc.RecoverStaleRuns`. The report view shows outline approval, per-section state and budget. [#87](https://github.com/amaldevice/Sasmita/issues/87) adds section approval, regenerate, rewrite-selection, continue and versioned export: every edit appends an immutable artifact version through `artifacts.Service`, so an approved version is never overwritten. The report view exposes each action and shows the current version; desktop DTOs and both fake and real IPC carry them. Both tickets belong to the next-phase spec [#63](https://github.com/amaldevice/Sasmita/issues/63). No new migration was needed: #87 reuses migration 018's tables and the existing artifact/version tables from migration 013.
+- **Done when:** a long report interrupted mid-run restores completed sections, resumes at the next queued section, and exports a versioned artifact without overwriting approved versions. Interruption/restart is covered by Go seam 1 (`tests/integration/longform_seam1_test.go`); editing, version preservation and versioned export are covered by Go seam 1 (`tests/integration/longform_edit_seam1_test.go`) and Playwright (`frontend/tests/report.spec.ts`). The cost/latency budget is measured but not yet a hard CI gate.
 
 ### Mode Coding and Seatbelt shell
 
@@ -114,7 +120,7 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 | Pyodide cold start ≤3 s, idle shutdown, OOM isolation | Open — Phase 4 |
 | Seatbelt allow/deny cases | Open — Phase 5 |
 | MCP add/test/enable/disable/disconnect | Open — Phase 4 |
-| Long-form pause/resume/sections | Partial — persisted sections, token budget, pause/resume including restart covered by #86 seam tests; regenerate/rewrite/export open in #87 |
+| Long-form pause/resume/sections | Partial — persisted sections, token budget, pause/resume including restart covered by #86 seam tests; regenerate/rewrite/continue and versioned export shipped in #87 with immutable versions and seam tests |
 | Prompt injection, output bombs, MCP responses, GenUI XSS, cross-origin MCP App injection | Open — TAD §20; path traversal, approval binding, cancellation, and restart are already covered |
 
 ## Open decisions
