@@ -12,6 +12,7 @@
   import Connections from './lib/Connections.svelte';
   import Diagnostics from './lib/Diagnostics.svelte';
   import { createConnectionIPC, type ModelInfo, type ProviderProfile } from './lib/connections';
+  import { egressProviderLabel } from './lib/egress';
   import EmptyState from './lib/EmptyState.svelte';
   import InterruptedRun from './lib/InterruptedRun.svelte';
   import Icon from './lib/Icon.svelte';
@@ -76,6 +77,8 @@
     return stale;
   });
   let activeReport = $derived(generationTasks.length > 0 ? generationTasks[generationTasks.length - 1] : null);
+  // Before sending, name the remote provider beside attached media (TAD §15).
+  let egressLabel = $derived(egressProviderLabel(profiles.find((item) => item.id === providerId)));
 
   let showConnections = $state(false);
   let showMCP = $state(false);
@@ -797,6 +800,7 @@
           estimate={estimateSelection}
           onselect={selectChoice}
           {attachments}
+          {egressLabel}
           onattach={attachFiles}
           onremoveattachment={removeAttachment}
           working={run.streaming}
