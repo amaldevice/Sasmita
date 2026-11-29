@@ -58,6 +58,29 @@ type StartGenerationRequestDTO struct {
 	ProviderID     string           `json:"providerId,omitempty"`
 }
 
+// Editing and export inputs for #87. Every field is an opaque ID or plain
+// text; no provider bytes or file paths cross the desktop boundary.
+type RewriteSelectionRequestDTO struct {
+	TaskID    string `json:"taskId"`
+	SectionID string `json:"sectionId"`
+	Old       string `json:"old"`
+	New       string `json:"new"`
+}
+
+type ContinueSectionRequestDTO struct {
+	TaskID      string `json:"taskId"`
+	SectionID   string `json:"sectionId"`
+	Instruction string `json:"instruction,omitempty"`
+}
+
+type ReportExportDTO struct {
+	ArtifactID string `json:"artifactId"`
+	Ref        string `json:"ref"`
+	URI        string `json:"uri"`
+	Version    int    `json:"version"`
+	SHA256     string `json:"sha256,omitempty"`
+}
+
 // GenerationHandleDTO mirrors RunHandleDTO: a shell adapter drains Events into
 // its own channel and exposes only JSON-safe fields to the frontend.
 type GenerationHandleDTO struct {
@@ -77,6 +100,11 @@ type GenerationCommands interface {
 	CancelGeneration(ctx context.Context, taskID string) error
 	GetGenerationTask(ctx context.Context, taskID string) (GenerationTaskDTO, error)
 	ListGenerationTasks(ctx context.Context, conversationID string) ([]GenerationTaskDTO, error)
+	ApproveSection(ctx context.Context, taskID, sectionID string) (ReportSectionDTO, error)
+	RegenerateSection(ctx context.Context, taskID, sectionID string) (ReportSectionDTO, error)
+	RewriteSelection(ctx context.Context, req RewriteSelectionRequestDTO) (ReportSectionDTO, error)
+	ContinueSection(ctx context.Context, req ContinueSectionRequestDTO) (ReportSectionDTO, error)
+	ExportReport(ctx context.Context, taskID string) (ReportExportDTO, error)
 }
 
 var _ GenerationCommands = (*Service)(nil)
@@ -141,6 +169,49 @@ func (s *Service) ListGenerationTasks(ctx context.Context, conversationID string
 	return out, nil
 }
 
+func (s *Service) ApproveSection(ctx context.Context, taskID, sectionID string) (ReportSectionDTO, error) {
+	section, err := s.svc.ApproveSection(ctx, taskID, sectionID)
+	if err != nil {
+		return ReportSectionDTO{}, err
+	}
+	return reportSectionDTO(*section), nil
+}
+
+func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID string) (ReportSectionDTO, error) {
+	section, err := s.svc.RegenerateSection(ctx, taskID, sectionID)
+	if err != nil {
+		return ReportSectionDTO{}, err
+	}
+	return reportSectionDTO(*section), nil
+}
+
+func (s *Service) RewriteSelection(ctx context.Context, req RewriteSelectionRequestDTO) (ReportSectionDTO, error) {
+	section, err := s.svc.RewriteSelection(ctx, req.TaskID, req.SectionID, req.Old, req.New)
+	if err != nil {
+		return ReportSectionDTO{}, err
+	}
+	return reportSectionDTO(*section), nil
+}
+
+func (s *Service) ContinueSection(ctx context.Context, req ContinueSectionRequestDTO) (ReportSectionDTO, error) {
+	section, err := s.svc.ContinueSection(ctx, req.TaskID, req.SectionID, req.Instruction)
+	if err != nil {
+		return ReportSectionDTO{}, err
+	}
+	return reportSectionDTO(*section), nil
+}
+
+func (s *Service) ExportReport(ctx context.Context, taskID string) (ReportExportDTO, error) {
+	export, err := s.svc.ExportReport(ctx, taskID)
+	if err != nil {
+		return ReportExportDTO{}, err
+	}
+	return ReportExportDTO{
+		ArtifactID: export.ArtifactID, Ref: export.Ref, URI: export.URI,
+		Version: export.Version, SHA256: export.SHA256,
+	}, nil
+}
+
 func generationHandleDTO(handle *appsvc.GenerationHandle) GenerationHandleDTO {
 	if handle == nil {
 		return GenerationHandleDTO{}
@@ -158,12 +229,7 @@ func generationTaskDTO(task domain.GenerationTask) GenerationTaskDTO {
 	}
 	sections := make([]ReportSectionDTO, 0, len(task.Sections))
 	for _, section := range task.Sections {
-		sections = append(sections, ReportSectionDTO{
-			ID: section.ID, TaskID: section.TaskID, OutlineID: section.OutlineID,
-			Position: section.Position, Title: section.Title, Requirements: section.Requirements,
-			State: string(section.State), Content: section.Content, ArtifactID: section.ArtifactID,
-			Version: section.Version,
-		})
+		sections = append(sections, reportSectionDTO(section))
 	}
 	return GenerationTaskDTO{
 		ID: task.ID, ConversationID: task.ConversationID, Title: task.Title,
@@ -172,5 +238,14 @@ func generationTaskDTO(task domain.GenerationTask) GenerationTaskDTO {
 		BudgetTokens: task.BudgetTokens, UsedTokens: task.UsedTokens,
 		ContinuitySummary: task.ContinuitySummary, References: task.References,
 		ArtifactIDs: task.ArtifactIDs, CurrentRunID: task.CurrentRunID,
+	}
+}
+
+func reportSectionDTO(section domain.ReportSection) ReportSectionDTO {
+	return ReportSectionDTO{
+		ID: section.ID, TaskID: section.TaskID, OutlineID: section.OutlineID,
+		Position: section.Position, Title: section.Title, Requirements: section.Requirements,
+		State: string(section.State), Content: section.Content, ArtifactID: section.ArtifactID,
+		Version: section.Version,
 	}
 }
