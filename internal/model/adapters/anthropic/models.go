@@ -14,7 +14,7 @@ import (
 // ListModels reads provider metadata. Fields the provider does not report stay
 // unknown; capabilities are never guessed from the model name (TAD §9.1).
 func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
-	url := strings.TrimRight(a.BaseURL, "/") + "/v1/models?limit=100"
+	url := endpointURL(a.BaseURL, "/models") + "?limit=100"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

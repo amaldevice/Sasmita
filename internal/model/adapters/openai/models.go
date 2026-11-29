@@ -14,7 +14,7 @@ import (
 // ListModels reads provider metadata. Providers that do not publish capability
 // fields yield "unknown" rather than a value guessed from the model name.
 func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
-	url := strings.TrimRight(a.BaseURL, "/") + "/v1/models"
+	url := endpointURL(a.BaseURL, "/models")
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

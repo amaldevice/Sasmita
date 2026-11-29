@@ -304,7 +304,7 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 	if err != nil {
 		return err
 	}
-	url := strings.TrimRight(a.BaseURL, "/") + "/v1/messages"
+	url := endpointURL(a.BaseURL, "/messages")
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return err
