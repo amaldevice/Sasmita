@@ -67,6 +67,8 @@ type ContentPart struct {
 	Width   int    `json:"width,omitempty"`
 	Height  int    `json:"height,omitempty"`
 	Size    int64  `json:"size,omitempty"`
+	// DurationSeconds travels with audio/video media parts (ticket #71).
+	DurationSeconds float64 `json:"durationSeconds,omitempty"`
 }
 
 // TextContent builds the only content shape needed by the v1 walking skeleton.

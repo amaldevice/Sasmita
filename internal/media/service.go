@@ -12,15 +12,16 @@ import (
 // Attachment is the store-neutral result of importing a picked file. Images
 // carry an opaque media ID; documents keep their path and existing tool flow.
 type Attachment struct {
-	ID       string
-	Kind     string
-	MIME     string
-	Name     string
-	Size     int64
-	Width    int
-	Height   int
-	Path     string
-	MediaRef string // media://<id> for images, empty for documents
+	ID              string
+	Kind            string
+	MIME            string
+	Name            string
+	Size            int64
+	Width           int
+	Height          int
+	DurationSeconds float64
+	Path            string
+	MediaRef        string // media://<id> for media, empty for documents
 }
 
 // Service classifies picked files by content and imports only media.
@@ -52,24 +53,32 @@ func (s *Service) ImportPaths(ctx context.Context, conversationID string, paths 
 		}
 		_, sniffErr := Sniff(header[:n])
 		if sniffErr != nil {
-			var rejection *Rejection
-			if errors.As(sniffErr, &rejection) && rejection.Code == CodeHEIC {
-				return nil, sniffErr
+			// Audio is imported through the same store (ticket #71); other
+			// non-media files keep the document/path flow from ticket #66.
+			if _, audioErr := SniffAudio(header[:n]); audioErr != nil {
+				var rejection *Rejection
+				if errors.As(sniffErr, &rejection) && rejection.Code == CodeHEIC {
+					return nil, sniffErr
+				}
+				if looksAudioName(path) {
+					return nil, &Rejection{Code: CodeAudioUnsupported}
+				}
+				out = append(out, Attachment{
+					ID: path, Kind: "document", MIME: http.DetectContentType(header[:n]),
+					Name: filepath.Base(path), Size: info.Size(), Path: path,
+				})
+				continue
 			}
-			out = append(out, Attachment{
-				ID: path, Kind: "document", MIME: http.DetectContentType(header[:n]),
-				Name: filepath.Base(path), Size: info.Size(), Path: path,
-			})
-			continue
 		}
 		item, err := s.Store.Import(ctx, path, conversationID)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, Attachment{
-			ID: item.ID, Kind: "image", MIME: item.MIME, Name: item.Name,
+			ID: item.ID, Kind: item.Kind, MIME: item.MIME, Name: item.Name,
 			Size: item.Size, Width: item.Width, Height: item.Height,
-			MediaRef: Scheme + "://" + item.ID,
+			DurationSeconds: item.DurationSeconds,
+			MediaRef:        Scheme + "://" + item.ID,
 		})
 	}
 	return out, nil

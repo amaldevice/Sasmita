@@ -135,9 +135,6 @@ func (s *Store) Import(ctx context.Context, path, conversationID string) (domain
 	if err != nil {
 		return domain.MediaItem{}, err
 	}
-	if info.Size() > MaxImageBytes {
-		return domain.MediaItem{}, &Rejection{Code: CodeTooLarge}
-	}
 	file, err := os.Open(path)
 	if err != nil {
 		return domain.MediaItem{}, err
@@ -148,9 +145,31 @@ func (s *Store) Import(ctx context.Context, path, conversationID string) (domain
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return domain.MediaItem{}, err
 	}
-	mime, err := Sniff(header[:n])
-	if err != nil {
-		return domain.MediaItem{}, err
+	mime, sniffErr := Sniff(header[:n])
+	if sniffErr != nil {
+		// Ticket #71: audio takes the same content-addressed path but keeps its
+		// original bytes; only images are decoded and resized below.
+		audioMime, audioErr := SniffAudio(header[:n])
+		if audioErr == nil {
+			if info.Size() > MaxAudioBytes {
+				return domain.MediaItem{}, &Rejection{Code: CodeAudioTooLarge}
+			}
+			if _, err := file.Seek(0, io.SeekStart); err != nil {
+				return domain.MediaItem{}, err
+			}
+			raw, err := io.ReadAll(file)
+			if err != nil {
+				return domain.MediaItem{}, err
+			}
+			return s.importAudio(ctx, path, conversationID, raw, audioMime)
+		}
+		if looksAudioName(path) {
+			return domain.MediaItem{}, &Rejection{Code: CodeAudioUnsupported}
+		}
+		return domain.MediaItem{}, sniffErr
+	}
+	if info.Size() > MaxImageBytes {
+		return domain.MediaItem{}, &Rejection{Code: CodeTooLarge}
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return domain.MediaItem{}, err

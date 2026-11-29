@@ -11,16 +11,19 @@ import (
 // in the app-owned media store, addressed by Hash; only this record is in SQLite
 // (TAD §15, ticket #66). Kind is "image", "audio" or "video".
 type MediaItem struct {
-	ID             string
-	Hash           string
-	Kind           string
-	MIME           string
-	Size           int64
-	Width          int
-	Height         int
-	Name           string
-	ConversationID string
-	CreatedAt      time.Time
+	ID     string
+	Hash   string
+	Kind   string
+	MIME   string
+	Size   int64
+	Width  int
+	Height int
+	// DurationSeconds is recorded for audio (ticket #71) and reused by video.
+	// It is zero for images and documents, and NULL for pre-#71 rows.
+	DurationSeconds float64
+	Name            string
+	ConversationID  string
+	CreatedAt       time.Time
 }
 
 // ContentPart returns the canonical media part for this item. Active context
@@ -34,6 +37,7 @@ func (i MediaItem) ContentPart() ContentPart {
 	return ContentPart{
 		Type: kind, MediaID: i.ID, MIME: i.MIME, Name: i.Name,
 		Width: i.Width, Height: i.Height, Size: i.Size,
+		DurationSeconds: i.DurationSeconds,
 	}
 }
 

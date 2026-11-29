@@ -163,6 +163,8 @@ export interface Attachment {
   size: number;
   width?: number;
   height?: number;
+  /** Recorded audio duration in seconds (ticket #71). */
+  durationSeconds?: number;
   /** App-owned read-only media route; never full-size base64. */
   previewUrl?: string;
   path?: string;
