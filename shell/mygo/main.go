@@ -290,6 +290,17 @@ func setup(shell *shellService) error {
 			log.Printf("config seed: %v", err)
 		}
 	}
+	// Models marked limited support by the S3 gate (via config) lose the
+	// meta-tools and visual-first instructions on every run.
+	limitedModels := make(map[string]bool)
+	for _, infos := range configuredModels {
+		for _, info := range infos {
+			if info.LimitedSupport {
+				limitedModels[info.ID] = true
+			}
+		}
+	}
+	app.SetLimitedSupportModels(limitedModels)
 	providerService := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{
 		Secrets: keyStore,
 		Models:  configuredModels,

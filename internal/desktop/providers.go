@@ -50,8 +50,9 @@ type CapabilitiesDTO struct {
 }
 
 type ModelInfoDTO struct {
-	ID           string          `json:"id"`
-	Capabilities CapabilitiesDTO `json:"capabilities"`
+	ID             string          `json:"id"`
+	Capabilities   CapabilitiesDTO `json:"capabilities"`
+	LimitedSupport bool            `json:"limitedSupport"`
 }
 
 type ConnectionResultDTO struct {
@@ -129,6 +130,7 @@ func (s *Service) ListModels(ctx context.Context, profileID string) ([]ModelInfo
 				Tools: string(m.Capabilities.Tools), Vision: string(m.Capabilities.Vision),
 				ContextWindow: m.Capabilities.ContextWindow,
 			},
+			LimitedSupport: m.LimitedSupport,
 		})
 	}
 	return out, nil

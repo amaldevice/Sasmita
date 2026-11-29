@@ -26,6 +26,8 @@ export interface Capabilities {
 export interface ModelInfo {
   id: string;
   capabilities: Capabilities;
+  /** Failed the S3 gate: meta-tools and visual-first are off for this model. */
+  limitedSupport: boolean;
 }
 
 export interface ConnectionResult {
@@ -128,10 +130,15 @@ function baseline(): StoredState {
     ],
     models: {
       'profile-ok': [
-        { id: 'model-a', capabilities: { tools: 'unknown', vision: 'unknown', contextWindow: null } },
+        {
+          id: 'model-a',
+          capabilities: { tools: 'unknown', vision: 'unknown', contextWindow: null },
+          limitedSupport: false,
+        },
         {
           id: 'model-b',
           capabilities: { tools: 'supported', vision: 'unsupported', contextWindow: 200000 },
+          limitedSupport: true,
         },
       ],
     },
