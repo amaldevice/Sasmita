@@ -621,6 +621,14 @@
             </div>
           {/if}
 
+          {#if run.artifactRejection}
+            {@const rejection = run.artifactRejection}
+            <div class="artifact-rejection" data-testid="artifact-rejection" role="status">
+              <span class="rejection-title">{i18n.t('artifactRevisionFailed')} ({rejection.attempts}×)</span>
+              <span class="rejection-reason" data-testid="artifact-rejection-reason">{rejection.reason}</span>
+            </div>
+          {/if}
+
           {#if run.streaming}
             <Activity status={run.status} cancelling={run.cancelling} steps={run.steps} elapsedSeconds={run.elapsedSeconds} onCancel={() => void cancel()} />
             <div class="answer-group" data-testid="answer-group" data-format={format}>
@@ -917,6 +925,14 @@
   .spot-icon { width: 38px; height: 38px; display: grid; place-items: center; flex: none; border-radius: 10px; background: var(--violet-wash); color: var(--accent); }
   .spot-title { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .spot-open { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-color: var(--line-strong); border-radius: 999px; color: var(--text); font-size: 13px; }
+
+  .artifact-rejection {
+    display: flex; flex-direction: column; gap: 4px; margin-bottom: 18px; padding: 12px 14px;
+    border: 1px solid var(--line-strong); border-left: 3px solid var(--danger);
+    border-radius: var(--r-control); background: var(--surface);
+  }
+  .rejection-title { font-weight: 600; color: var(--danger); }
+  .rejection-reason { font-size: 13.5px; color: var(--mute); overflow-wrap: anywhere; }
 
   .view { flex: 1; overflow-y: auto; padding: 36px 24px; max-width: 720px; width: 100%; margin: 0 auto; }
   .view.wide { max-width: 1040px; }

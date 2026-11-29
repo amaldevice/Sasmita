@@ -21,7 +21,31 @@ const (
 	RuntimeVersion = "artifact-runtime/1"
 	// Scheme is the custom MyGo scheme artifacts are served from.
 	Scheme = "artifact"
+	// MaxReviseAttempts bounds how many times one artifact may be revised in a
+	// single run before the reason is surfaced to the user (#84).
+	MaxReviseAttempts = 3
 )
+
+// ValidationError reports that model-written source was rejected before any
+// version was stored. Reason is plain language, safe to return to the model as
+// a tool result and to display to the user. It never carries host internals.
+type ValidationError struct {
+	Reason string
+	Err    error
+}
+
+func (e *ValidationError) Error() string { return e.Reason }
+
+// Unwrap keeps errors.Is working for the underlying gate (for example
+// ErrSourceTooBig) while adding the user-safe reason for the revision loop.
+func (e *ValidationError) Unwrap() error { return e.Err }
+
+func reject(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &ValidationError{Reason: err.Error(), Err: err}
+}
 
 // SourceKind selects how a stored source is turned into runnable bytes.
 type SourceKind string

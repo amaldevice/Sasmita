@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/cloudwego/eino/adk"
 
+	"github.com/amaldevice/sasmita/internal/artifacts"
 	ctxlayout "github.com/amaldevice/sasmita/internal/context"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
@@ -27,6 +29,16 @@ type loopAgent struct {
 	working        []domain.Message
 	builder        ctxlayout.Builder
 	limitedSupport bool
+	// revisions counts rejected artifact attempts per artifact within this run.
+	// Successful revisions are immutable versions in the artifact Store; a
+	// rejected attempt never overwrites the last valid one.
+	revisions map[string]*artifactRevision
+}
+
+type artifactRevision struct {
+	attempts int
+	reason   string
+	ref      string
 }
 
 func (l *loopAgent) Name(context.Context) string { return "sasmita.agent" }
@@ -107,6 +119,65 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		}
 	}
 	return result, fmt.Errorf("agent exceeded %d tool turns", l.engine.cfg.MaxTurns)
+}
+
+// The bounded revision loop spans provider turns, so its state lives on the
+// loop agent and is keyed by artifact rather than by tool call ID. Accepted
+// revisions are immutable versions stored by artifacts.Service; only rejected
+// attempts are counted here.
+func isArtifactTool(name string) bool {
+	switch name {
+	case "create_artifact", "edit_artifact", "rewrite_artifact":
+		return true
+	}
+	return false
+}
+
+func artifactIDFrom(call model.ToolCall) string {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(call.Input, &in) == nil {
+		return in.ID
+	}
+	return ""
+}
+
+func artifactRevisionKey(call model.ToolCall) string {
+	if call.Name == "create_artifact" {
+		return call.Name // a rejected create has no artifact ID yet
+	}
+	if id := artifactIDFrom(call); id != "" {
+		return call.Name + ":" + id
+	}
+	return call.Name
+}
+
+func (l *loopAgent) revisionFor(call model.ToolCall) *artifactRevision {
+	if l.revisions == nil {
+		l.revisions = make(map[string]*artifactRevision)
+	}
+	key := artifactRevisionKey(call)
+	rev := l.revisions[key]
+	if rev == nil {
+		rev = &artifactRevision{}
+		l.revisions[key] = rev
+	}
+	return rev
+}
+
+// artifactValidationReason keeps the loop bounded only for genuine validation
+// rejections. Infrastructure errors still take the ordinary tool-error path.
+func artifactValidationReason(err error) (string, bool) {
+	var validation *artifacts.ValidationError
+	if errors.As(err, &validation) && validation.Reason != "" {
+		return validation.Reason, true
+	}
+	var edit *artifacts.EditError
+	if errors.As(err, &edit) && edit.Reason != "" {
+		return edit.Reason, true
+	}
+	return "", false
 }
 
 func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, blocks []json.RawMessage, emit func(domain.AgentSignal)) error {
@@ -201,6 +272,21 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			}
 		}
 
+		// A revision loop that already hit its limit is never reopened by
+		// another model turn. The last valid version stays current.
+		if isArtifactTool(effective.Name) {
+			if rev := l.revisionFor(effective); rev.attempts >= artifacts.MaxReviseAttempts {
+				activity := domain.ToolActivity{
+					CallID: call.ID, Name: effective.Name, Risk: risk, Input: effective.Input,
+					Executed: false, Error: "artifact revision limit reached: " + rev.reason,
+				}
+				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
+				resultBlocks = append(resultBlocks, toolResultBlock(call.ID,
+					fmt.Sprintf("artifact revision limit reached after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, rev.reason)))
+				continue
+			}
+		}
+
 		started := time.Now()
 		var out tools.Result
 		if viaMeta {
@@ -214,6 +300,32 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		}
 		if err != nil {
 			activity.Error = err.Error()
+			if reason, ok := artifactValidationReason(err); ok && isArtifactTool(effective.Name) {
+				rev := l.revisionFor(effective)
+				rev.attempts++
+				rev.reason = reason
+				if rev.ref == "" {
+					if id := artifactIDFrom(effective); id != "" {
+						rev.ref = artifacts.Scheme + "://" + id
+					}
+				}
+				activity.Error = fmt.Sprintf("%s (attempt %d of %d)", err.Error(), rev.attempts, artifacts.MaxReviseAttempts)
+				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
+				if rev.attempts >= artifacts.MaxReviseAttempts {
+					emit(domain.AgentSignal{
+						Kind: domain.AgentArtifactRejected,
+						ArtifactRejection: &domain.ArtifactRejectionSignal{
+							Ref: rev.ref, Reason: reason, Attempts: rev.attempts,
+						},
+					})
+					resultBlocks = append(resultBlocks, toolResultBlock(call.ID,
+						fmt.Sprintf("artifact validation failed after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, reason)))
+				} else {
+					resultBlocks = append(resultBlocks, toolResultBlock(call.ID,
+						fmt.Sprintf("artifact validation failed (attempt %d of %d): %s. Revise the source and try again.", rev.attempts, artifacts.MaxReviseAttempts, reason)))
+				}
+				continue
+			}
 			emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
 			resultBlocks = append(resultBlocks, toolResultBlock(call.ID, "error: "+err.Error()))
 			continue

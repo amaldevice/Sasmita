@@ -78,7 +78,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Artifact, error) 
 	}
 	compiled, mime, err := Compile(in.Source, kind)
 	if err != nil {
-		return Artifact{}, err
+		return Artifact{}, reject(err)
 	}
 	store := s.store()
 	a := Artifact{
@@ -127,7 +127,7 @@ func (s *Service) Edit(ctx context.Context, id string, edits []Edit) (Artifact, 
 	}
 	compiled, mime, err := Compile(source, a.SourceKind)
 	if err != nil {
-		return Artifact{}, err
+		return Artifact{}, reject(err)
 	}
 	v := newVersion(len(a.Versions)+1, source, compiled, mime, a.SourceKind)
 	if err := store.AppendVersion(id, v); err != nil {
@@ -156,7 +156,7 @@ func (s *Service) Rewrite(ctx context.Context, id string, in RewriteInput) (Arti
 	}
 	compiled, mime, err := Compile(in.Source, kind)
 	if err != nil {
-		return Artifact{}, err
+		return Artifact{}, reject(err)
 	}
 	next := a
 	next.Manifest = manifest
@@ -185,7 +185,7 @@ func (s *Service) MarkFroze(ctx context.Context, id string) error {
 
 func (s *Service) checkData(m Manifest) error {
 	if err := validateManifest(m); err != nil {
-		return err
+		return reject(err)
 	}
 	if s.Data == nil {
 		return nil

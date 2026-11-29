@@ -25,6 +25,8 @@ export class ChatRun {
   visualPending = $state(false);
   /** Most recent sandboxed artifact produced by this run. */
   artifactRef = $state('');
+  /** Final validation reason when the bounded revision loop gave up (#84). */
+  artifactRejection = $state<{ ref: string; reason: string; attempts: number } | null>(null);
   startedAt = $state('');
   lastEventAt = $state('');
 
@@ -58,6 +60,7 @@ export class ChatRun {
     this.blocks = [];
     this.visualPending = false;
     this.artifactRef = '';
+    this.artifactRejection = null;
     this.startedAt = '';
     this.lastEventAt = '';
   }
@@ -89,6 +92,8 @@ export class ChatRun {
       output?: string;
       summary?: string;
       artifactRef?: string;
+      reason?: string;
+      attempts?: number;
     };
     switch (event.type) {
       case 'run.queued':
@@ -141,6 +146,16 @@ export class ChatRun {
       case 'run.interrupted':
         this.status = 'interrupted';
         this.streaming = false;
+        this.visualPending = false;
+        break;
+      case 'artifact.rejected':
+        this.artifactRejection = {
+          ref: payload.artifactRef ?? '',
+          reason: payload.reason ?? '',
+          attempts: payload.attempts ?? 0,
+        };
+        // Keep the last valid artifact visible next to its rejection reason.
+        if (payload.artifactRef) this.artifactRef = payload.artifactRef;
         this.visualPending = false;
         break;
       case 'ui.block': {

@@ -55,6 +55,8 @@ type AgentSignal struct {
 	Tool     ToolActivity
 	Approval *Approval
 	UI       *UIBlockSignal
+	// ArtifactRejection is set once, when the bounded revision loop is exhausted.
+	ArtifactRejection *ArtifactRejectionSignal
 }
 
 // ToolActivity is the provider-neutral description of one tool step.
