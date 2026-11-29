@@ -37,6 +37,32 @@ Installation is complete when the welcome screen appears. Updates are manual: do
 3. Pick a Mode and model in the composer, attach a file if needed, and send your first message.
 4. Ask how something works to see the visual-first answer: an artifact or UI block appears before the explanation.
 
+## Configuration file
+
+An optional `config.json` can seed provider profiles and model lists at startup. It looks in `$SASMITA_CONFIG`, then `<project>/.sasmita/config.json`, then the app config directory next to `sasmita.db`. Existing profiles are never overwritten.
+
+```json
+{
+  "providers": {
+    "orvix": {
+      "name": "Orvix",
+      "kind": "openai-compatible",
+      "baseUrl": "https://api.orvix.id/v1",
+      "secretRef": "orvix",
+      "models": [{ "id": "orvix/auto", "supportsTools": true }]
+    }
+  }
+}
+```
+
+Store the key in the macOS Keychain under the same account, without putting it in the file:
+
+```sh
+security add-generic-password -a orvix -s Sasmita -w -U -T ""
+```
+
+For apps launched from a terminal, `"apiKeyEnv": "ORVIX_API_KEY"` copies the environment value into the Keychain at startup. A raw `apiKey` field in the file is rejected.
+
 <details>
 <summary>Build from source</summary>
 

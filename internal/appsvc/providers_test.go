@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -61,6 +62,46 @@ func newProviderService(t *testing.T) (*appsvc.ProviderService, *sql.DB, *fakeSe
 		},
 	})
 	return svc, db, secretsStore
+}
+
+func TestListModelsPrefersConfiguredModels(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"id":"live-model"},{"id":"orvix/auto","context_window":8000}]}`)
+	}))
+	defer srv.Close()
+
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := repositories.New(db)
+	now := time.Now()
+	if err := store.CreateProviderProfile(ctx, &domain.ProviderProfile{
+		ID: "p1", Kind: domain.ProviderOpenAICompatible, DisplayName: "Configured",
+		BaseURL: srv.URL, SecretRef: "ref-1", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	secretsStore := newFakeSecrets()
+	_ = secretsStore.Put(ctx, "ref-1", "test-key")
+	configured := model.ModelInfo{ID: "orvix/auto", Capabilities: model.ModelCapabilities{Tools: model.CapabilitySupported}}
+	svc := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{
+		Secrets: secretsStore, NewAdapter: adapters.New,
+		Models: map[string][]model.ModelInfo{"p1": {configured}},
+	})
+	got, err := svc.ListModels(ctx, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "orvix/auto" || got[0].Capabilities.Tools != model.CapabilitySupported || got[1].ID != "live-model" {
+		t.Fatalf("merged models = %+v", got)
+	}
 }
 
 const rawKey = "sk-raw-secret-must-never-persist"

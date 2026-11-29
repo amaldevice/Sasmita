@@ -13,6 +13,7 @@ import (
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
 	"github.com/amaldevice/sasmita/internal/artifacts"
+	"github.com/amaldevice/sasmita/internal/configfile"
 	"github.com/amaldevice/sasmita/internal/desktop"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
@@ -270,8 +271,23 @@ func setup(shell *shellService) error {
 	if _, err := app.RecoverStaleRuns(context.Background()); err != nil {
 		return err
 	}
+	keyStore := secrets.NewKeychain()
+	configPath := configfile.ResolvePath(filepath.Dir(dbPath))
+	file, err := configfile.Load(configPath)
+	if err != nil {
+		log.Printf("config %s: %v", configPath, err)
+		file = nil
+	}
+	var configuredModels map[string][]model.ModelInfo
+	if file != nil {
+		configuredModels = file.Models()
+		if err := configfile.Seed(context.Background(), file, store, keyStore, time.Now); err != nil {
+			log.Printf("config seed: %v", err)
+		}
+	}
 	providerService := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{
-		Secrets: secrets.NewKeychain(),
+		Secrets: keyStore,
+		Models:  configuredModels,
 	})
 	// A run carrying a profile ID resolves its base URL and keychain secret
 	// from this service instead of using the shell's default adapter.
