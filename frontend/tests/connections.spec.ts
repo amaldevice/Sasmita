@@ -41,6 +41,12 @@ test('profiles, unknown capabilities and plain-language connection results', asy
   await page.getByTestId('save-profile').click();
   await expect(page.getByTestId('profile-row')).toHaveCount(4);
   await expect(page.locator('body')).not.toContainText('secret-only-once');
+
+  // A local server needs no key: saving without one is allowed.
+  await page.getByTestId('profile-name').fill('LM Studio');
+  await page.getByTestId('profile-base-url').fill('http://localhost:1234/v1');
+  await page.getByTestId('save-profile').click();
+  await expect(page.getByTestId('profile-row')).toHaveCount(5);
 });
 
 /** Every connection label follows the selected locale — no ID leakage in EN. */

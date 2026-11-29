@@ -70,8 +70,12 @@ func (s *ProviderService) AddProviderProfile(ctx context.Context, req domain.Add
 	}
 	id := s.cfg.NewID()
 	ref := "sasmita-provider-" + id
-	if err := s.cfg.Secrets.Put(ctx, ref, req.APIKey); err != nil {
-		return nil, err
+	// A keyless profile (a local server) keeps its reference but no Keychain
+	// item; adding a key later through UpdateProviderProfile fills it in.
+	if req.APIKey != "" {
+		if err := s.cfg.Secrets.Put(ctx, ref, req.APIKey); err != nil {
+			return nil, err
+		}
 	}
 	now := s.cfg.Now()
 	p := &domain.ProviderProfile{
@@ -123,7 +127,10 @@ func (s *ProviderService) DeleteProviderProfile(ctx context.Context, id string) 
 	if err := s.store.DeleteProviderProfile(ctx, id); err != nil {
 		return err
 	}
-	return s.cfg.Secrets.Delete(ctx, p.SecretRef)
+	if err := s.cfg.Secrets.Delete(ctx, p.SecretRef); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 // AdapterFor resolves a profile to a live adapter: base URL from the profile,
@@ -139,6 +146,9 @@ func (s *ProviderService) AdapterFor(ctx context.Context, profileID string) (mod
 
 func (s *ProviderService) adapterFor(ctx context.Context, p *domain.ProviderProfile) (model.ModelProvider, error) {
 	key, err := s.cfg.Secrets.Get(ctx, p.SecretRef)
+	if errors.Is(err, secrets.ErrNotFound) {
+		key, err = "", nil // keyless profile: the adapter sends no credential header
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read credential for %s: %w", p.DisplayName, err)
 	}

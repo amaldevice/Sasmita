@@ -45,6 +45,8 @@ Fields:
 
 A raw `apiKey` field in the file is rejected.
 
+A local server (Ollama, llama.cpp, LM Studio) needs no key. Leave the key empty in Settings, or omit `apiKeyEnv` and skip the Keychain step below: a profile with no Keychain item sends no credential header.
+
 ## Putting a key in the Keychain
 
 Use the same account as `secretRef`:

@@ -47,7 +47,7 @@
 
   async function save() {
     error = '';
-    if (!name.trim() || !baseUrl.trim() || !apiKey) {
+    if (!name.trim() || !baseUrl.trim()) {
       error = i18n.t('fillRequired');
       return;
     }
@@ -117,7 +117,8 @@
       <label for="profile-base-url">Base URL</label>
       <input id="profile-base-url" data-testid="profile-base-url" bind:value={baseUrl} />
       <label for="profile-api-key">{i18n.t('apiKey')}</label>
-      <input id="profile-api-key" data-testid="profile-api-key" type="password" bind:value={apiKey} />
+      <input id="profile-api-key" data-testid="profile-api-key" type="password" bind:value={apiKey} aria-describedby="profile-api-key-hint" />
+      <p id="profile-api-key-hint" class="hint">{i18n.t('apiKeyOptional')}</p>
       <button type="button" data-testid="save-profile" onclick={() => void save()}>{i18n.t('saveProfile')}</button>
       {#if error}<p class="form-error">{error}</p>{/if}
     </div>
@@ -176,4 +177,5 @@
   .result-ok { color: var(--ok); }
   .result-bad { color: var(--attn); }
   .form-error { margin-top: 8px; color: var(--attn); }
+  .hint { margin: 4px 0 0; color: var(--mute); font-size: 12px; }
 </style>

@@ -63,6 +63,14 @@ func TestKeychainGetMapsMissingItemToNotFound(t *testing.T) {
 	}
 }
 
+func TestKeychainDeleteMapsMissingItemToNotFound(t *testing.T) {
+	runner := &fakeRunner{err: errors.New("SecKeychainSearchCopyNext: The specified item could not be found in the keychain.")}
+	store := secrets.Keychain{Service: "Sasmita", Runner: runner}
+	if err := store.Delete(t.Context(), "missing"); !errors.Is(err, secrets.ErrNotFound) {
+		t.Fatalf("error = %v, want ErrNotFound", err)
+	}
+}
+
 // A fake Store proves the port is swappable; appservice tests use this shape.
 type fakeStore struct{ values map[string]string }
 
