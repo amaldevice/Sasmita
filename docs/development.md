@@ -15,6 +15,12 @@ Current state of Sasmita against [TAD v0.3](../SASMITA_TAD_v0.3.0.md), as of `v0
 
 Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outside this gap.
 
+### Attachments and media
+
+- **Requirement:** imported images reach the model as native media parts, and switching to a target that cannot carry a media part — or compacting an older turn — never sends unusable media. A one-line note stands in for the stored media while canonical history and the bubble keep it (user stories 20 and 23 in [#63](https://github.com/amaldevice/Sasmita/issues/63)).
+- **Current:** ticket #66 (parent #63) stores images in an app-owned content-addressed store and sends base64 `image_url` data URLs through the OpenAI-compatible adapter. Ticket [#67](https://github.com/amaldevice/Sasmita/issues/67) adds base64 `image` source blocks to the Anthropic-compatible adapter, a one-line placeholder in `modes.ActiveHistory` when the target cannot accept a media kind, and a one-line description for media folded by compaction. Encoding is deterministic from stored bytes, so the canonical golden prefix holds with media. Seam-1 tests cover text+image, the turn-2 prefix, a provider switch, and compaction with an image; canonical history is never rewritten and the UI still renders the media preview. Audio, video, documents, and the pre-send support gate remain open.
+- **Done when:** every supported media kind and provider has a golden request test plus a seam-1 switch/compaction case, and the send gate reports unsupported media before a run starts.
+
 ### Media egress notice (#69, part of #63)
 
 - **Requirement:** before sending, the user sees that media leaves the Mac and which named provider receives it; a local server shows nothing (TAD §15; user stories 14–15 in [#63](https://github.com/amaldevice/Sasmita/issues/63)).

@@ -26,3 +26,17 @@ func (i MediaItem) ContentPart() ContentPart {
 		Width: i.Width, Height: i.Height, Size: i.Size,
 	}
 }
+
+// IsMedia reports whether a part references stored media rather than text.
+func IsMedia(p ContentPart) bool { return p.MediaID != "" }
+
+// MediaDescription is the one-line stand-in used when active context or a
+// compaction summary represents stored media. It names the kind and the
+// original file name; canonical history keeps the full part (ticket #67).
+func (p ContentPart) MediaDescription() string {
+	name := p.Name
+	if name == "" {
+		name = p.MediaID
+	}
+	return "[" + p.Type + ": " + name + "]"
+}
