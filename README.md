@@ -74,7 +74,9 @@ cd Sasmita
 ./scripts/build-app.sh
 ```
 
-The script installs the pinned MyGo CLI into a temporary directory, builds the frontend, embeds it, and checks the resulting `AppIcon.icns`, `Info.plist`, and DMG checksum. The build is complete when it prints `OK: build/darwin-arm64/ ...`. The tested build record is in `docs/benchmarks/package-build-final.md`.
+The script uses the pinned MyGo CLI declared as a Go tool in `shell/mygo/go.mod`, builds the frontend, embeds it, and checks the resulting `AppIcon.icns`, `Info.plist`, and DMG checksum. The build is complete when it prints `OK: build/darwin-arm64/ ...`. The tested build record is in `docs/benchmarks/package-build-final.md`.
+
+For live reload during development, run `cd shell/mygo && go tool mygo dev`. The tool directive lives in the shell module, so run `go tool mygo` from `shell/mygo`, not the repository root.
 
 A plain `go build` in `shell/mygo` is not a release build: that binary has no embedded frontend and shows a "no frontend" page. Use the script or download a DMG instead.
 

@@ -22,14 +22,9 @@ npm ci
 npm run build
 test -f frontend-dist/index.html || { echo "frontend build produced no index.html" >&2; exit 1; }
 
-echo "== pinned MyGo CLI =="
-bin="$(mktemp -d)"
-trap 'rm -rf "$bin"' EXIT
-GOBIN="$bin" go install github.com/egoist/mygo/cmd/mygo@v0.10.0
-mygo="$bin/mygo"
-
 echo "== app bundle =="
-(cd shell/mygo && "$mygo" build)
+# The pinned CLI is declared as a Go tool in shell/mygo/go.mod.
+(cd shell/mygo && go tool mygo build)
 
 echo "== verify =="
 app="build/darwin-arm64/Sasmita.app"
