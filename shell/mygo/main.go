@@ -17,6 +17,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/desktop"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/mcp"
+	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/model/adapters"
 	"github.com/amaldevice/sasmita/internal/model/adapters/openai"
@@ -28,12 +29,13 @@ import (
 )
 
 type shellService struct {
-	bindings *desktop.Service
-	app      *appsvc.Service
-	mcp      *mcp.Manager
-	live     liveReporter
-	notifier desktopNotifier
-	tray     *shellTray
+	bindings    *desktop.Service
+	app         *appsvc.Service
+	attachments *media.Service
+	mcp         *mcp.Manager
+	live        liveReporter
+	notifier    desktopNotifier
+	tray        *shellTray
 }
 
 func (s *shellService) CreateConversation(ctx context.Context, projectID, title, modeID string) (desktop.ConversationDTO, error) {
@@ -143,14 +145,6 @@ func (s *shellService) CompactConversation(ctx context.Context, conversationID s
 	return s.bindings.CompactConversation(ctx, conversationID)
 }
 
-// PickAttachments opens the native file picker and returns absolute paths.
-// The browser never sees file handles; tools receive only these explicit roots.
-func (s *shellService) PickAttachments(ctx context.Context) ([]string, error) {
-	return mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent: mygo.CallerWindow(ctx), Title: "Attach files", Multiple: true,
-	})
-}
-
 // Diagnostics usage report. Hit-rate warnings live only in this command.
 func (s *shellService) GetUsageReport(ctx context.Context) (desktop.UsageReportDTO, error) {
 	return s.bindings.GetUsageReport(ctx)
@@ -255,6 +249,14 @@ func setup(shell *shellService) error {
 	if err := mygo.Protocol.Handle(artifacts.Scheme, artifacts.NewHandler(artifactStore)); err != nil {
 		return err
 	}
+	// Imported media lives beside the artifacts, addressed by content hash.
+	// The media:// route is read-only and serves previews by ID.
+	mediaStore := media.NewStore(filepath.Join(filepath.Dir(dbPath), "media"), store)
+	mediaService := media.NewService(mediaStore)
+	if err := mygo.Protocol.Handle(media.Scheme, media.NewHandler(mediaStore)); err != nil {
+		return err
+	}
+	shell.attachments = mediaService
 	now := time.Now()
 	// v1 has a single default Mode workspace; later tickets add project UI.
 	_ = store.CreateProject(context.Background(), &domain.Project{
@@ -273,7 +275,9 @@ func setup(shell *shellService) error {
 		modelRef = "gpt-4o-mini"
 	}
 	artifactsDir := filepath.Join(os.TempDir(), "sasmita-artifacts")
-	app := appsvc.New(store, appConfig(adapter, modelRef, artifactsDir, artifactService))
+	appCfg := appConfig(adapter, modelRef, artifactsDir, artifactService)
+	appCfg.Media = mediaStore
+	app := appsvc.New(store, appCfg)
 	// Runs left active by a previous process cannot still be executing here.
 	if _, err := app.RecoverStaleRuns(context.Background()); err != nil {
 		return err
@@ -312,6 +316,7 @@ func setup(shell *shellService) error {
 	app.SetProviderResolver(providerService.AdapterFor)
 	bindings := desktop.NewServiceWithProviders(app, providerService)
 	bindings.SetUIDataDir(artifactsDir)
+	bindings.SetMedia(mediaService)
 	// MCP servers are opt-in and only spawn a process once a tool is used.
 	mcpManager := mcp.NewManager(mcp.ManagerConfig{Store: store, Secrets: keyStore})
 	bindings.SetMCP(mcpManager)

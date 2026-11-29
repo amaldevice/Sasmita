@@ -9,6 +9,7 @@ require (
 	github.com/evanw/esbuild v0.25.12
 	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
 	github.com/modelcontextprotocol/go-sdk v1.8.0
+	golang.org/x/image v0.46.0
 	modernc.org/sqlite v1.63.0
 )
 

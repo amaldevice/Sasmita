@@ -4,6 +4,7 @@
   import { i18n } from './i18n.svelte';
   import ModeSwitch from './ModeSwitch.svelte';
   import type { Mode, SwitchEstimate } from './modes';
+  import type { Attachment } from './types';
 
   type Choice = 'mode' | 'model';
 
@@ -30,19 +31,15 @@
     modelId?: string;
     estimate?: (kind: Choice, value: string) => Promise<SwitchEstimate>;
     onselect?: (kind: Choice, value: string) => void;
-    attachments?: string[];
+    attachments?: Attachment[];
     onattach?: () => void | Promise<void>;
-    onremoveattachment?: (path: string) => void;
+    onremoveattachment?: (id: string) => void;
     /** A run is streaming: the rim light travels and Send becomes Stop. */
     working?: boolean;
     oncancel?: () => void;
   } = $props();
 
   const ready = $derived(value.trim().length > 0);
-
-  function basename(path: string): string {
-    return path.split(/[\\/]/).pop() ?? path;
-  }
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -78,15 +75,25 @@
 <form class={['composer', { working }]} onsubmit={submit}>
   {#if attachments.length > 0}
     <div class="attachments" data-testid="attachment-list">
-      {#each attachments as path (path)}
-        <span class="file" data-testid="attachment-chip" title={path}>
-          <span class="file-icon"><Icon name="file" size={15} /></span>
-          <span class="file-name">{basename(path)}</span>
+      {#each attachments as attachment (attachment.id)}
+        <span class="file" data-testid="attachment-chip" title={attachment.name}>
+          {#if attachment.kind === 'image' && attachment.previewUrl}
+            <img
+              class="thumb"
+              data-testid="attachment-thumb"
+              src={attachment.previewUrl}
+              alt={i18n.t('imagePreview')}
+              loading="lazy"
+            />
+          {:else}
+            <span class="file-icon"><Icon name="file" size={15} /></span>
+          {/if}
+          <span class="file-name">{attachment.name}</span>
           <button
             type="button"
             class="file-remove"
-            aria-label={`${i18n.t('remove')} ${basename(path)}`}
-            onclick={() => onremoveattachment(path)}
+            aria-label={`${i18n.t('remove')} ${attachment.name}`}
+            onclick={() => onremoveattachment(attachment.id)}
           ><Icon name="close" size={13} /></button>
         </span>
       {/each}
@@ -195,6 +202,7 @@
     animation: pop 180ms var(--ease-out);
   }
   .file-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--violet-wash); color: var(--accent); }
+  .thumb { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; background: var(--raise); }
   .file-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-remove { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); }
   .file-remove:hover:not(:disabled) { background: var(--line); color: var(--text); }

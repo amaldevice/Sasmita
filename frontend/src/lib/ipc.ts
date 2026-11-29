@@ -15,6 +15,7 @@ import { parseUIBlock } from './uiblocks';
 import type {
   Approval,
   ApprovalDecision,
+  Attachment,
   CompactionRecord,
   Conversation,
   ConversationDetail,
@@ -46,8 +47,8 @@ export interface IPC {
   moveConversation(conversationId: string, projectId: string): Promise<Conversation>;
   searchConversations(query: string, limit: number): Promise<SearchResult[]>;
   listProjects(): Promise<Project[]>;
-  /** Native file picker; returns filesystem paths usable as tool roots. */
-  pickAttachments(): Promise<string[]>;
+  /** Native picker plus import; returns typed media/document descriptors. */
+  pickAttachments(conversationId?: string): Promise<Attachment[]>;
   startRun(req: StartRunRequest, onEvent: (event: RunEvent) => void): Promise<RunHandle>;
   cancelRun(runId: string): Promise<void>;
   listRuns(conversationId: string): Promise<RunRecord[]>;
@@ -72,8 +73,11 @@ export interface IPC {
   listGenerationTasks(conversationId: string): Promise<GenerationTask[]>;
 }
 
-// The generated client is refreshed by `mygo generate`; these two bindings use
-// the same typed bridge for commands added in ticket #23.
+// The generated client is refreshed by `mygo generate`; these local bindings
+// use the same typed bridge for commands added after generation.
+const pickAttachmentsBinding = bind<[string], Attachment[]>(
+  'shellService.PickAttachments', (conversationID: string) => [conversationID],
+);
 const listPendingApprovalsBinding = bind<[string], Approval[]>(
   'shellService.ListPendingApprovals', (conversationID: string) => [conversationID],
 );
@@ -173,8 +177,8 @@ export class MyGoIPC implements IPC {
     return shellService.listProjects();
   }
 
-  pickAttachments(): Promise<string[]> {
-    return shellService.pickAttachments();
+  pickAttachments(conversationId = ''): Promise<Attachment[]> {
+    return pickAttachmentsBinding(conversationId);
   }
 
   getRunSnapshot(runId: string): Promise<RunSnapshot> {
@@ -255,7 +259,18 @@ interface StoredState {
   approvals: Record<string, StoredApproval>;
   attachmentsByRun: Record<string, string[]>;
   generations: GenerationTask[];
+  mediaIdsByRun: Record<string, string[]>;
+  mediaById: Record<string, Attachment>;
 }
+
+// A 1x1 PNG stands in for the app-owned media:// route in fake mode. The DOM
+// only ever holds this tiny placeholder, never a full-size image as base64.
+const FAKE_PREVIEW = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+const fakeImage: Attachment = {
+  id: 'media-image-1', kind: 'image', mime: 'image/png', name: 'whiteboard.png',
+  size: 1024, width: 640, height: 480, previewUrl: FAKE_PREVIEW,
+};
 
 function seedState(): StoredState {
   const now = new Date().toISOString();
@@ -279,6 +294,8 @@ function seedState(): StoredState {
     approvals: {},
     attachmentsByRun: {},
     generations: [],
+    mediaIdsByRun: {},
+    mediaById: {},
   };
 }
 
@@ -309,6 +326,8 @@ export class FakeIPC implements IPC {
             approvals: parsed.approvals ?? {},
             attachmentsByRun: parsed.attachmentsByRun ?? {},
             generations: parsed.generations ?? [],
+            mediaIdsByRun: parsed.mediaIdsByRun ?? {},
+            mediaById: parsed.mediaById ?? {},
           }
         : seedState();
     } catch {
@@ -407,8 +426,17 @@ export class FakeIPC implements IPC {
     return structuredClone(this.state.projects);
   }
 
-  async pickAttachments(): Promise<string[]> {
-    return ['note.txt'];
+  async pickAttachments(): Promise<Attachment[]> {
+    const params = new URLSearchParams(location.search);
+    if (params.get('image') === '1') {
+      this.state.mediaById[fakeImage.id] = fakeImage;
+      this.save();
+      return [fakeImage];
+    }
+    return [{
+      id: 'note.txt', kind: 'document', mime: 'text/plain', name: 'note.txt',
+      size: 16, path: 'note.txt',
+    }];
   }
 
   async compactConversation(conversationId: string): Promise<CompactionRecord> {
@@ -535,6 +563,8 @@ export class FakeIPC implements IPC {
     const detail = this.state.details[req.conversationId];
     if (!detail) throw new Error(`conversation ${req.conversationId} not found`);
 
+    const mediaIds = [...(req.mediaIds ?? [])];
+    const media = mediaIds.map((id) => this.state.mediaById[id]).filter((a): a is Attachment => !!a);
     detail.messages = [
       ...detail.messages,
       {
@@ -542,6 +572,7 @@ export class FakeIPC implements IPC {
         conversationId: req.conversationId,
         role: 'user',
         text: req.text,
+        media: media.length > 0 ? media : undefined,
         createdAt: new Date().toISOString(),
       },
     ];
@@ -552,6 +583,7 @@ export class FakeIPC implements IPC {
       answer: '',
     });
     this.state.attachmentsByRun[runId] = [...(req.attachments ?? [])];
+    this.state.mediaIdsByRun[runId] = mediaIds;
     this.save();
     this.replay(runId, req.conversationId, onEvent);
     return { runId };
