@@ -28,6 +28,12 @@
   let auth = $state<AuthScheme>('');
   let headerText = $state('');
 
+  function capabilityLabel(state: string): string {
+    if (state === 'supported') return i18n.t('capabilitySupported');
+    if (state === 'unsupported') return i18n.t('capabilityUnsupported');
+    return i18n.t('capabilityUnknown');
+  }
+
   onMount(async () => {
     profiles = await ipc.listProfiles();
     selectedId = profiles[0]?.id ?? '';
@@ -167,7 +173,9 @@
         <div class="model" data-testid="model-row">
           <strong>{model.id}</strong>
           <span class="num">tools: {model.capabilities.tools}</span>
-          <span class="num">vision: {model.capabilities.vision}</span>
+          <span class="num">{i18n.t('capabilityImage')}: {capabilityLabel(model.capabilities.vision)}</span>
+          <span class="num">{i18n.t('capabilityAudio')}: {capabilityLabel(model.capabilities.audioInput)}</span>
+          <span class="num">{i18n.t('capabilityVideo')}: {capabilityLabel(model.capabilities.videoInput)}</span>
           <span class="num">context: {model.capabilities.contextWindow ?? 'unknown'}</span>
           {#if model.limitedSupport}
             <span class="limited" data-testid="limited-support-mark">{i18n.t('limitedSupport')}</span>

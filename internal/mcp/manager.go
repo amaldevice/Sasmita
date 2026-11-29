@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"sort"
@@ -98,8 +100,25 @@ func NewManager(cfg ManagerConfig) *Manager {
 func (m *Manager) Add(ctx context.Context, req domain.AddMCPServerRequest) (*domain.MCPServer, error) {
 	name := strings.TrimSpace(req.Name)
 	command := strings.TrimSpace(req.Command)
-	if name == "" || command == "" {
-		return nil, fmt.Errorf("%w: name and command are required", domain.ErrInvalidArgument)
+	endpoint := strings.TrimSpace(req.URL)
+	transport := req.Transport
+	if transport == "" {
+		transport = domain.MCPTransportStdio
+	}
+	if !transport.Valid() {
+		return nil, fmt.Errorf("%w: unknown MCP transport %q", domain.ErrInvalidArgument, transport)
+	}
+	switch transport {
+	case domain.MCPTransportHTTP:
+		if name == "" || !validEndpoint(endpoint) {
+			return nil, fmt.Errorf("%w: name and URL are required for Streamable HTTP", domain.ErrInvalidArgument)
+		}
+		command = ""
+	case domain.MCPTransportStdio:
+		if name == "" || command == "" {
+			return nil, fmt.Errorf("%w: name and command are required", domain.ErrInvalidArgument)
+		}
+		endpoint = ""
 	}
 	id := m.cfg.NewID()
 	ref := "sasmita-mcp-" + id
@@ -109,7 +128,7 @@ func (m *Manager) Add(ctx context.Context, req domain.AddMCPServerRequest) (*dom
 	}
 	now := m.cfg.Now()
 	server := &domain.MCPServer{
-		ID: id, Name: name, Transport: domain.MCPTransportStdio, Command: command,
+		ID: id, Name: name, Transport: transport, Command: command, URL: endpoint,
 		Args:     append([]string(nil), req.Args...),
 		EnvNames: namesOf(req.Env), HeaderNames: namesOf(req.Headers),
 		SecretRef: ref, Enabled: false,
@@ -405,7 +424,10 @@ func (m *Manager) Close() error {
 }
 
 func (m *Manager) connect(ctx context.Context, server *domain.MCPServer, secret string) (*connection, error) {
-	env, _ := repositories.DecodeMCPSecret(secret)
+	env, headers := repositories.DecodeMCPSecret(secret)
+	if server.Transport == domain.MCPTransportHTTP {
+		return m.connectHTTP(ctx, server, headers)
+	}
 	cmd := exec.Command(server.Command, server.Args...)
 	cmd.Env = withEnv(os.Environ(), env)
 	transport := &sdk.CommandTransport{
@@ -430,6 +452,55 @@ func (m *Manager) connect(ctx context.Context, server *domain.MCPServer, secret 
 		session: session, cmd: cmd, lastUsed: time.Now(),
 		idle: server.IdleTimeout, sem: make(chan struct{}, server.Concurrency),
 	}, nil
+}
+
+// connectHTTP opens a Streamable HTTP session. Credential and extra header
+// values are added from the Keychain envelope on every request; they are never
+// read from SQLite or held on the connection after it closes.
+func (m *Manager) connectHTTP(ctx context.Context, server *domain.MCPServer, headers map[string]string) (*connection, error) {
+	transport := &sdk.StreamableClientTransport{
+		Endpoint:             server.URL,
+		HTTPClient:           &http.Client{Transport: &headerRoundTripper{base: http.DefaultTransport, headers: headers}},
+		DisableStandaloneSSE: true, // tool calls are request/response only; no lingering GET
+		MaxRetries:           -1,   // bound a slow or flooding server by the startup/call timeouts
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "Sasmita", Version: "0.1"}, nil)
+	startCtx, cancel := context.WithTimeout(ctx, server.StartupTimeout)
+	defer cancel()
+	session, err := client.Connect(startCtx, transport, nil)
+	if err != nil {
+		if errors.Is(startCtx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", errStartupTimeout, err)
+		}
+		return nil, err
+	}
+	return &connection{
+		session: session, lastUsed: time.Now(),
+		idle: server.IdleTimeout, sem: make(chan struct{}, server.Concurrency),
+	}, nil
+}
+
+// headerRoundTripper clones the request before adding headers so the shared
+// http.DefaultTransport is never mutated by concurrent tool calls.
+type headerRoundTripper struct {
+	base    http.RoundTripper
+	headers map[string]string
+}
+
+func (t *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if len(t.headers) == 0 {
+		return t.base.RoundTrip(req)
+	}
+	clone := req.Clone(req.Context())
+	for name, value := range t.headers {
+		clone.Header.Set(name, value)
+	}
+	return t.base.RoundTrip(clone)
+}
+
+func validEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 func (m *Manager) listTools(ctx context.Context, conn *connection, server *domain.MCPServer) ([]domain.MCPTool, error) {

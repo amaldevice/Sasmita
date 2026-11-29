@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
+	"github.com/amaldevice/sasmita/internal/backup"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/mcp"
 	"github.com/amaldevice/sasmita/internal/media"
@@ -180,12 +181,16 @@ type ApprovalDTO struct {
 // Bindings is the typed IPC surface exposed to the frontend.
 type Bindings interface {
 	GenerationCommands
+	ExportCommands
 	CreateConversation(ctx context.Context, projectID, title, modeID string) (ConversationDTO, error)
 	ListConversations(ctx context.Context, projectID, cursor string, limit int) (ConversationPageDTO, error)
 	ListRecentConversations(ctx context.Context, cursor string, limit int) (ConversationPageDTO, error)
 	GetConversation(ctx context.Context, conversationID string) (ConversationDetailDTO, error)
 	RenameConversation(ctx context.Context, conversationID, title string) (ConversationDTO, error)
 	MoveConversation(ctx context.Context, conversationID, projectID string) (ConversationDTO, error)
+	// DeleteConversation is an explicit user action; it removes the conversation
+	// and every row and file it owns (ticket #76).
+	DeleteConversation(ctx context.Context, conversationID string) error
 	SearchConversations(ctx context.Context, query string, limit int) ([]SearchResultDTO, error)
 	ListProjects(ctx context.Context) ([]ProjectDTO, error)
 	// ImportAttachments imports picked media and returns typed DTOs. Documents
@@ -226,6 +231,11 @@ type Bindings interface {
 	EnableMCPServer(ctx context.Context, id string) error
 	DisableMCPServer(ctx context.Context, id string) error
 	RemoveMCPServer(ctx context.Context, id string) error
+	// Data commands back Settings › Data. The shell owns the file dialogs and
+	// passes only an absolute archive path across this boundary.
+	GetDataUsage(ctx context.Context) (DataUsageDTO, error)
+	BackupData(ctx context.Context, path string) (BackupResultDTO, error)
+	RestoreData(ctx context.Context, path string) (RestoreResultDTO, error)
 }
 
 // Service adapts the application service to the typed bindings. It is shared
@@ -237,6 +247,7 @@ type Service struct {
 	localProbe onboarding.Probe
 	uiDataDir  string
 	media      *media.Service
+	backup     *backup.Service
 }
 
 // SetUIDataDir configures the read-only artifact directory used by the bounded
@@ -331,6 +342,10 @@ func (s *Service) MoveConversation(ctx context.Context, conversationID, projectI
 		return ConversationDTO{}, err
 	}
 	return conversationDTO(*conv), nil
+}
+
+func (s *Service) DeleteConversation(ctx context.Context, conversationID string) error {
+	return s.svc.DeleteConversation(ctx, conversationID)
 }
 
 func (s *Service) SearchConversations(ctx context.Context, query string, limit int) ([]SearchResultDTO, error) {

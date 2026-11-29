@@ -10,20 +10,26 @@ import uiReplay from '../fixtures/ui-blocks.json';
 import visualReplay from '../fixtures/visual-first.json';
 import { shellService } from '../mygo';
 import { isActiveStatus, latestSeq } from './activity';
+import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
   Approval,
   ApprovalDecision,
   Attachment,
+  BackupResult,
   CompactionRecord,
   Conversation,
   ConversationDetail,
+  ConversationExport,
+  DataCounts,
+  DataUsage,
   GenerationTask,
   PasteMediaRequest,
   Project,
   ReportExport,
   ReportSection,
+  RestoreResult,
   Role,
   RunEvent,
   StartGenerationRequest,
@@ -48,6 +54,8 @@ export interface IPC {
   getConversation(conversationId: string): Promise<ConversationDetail>;
   renameConversation(conversationId: string, title: string): Promise<Conversation>;
   moveConversation(conversationId: string, projectId: string): Promise<Conversation>;
+  /** Explicit user action: remove one conversation and everything it owns. */
+  deleteConversation(conversationId: string): Promise<void>;
   searchConversations(query: string, limit: number): Promise<SearchResult[]>;
   listProjects(): Promise<Project[]>;
   /** Native picker plus import; returns typed media/document descriptors. */
@@ -65,6 +73,8 @@ export interface IPC {
   listPendingApprovals(conversationId: string): Promise<Approval[]>;
   /** User-requested compaction; returns the stored structured summary. */
   compactConversation(conversationId: string): Promise<CompactionRecord>;
+  /** Native folder picker plus Markdown/media/artifact export. */
+  exportConversation(conversationId: string): Promise<ConversationExport>;
   /** args is the exact bound payload; an empty or changed value must be rejected. */
   resolveApproval(approvalId: string, decision: ApprovalDecision, args: string): Promise<void>;
   /** Bounded, read-only fetch of a large dataset referenced by a UI block. */
@@ -79,6 +89,10 @@ export interface IPC {
   cancelGeneration(taskId: string): Promise<void>;
   getGenerationTask(taskId: string): Promise<GenerationTask>;
   listGenerationTasks(conversationId: string): Promise<GenerationTask[]>;
+  /** Settings › Data: usage and user-chosen backup/restore (#77). */
+  getDataUsage(): Promise<DataUsage>;
+  backupData(): Promise<BackupResult>;
+  restoreData(): Promise<RestoreResult>;
   /** Editing and export append immutable versions; approved work is preserved. */
   approveSection(taskId: string, sectionId: string): Promise<void>;
   regenerateSection(taskId: string, sectionId: string): Promise<void>;
@@ -118,6 +132,12 @@ const resolveApprovalBinding = bind<[string, string, string], void>(
 const compactConversationBinding = bind<[string], CompactionRecord>(
   'shellService.CompactConversation', (conversationID: string) => [conversationID],
 );
+const exportConversationBinding = bind<[string], ConversationExport>(
+  'shellService.ExportConversation', (conversationID: string) => [conversationID],
+);
+const deleteConversationBinding = bind<[string], void>(
+  'shellService.DeleteConversation', (conversationID: string) => [conversationID],
+);
 // Generated mygo.ts is refreshed by `mygo generate`; these long-form bindings
 // are declared locally for the same typed bridge (ticket #86).
 const startGenerationBinding = bind<[StartGenerationRequest], string>(
@@ -140,6 +160,17 @@ const getGenerationTaskBinding = bind<[string], GenerationTask>(
 );
 const listGenerationTasksBinding = bind<[string], GenerationTask[]>(
   'shellService.ListGenerationTasks', (conversationID: string) => [conversationID],
+);
+// Data commands are declared locally: generated mygo.ts is refreshed by
+// `mygo generate`, but the shell owns the native file dialogs.
+const getDataUsageBinding = bind<[], DataUsage>(
+  'shellService.GetDataUsage', () => [],
+);
+const backupDataBinding = bind<[], BackupResult>(
+  'shellService.BackupData', () => [],
+);
+const restoreDataBinding = bind<[], RestoreResult>(
+  'shellService.RestoreData', () => [],
 );
 const approveSectionBinding = bind<[string, string], void>(
   'shellService.ApproveSection', (taskID: string, sectionID: string) => [taskID, sectionID],
@@ -215,6 +246,10 @@ export class MyGoIPC implements IPC {
     return shellService.moveConversation(conversationId, projectId);
   }
 
+  async deleteConversation(conversationId: string): Promise<void> {
+    await deleteConversationBinding(conversationId);
+  }
+
   async searchConversations(query: string, limit: number): Promise<SearchResult[]> {
     return shellService.searchConversations(query, limit);
   }
@@ -247,6 +282,10 @@ export class MyGoIPC implements IPC {
 
   compactConversation(conversationId: string): Promise<CompactionRecord> {
     return compactConversationBinding(conversationId);
+  }
+
+  exportConversation(conversationId: string): Promise<ConversationExport> {
+    return exportConversationBinding(conversationId);
   }
 
   async getUIData(ref: string, limit: number): Promise<UIData> {
@@ -291,6 +330,21 @@ export class MyGoIPC implements IPC {
     return listGenerationTasksBinding(conversationId);
   }
 
+  getDataUsage(): Promise<DataUsage> {
+    return getDataUsageBinding();
+  }
+
+  backupData(): Promise<BackupResult> {
+    return backupDataBinding();
+  }
+
+  async restoreData(): Promise<RestoreResult> {
+    const result = await restoreDataBinding();
+    // The Go side rebuilt its service graph over the swapped data directory;
+    // the renderer must reload to drop its own view of the old history.
+    return { ...result, reload: true };
+  }
+
   async approveSection(taskId: string, sectionId: string): Promise<void> {
     await approveSectionBinding(taskId, sectionId);
   }
@@ -321,6 +375,12 @@ interface StoredApproval {
   card: Approval;
 }
 
+interface StoredData {
+  usage: DataUsage;
+  lastBackup: BackupResult | null;
+  lastRestore: RestoreResult | null;
+}
+
 interface StoredState {
   conversations: Conversation[];
   details: Record<string, ConversationDetail>;
@@ -331,9 +391,14 @@ interface StoredState {
   attachmentsByRun: Record<string, string[]>;
   generations: GenerationTask[];
   reportExports: ReportExport[];
+  conversationExports: ConversationExport[];
   mediaIdsByRun: Record<string, string[]>;
   mediaById: Record<string, Attachment>;
+  data: StoredData;
 }
+
+// The fake build reports a schema version; no migration SQL runs in seam 2.
+const FAKE_SCHEMA_VERSION = 18;
 
 // A 1x1 PNG stands in for the app-owned media:// route in fake mode. The DOM
 // only ever holds this tiny placeholder, never a full-size image as base64.
@@ -342,6 +407,12 @@ const FAKE_PREVIEW = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYA
 const fakeImage: Attachment = {
   id: 'media-image-1', kind: 'image', mime: 'image/png', name: 'whiteboard.png',
   size: 1024, width: 640, height: 480, previewUrl: FAKE_PREVIEW,
+};
+const fakeAudio: Attachment = {
+  id: 'media-audio-1', kind: 'audio', mime: 'audio/mpeg', name: 'voice-note.mp3', size: 2048,
+};
+const fakeVideo: Attachment = {
+  id: 'media-video-1', kind: 'video', mime: 'video/mp4', name: 'screen-recording.mp4', size: 4096,
 };
 
 function seedState(): StoredState {
@@ -367,9 +438,47 @@ function seedState(): StoredState {
     attachmentsByRun: {},
     generations: [],
     reportExports: [],
+    conversationExports: [],
     mediaIdsByRun: {},
     mediaById: {},
+    data: {
+      usage: {
+        historyBytes: 2 * 1024 * 1024,
+        artifactsBytes: 512 * 1024,
+        mediaBytes: 1024 * 1024,
+        totalBytes: 3 * 1024 * 1024 + 512 * 1024,
+      },
+      lastBackup: null,
+      lastRestore: null,
+    },
   };
+}
+
+/** Mirrors the Go send gate for seam 2. Missing metadata stays unknown. */
+function fakeSendGate(req: StartRunRequest, media: Attachment[]): void {
+  let stored: { models?: Record<string, ModelInfo[]> } = {};
+  try {
+    const raw = localStorage.getItem(CONNECTIONS_STORAGE_KEY);
+    if (raw) stored = JSON.parse(raw) as typeof stored;
+  } catch {
+    return;
+  }
+  const list = stored.models?.[req.providerId ?? ''] ?? [];
+  const model = list.find((info) => info.id === (req.modelRef || list[0]?.id));
+  if (!model) return;
+  const refused: Modality[] = [];
+  const seen = new Set<Modality>();
+  for (const item of media) {
+    if (item.kind === 'document') continue;
+    const modality = item.kind;
+    if (!seen.has(modality) && capabilityOf(model, modality) === 'unsupported') {
+      seen.add(modality);
+      refused.push(modality);
+    }
+  }
+  if (refused.length > 0) {
+    throw new Error(`media_unsupported model=${model.id} modalities=${refused.join(',')}`);
+  }
 }
 
 /**
@@ -401,8 +510,10 @@ export class FakeIPC implements IPC {
             attachmentsByRun: parsed.attachmentsByRun ?? {},
             generations: parsed.generations ?? [],
             reportExports: parsed.reportExports ?? [],
+            conversationExports: parsed.conversationExports ?? [],
             mediaIdsByRun: parsed.mediaIdsByRun ?? {},
             mediaById: parsed.mediaById ?? {},
+            data: parsed.data ?? seedState().data,
           }
         : seedState();
     } catch {
@@ -481,6 +592,31 @@ export class FakeIPC implements IPC {
     return this.state.conversations.find((c) => c.id === conversationId)!;
   }
 
+  async deleteConversation(conversationId: string): Promise<void> {
+    const runIds = this.state.runs
+      .filter((run) => run.conversationId === conversationId)
+      .map((run) => run.runId);
+    this.state.conversations = this.state.conversations.filter((c) => c.id !== conversationId);
+    delete this.state.details[conversationId];
+    for (const runId of runIds) {
+      delete this.state.snapshots[runId];
+      delete this.state.attachmentsByRun[runId];
+      delete this.state.mediaIdsByRun[runId];
+    }
+    this.state.runs = this.state.runs.filter((run) => run.conversationId !== conversationId);
+    this.state.approvals = Object.fromEntries(
+      Object.entries(this.state.approvals).filter(([, approval]) => approval.conversationId !== conversationId),
+    );
+    const removedExports = new Set(
+      this.state.generations
+        .filter((task) => task.conversationId === conversationId)
+        .map((task) => `export-${task.id}`),
+    );
+    this.state.reportExports = this.state.reportExports.filter((item) => !removedExports.has(item.artifactId));
+    this.state.generations = this.state.generations.filter((task) => task.conversationId !== conversationId);
+    this.save();
+  }
+
   async searchConversations(query: string, limit: number): Promise<SearchResult[]> {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (terms.length === 0) return [];
@@ -507,6 +643,16 @@ export class FakeIPC implements IPC {
       this.state.mediaById[fakeImage.id] = fakeImage;
       this.save();
       return [fakeImage];
+    }
+    if (params.get('audio') === '1') {
+      this.state.mediaById[fakeAudio.id] = fakeAudio;
+      this.save();
+      return [fakeAudio];
+    }
+    if (params.get('video') === '1') {
+      this.state.mediaById[fakeVideo.id] = fakeVideo;
+      this.save();
+      return [fakeVideo];
     }
     return [{
       id: 'note.txt', kind: 'document', mime: 'text/plain', name: 'note.txt',
@@ -549,6 +695,30 @@ export class FakeIPC implements IPC {
     }
     this.save();
     return record;
+  }
+
+  async exportConversation(conversationId: string): Promise<ConversationExport> {
+    const conversation = this.state.conversations.find((item) => item.id === conversationId);
+    if (!conversation) throw new Error(`conversation ${conversationId} not found`);
+    const detail = this.state.details[conversationId];
+    const messages = detail?.messages ?? [];
+    const mediaCount = new Set(messages.flatMap((m) => (m.media ?? []).map((item) => item.id))).size;
+    const taskIds = this.state.generations
+      .filter((task) => task.conversationId === conversationId)
+      .map((task) => task.id);
+    const artifactCount = this.state.reportExports.filter((item) =>
+      taskIds.some((id) => item.artifactId.endsWith(id)),
+    ).length;
+    const record: ConversationExport = {
+      conversationId,
+      path: conversationId,
+      markdownPath: `${conversationId}/conversation.md`,
+      mediaCount,
+      artifactCount,
+    };
+    this.state.conversationExports.push(record);
+    this.save();
+    return structuredClone(record);
   }
 
   async getRunSnapshot(runId: string): Promise<RunSnapshot> {
@@ -654,6 +824,7 @@ export class FakeIPC implements IPC {
 
     const mediaIds = [...(req.mediaIds ?? [])];
     const media = mediaIds.map((id) => this.state.mediaById[id]).filter((a): a is Attachment => !!a);
+    fakeSendGate(req, media); // before any run or message is stored
     detail.messages = [
       ...detail.messages,
       {
@@ -784,6 +955,48 @@ export class FakeIPC implements IPC {
     return this.state.generations
       .filter((task) => task.conversationId === conversationId)
       .map((task) => structuredClone(task));
+  }
+
+  async getDataUsage(): Promise<DataUsage> {
+    return structuredClone(this.state.data.usage);
+  }
+
+  async backupData(): Promise<BackupResult> {
+    const counts: DataCounts = {
+      conversations: this.state.conversations.length,
+      approvals: Object.keys(this.state.approvals).length,
+      artifacts: 1,
+      media: Object.keys(this.state.mediaById).length,
+    };
+    const result: BackupResult = {
+      path: `sasmita-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`,
+      bytes: this.state.data.usage.totalBytes,
+      schemaVersion: FAKE_SCHEMA_VERSION,
+      counts,
+    };
+    this.state.data.lastBackup = result;
+    this.save();
+    return structuredClone(result);
+  }
+
+  async restoreData(): Promise<RestoreResult> {
+    // The corrupt fixture exercises the plain refusal in seam 2 as well.
+    if (new URLSearchParams(location.search).get('corrupt') === '1') {
+      throw new Error('backup file is damaged or not a Sasmita backup');
+    }
+    const last = this.state.data.lastBackup;
+    const counts: DataCounts = last
+      ? structuredClone(last.counts)
+      : { conversations: 0, approvals: 0, artifacts: 0, media: 0 };
+    const result: RestoreResult = {
+      path: last?.path ?? '',
+      schemaVersion: last?.schemaVersion ?? FAKE_SCHEMA_VERSION,
+      counts,
+      reload: false,
+    };
+    this.state.data.lastRestore = result;
+    this.save();
+    return result;
   }
 
   private editableSection(taskId: string, sectionId: string): ReportSection {

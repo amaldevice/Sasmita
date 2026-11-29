@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amaldevice/sasmita/internal/desktop"
+	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/persistence/migrations"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
@@ -30,6 +32,15 @@ func TestSeam1PastedBytesUseThePickerImportPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := repositories.New(db)
+	now := time.Now()
+	if err := repo.CreateProject(ctx, &domain.Project{ID: "p1", Name: "Paste", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CreateConversation(ctx, &domain.Conversation{
+		ID: "conv-paste", ProjectID: "p1", Title: "Paste", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	store := media.NewStore(filepath.Join(dir, "media"), repo)
 	bindings := desktop.NewService(nil)
 	bindings.SetMedia(media.NewService(store))

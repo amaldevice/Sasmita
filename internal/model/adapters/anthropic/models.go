@@ -56,8 +56,13 @@ func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
 		out = append(out, model.ModelInfo{
 			ID: m.ID,
 			Capabilities: model.ModelCapabilities{
-				Tools:         model.BoolCapability(m.SupportsTools),
-				Vision:        model.BoolCapability(vision),
+				Tools:  model.BoolCapability(m.SupportsTools),
+				Vision: model.BoolCapability(vision),
+				// The Anthropic-compatible wire format has no native audio or
+				// video input; report both unsupported so the send gate can
+				// refuse before a provider request (ticket #68).
+				AudioInput:    model.CapabilityUnsupported,
+				VideoInput:    model.CapabilityUnsupported,
 				ContextWindow: window,
 			},
 		})

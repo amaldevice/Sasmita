@@ -19,7 +19,10 @@ export interface ProviderProfile {
 
 export interface Capabilities {
   tools: CapabilityState;
+  /** Images; the Go field is still named Vision. */
   vision: CapabilityState;
+  audioInput: CapabilityState;
+  videoInput: CapabilityState;
   contextWindow: number | null;
 }
 
@@ -28,6 +31,20 @@ export interface ModelInfo {
   capabilities: Capabilities;
   /** Failed the S3 gate: meta-tools and visual-first are off for this model. */
   limitedSupport: boolean;
+}
+
+/** A media modality as it appears in canonical history and the send gate. */
+export type Modality = 'image' | 'audio' | 'video';
+
+/** Reads one modality from a model's capability profile. Unknown if no model. */
+export function capabilityOf(model: ModelInfo | undefined, modality: Modality): CapabilityState {
+  if (!model) return 'unknown';
+  switch (modality) {
+    case 'image': return model.capabilities.vision;
+    case 'audio': return model.capabilities.audioInput;
+    case 'video': return model.capabilities.videoInput;
+    default: return 'unknown';
+  }
 }
 
 export interface ConnectionResult {
@@ -103,7 +120,9 @@ export class MyGoConnectionIPC implements ConnectionIPC {
   }
 }
 
-const STORAGE_KEY = 'sasmita.connections.v1';
+/** Shared with the fake send gate so it observes the same model list. */
+export const CONNECTIONS_STORAGE_KEY = 'sasmita.connections.v1';
+const STORAGE_KEY = CONNECTIONS_STORAGE_KEY;
 
 interface StoredState {
   profiles: ProviderProfile[];
@@ -132,12 +151,18 @@ function baseline(): StoredState {
       'profile-ok': [
         {
           id: 'model-a',
-          capabilities: { tools: 'unknown', vision: 'unknown', contextWindow: null },
+          capabilities: {
+            tools: 'unknown', vision: 'unknown', audioInput: 'unknown',
+            videoInput: 'unknown', contextWindow: null,
+          },
           limitedSupport: false,
         },
         {
           id: 'model-b',
-          capabilities: { tools: 'supported', vision: 'unsupported', contextWindow: 200000 },
+          capabilities: {
+            tools: 'supported', vision: 'unsupported', audioInput: 'supported',
+            videoInput: 'unsupported', contextWindow: 200000,
+          },
           limitedSupport: true,
         },
       ],

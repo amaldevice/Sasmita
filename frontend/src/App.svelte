@@ -9,9 +9,16 @@
   import { createArtifactIPC, fixtureArtifactData, type ArtifactRecord } from './lib/artifacts';
   import Composer from './lib/Composer.svelte';
   import CursorField from './lib/CursorField.svelte';
+  import DataSettings from './lib/DataSettings.svelte';
   import Connections from './lib/Connections.svelte';
   import Diagnostics from './lib/Diagnostics.svelte';
-  import { createConnectionIPC, type ModelInfo, type ProviderProfile } from './lib/connections';
+  import {
+    capabilityOf,
+    createConnectionIPC,
+    type ModelInfo,
+    type Modality,
+    type ProviderProfile,
+  } from './lib/connections';
   import { egressProviderLabel } from './lib/egress';
   import EmptyState from './lib/EmptyState.svelte';
   import InterruptedRun from './lib/InterruptedRun.svelte';
@@ -85,6 +92,7 @@
   let showConnections = $state(false);
   let showMCP = $state(false);
   let showModes = $state(false);
+  let showData = $state(false);
   let collapsed = $state(false);
   let view = $state<ShellView>('chat');
   let searchQuery = $state('');
@@ -109,11 +117,18 @@
   let modelId = $state('');
   let providerId = $state('');
   let sendNotice = $state('');
+  // Export reports the folder it wrote to; the Markdown lives there with links.
+  let exportPath = $state('');
+  // A typed send-gate refusal keeps the modalities and the models that can
+  // accept them so the composer can offer a one-click switch.
+  let sendRefusal = $state<{ modalities: Modality[]; candidates: string[] } | null>(null);
   // Reading layout is view-local: Chat opens one column, Baca two columns below.
   let format = $state<AnswerFormat>(DEFAULT_FORMATS.chat);
   let panelArtifact = $state<ArtifactRecord | null>(null);
   let panelState = $state<'side' | 'fullscreen'>('side');
   let menuOpen = $state(false);
+  let deleteTarget = $state<Conversation | null>(null);
+  let deleteError = $state('');
   // Opening the side panel tucks the sidebar into the rail; closing restores it.
   let collapsedBeforePanel = false;
   // Injected once at mount. Reactive so Settings can open the Mode editor
@@ -296,6 +311,10 @@
       menuOpen = false;
       return;
     }
+    if (event.key === 'Escape' && deleteTarget) {
+      cancelDelete();
+      return;
+    }
     if (event.key === 'Escape' && panelArtifact) {
       event.preventDefault();
       if (panelState === 'fullscreen') panelState = 'side';
@@ -392,6 +411,38 @@
     return i18n.t('imageUnsupported');
   }
 
+  function refusalCopy(modality: string): string {
+    if (modality === 'image') return i18n.t('mediaUnsupportedImage');
+    if (modality === 'video') return i18n.t('mediaUnsupportedVideo');
+    return i18n.t('mediaUnsupportedAudio');
+  }
+
+  // The Go send gate returns a stable code; all user-facing copy lives here.
+  function handleSendError(cause: unknown) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (!message.includes('media_unsupported')) {
+      sendNotice = message;
+      return;
+    }
+    const raw = message.match(/modalities=([a-z,]+)/)?.[1] ?? '';
+    const modalities = raw
+      .split(',')
+      .filter((m): m is Modality => m === 'image' || m === 'audio' || m === 'video');
+    const selected = models.find((model) => model.id === (modelId || 'gpt-test'));
+    const candidates = models
+      .filter((model) => model.id !== selected?.id)
+      .filter((model) => modalities.every((m) => capabilityOf(model, m) === 'supported'))
+      .map((model) => model.id);
+    sendRefusal = { modalities, candidates };
+    sendNotice = [...modalities.map(refusalCopy), i18n.t('chooseAnotherModel')].join(' ');
+  }
+
+  function switchModelTo(id: string) {
+    selectChoice('model', id);
+    sendRefusal = null;
+    sendNotice = '';
+  }
+
   // Picker, paste and drop all converge here: one deduplicated list of typed
   // descriptors, with image bytes crossing IPC only for the latter two.
   function addAttachments(picked: Attachment[]) {
@@ -404,6 +455,7 @@
     try {
       addAttachments(await ipc.pickAttachments(selectedId));
       sendNotice = '';
+      sendRefusal = null;
     } catch (cause) {
       sendNotice = attachErrorNotice(cause);
     }
@@ -437,6 +489,7 @@
   async function selectProfile(id: string) {
     providerId = id;
     sendNotice = '';
+    sendRefusal = null;
     models = [];
     if (!id || !connectionIPC) return;
     models = await connectionIPC.listModels(id);
@@ -450,9 +503,19 @@
       return;
     }
     sendNotice = '';
-    const mediaIds = attachments.filter((item) => item.kind === 'image').map((item) => item.id);
+    sendRefusal = null;
+    const refs = modelId || 'gpt-test';
+    const model = models.find((item) => item.id === refs);
+    const media = attachments.filter(
+      (item): item is Attachment & { kind: Modality } => item.kind !== 'document',
+    );
+    const mediaIds = media.map((item) => item.id);
     const paths = attachments.filter((item) => item.kind === 'document').map((item) => item.path ?? item.id);
-    const media = attachments.filter((item) => item.kind === 'image');
+    // Unknown support is not a refusal: the run proceeds with a gentle notice.
+    if (media.some((item) => capabilityOf(model, item.kind) === 'unknown')) {
+      sendNotice = i18n.t('mediaUnknownNotice');
+    }
+    const before = detail.messages.length;
     const userMessage = {
       id: `local-${Date.now()}`,
       conversationId: selectedId,
@@ -463,15 +526,23 @@
     };
     detail.messages = [...detail.messages, userMessage];
     run.begin();
-    const handle = await ipc.startRun(
-      {
-        conversationId: selectedId, text, modelRef: modelId || 'gpt-test', modeId, providerId,
-        attachments: paths, mediaIds,
-      },
-      applyEvent,
-    );
-    attachments = [];
-    run.setRunId(handle.runId);
+    try {
+      const handle = await ipc.startRun(
+        {
+          conversationId: selectedId, text, modelRef: refs, modeId, providerId,
+          attachments: paths, mediaIds,
+        },
+        applyEvent,
+      );
+      attachments = [];
+      run.setRunId(handle.runId);
+    } catch (cause) {
+      // A refused send leaves no run and no optimistic user turn behind; the
+      // attachments stay so a one-click switch can retry immediately.
+      detail.messages = detail.messages.slice(0, before);
+      run.streaming = false;
+      handleSendError(cause);
+    }
   }
 
   function getUIData(ref: string, limit: number) {
@@ -492,6 +563,13 @@
     if (!ipc || !selectedId) return;
     const record = await ipc.compactConversation(selectedId);
     compactionSummary = record.summary;
+  }
+
+  async function exportConversation() {
+    if (!ipc || !selectedId) return;
+    menuOpen = false;
+    const result = await ipc.exportConversation(selectedId);
+    if (result.path) exportPath = result.markdownPath;
   }
 
   type ReportCreateRequest = {
@@ -577,35 +655,40 @@
 
   function approveReportSection(sectionId: string) {
     const task = activeReport;
-    if (!ipc || !task) return;
-    void reportEdit(() => ipc.approveSection(task.id, sectionId));
+    const client = ipc;
+    if (!client || !task) return;
+    void reportEdit(() => client.approveSection(task.id, sectionId));
   }
 
   function regenerateReportSection(sectionId: string) {
     const task = activeReport;
-    if (!ipc || !task) return;
-    void reportEdit(() => ipc.regenerateSection(task.id, sectionId));
+    const client = ipc;
+    if (!client || !task) return;
+    void reportEdit(() => client.regenerateSection(task.id, sectionId));
   }
 
   function rewriteReportSection(req: { sectionId: string; old: string; next: string }) {
     const task = activeReport;
-    if (!ipc || !task) return;
-    void reportEdit(() => ipc.rewriteSelection(task.id, req.sectionId, req.old, req.next));
+    const client = ipc;
+    if (!client || !task) return;
+    void reportEdit(() => client.rewriteSelection(task.id, req.sectionId, req.old, req.next));
   }
 
   function continueReportSection(req: { sectionId: string; instruction: string }) {
     const task = activeReport;
-    if (!ipc || !task) return;
-    void reportEdit(() => ipc.continueSection(task.id, req.sectionId, req.instruction));
+    const client = ipc;
+    if (!client || !task) return;
+    void reportEdit(() => client.continueSection(task.id, req.sectionId, req.instruction));
   }
 
   function exportReport() {
     const task = activeReport;
-    if (!ipc || !task) return;
+    const client = ipc;
+    if (!client || !task) return;
     reportNotice = '';
     void reportEdit(
       async () => {
-        const result = await ipc.exportReport(task.id);
+        const result = await client.exportReport(task.id);
         reportNotice = `${result.ref} — ${i18n.t('reportVersion')} ${result.version}`;
       },
     );
@@ -648,6 +731,64 @@
     detail = { ...detail, conversation: updated };
     conversations = conversations.map((c) => (c.id === updated.id ? updated : c));
     moving = false;
+  }
+
+  // Deletion is always confirmed by the user, never inferred or automatic.
+  function askDelete() {
+    menuOpen = false;
+    if (!detail) return;
+    deleteTarget = detail.conversation;
+    deleteError = '';
+  }
+
+  function cancelDelete() {
+    deleteTarget = null;
+    deleteError = '';
+  }
+
+  async function refreshSearch() {
+    if (!ipc || !searched || !searchQuery.trim()) {
+      searchResults = [];
+      return;
+    }
+    searchResults = await ipc.searchConversations(searchQuery.trim(), 20);
+  }
+
+  async function confirmDelete() {
+    const client = ipc;
+    const target = deleteTarget;
+    if (!client || !target) return;
+    try {
+      await client.deleteConversation(target.id);
+    } catch {
+      deleteError = i18n.t('deleteConversationFailed');
+      return;
+    }
+    deleteTarget = null;
+    // Drop every read model owned by the conversation before the next paint.
+    const removedRuns = runs.filter((record) => record.conversationId === target.id).map((record) => record.runId);
+    for (const runId of removedRuns) seenRuns.delete(runId);
+    runs = runs.filter((record) => record.conversationId !== target.id);
+    generationTasks = generationTasks.filter((task) => task.conversationId !== target.id);
+    searchResults = searchResults.filter((result) => result.conversationId !== target.id);
+    delete badges[target.id];
+    const recent = await safe(() => client.listRecentConversations('', 50), {
+      items: [] as Conversation[], nextCursor: '',
+    });
+    conversations = recent.items;
+    if (target.id === selectedId) {
+      const next = conversations[0];
+      selectedId = next?.id ?? '';
+      detail = next ? await safe(() => client.getConversation(next.id), null) : null;
+      if (detail) moveProject = detail.conversation.projectId;
+      renaming = false;
+      moving = false;
+      run = new ChatRun();
+      await refreshRuns();
+      await refreshReports();
+    }
+    await refreshBadges();
+    await refreshSearch();
   }
 </script>
 
@@ -738,6 +879,12 @@
                     <Icon name="expand" size={16} />{i18n.t('openFolder')}
                   </button>
                 {/if}
+                <button role="menuitem" data-testid="export-conversation" onclick={() => void exportConversation()}>
+                  <Icon name="file" size={16} />{i18n.t('exportConversation')}
+                </button>
+                <button role="menuitem" class="danger" data-testid="delete-button" onclick={askDelete}>
+                  <Icon name="trash" size={16} />{i18n.t('deleteConversation')}
+                </button>
               </div>
             {/if}
           </div>
@@ -761,6 +908,29 @@
           </select>
           <button class="primary" data-testid="move-save" onclick={() => void saveMove()}>{i18n.t('save')}</button>
           <button data-testid="move-cancel" onclick={() => (moving = false)}>{i18n.t('cancel')}</button>
+        </div>
+      {/if}
+      {#if deleteTarget}
+        <div class="confirm-backdrop">
+          <div
+            class="confirm"
+            role="dialog"
+            aria-modal="true"
+            aria-label={i18n.t('deleteConversation')}
+            data-testid="delete-confirm"
+          >
+            <h2>{i18n.t('deleteConversation')}</h2>
+            <p>{i18n.t('deleteConversationBody').replace('{title}', deleteTarget.title)}</p>
+            {#if deleteError}
+              <p class="notice" role="alert">{deleteError}</p>
+            {/if}
+            <div class="confirm-actions">
+              <button data-testid="delete-cancel" onclick={cancelDelete}>{i18n.t('cancel')}</button>
+              <button class="danger" data-testid="delete-confirm-button" onclick={() => void confirmDelete()}>
+                {i18n.t('deleteConversationConfirm')}
+              </button>
+            </div>
+          </div>
         </div>
       {/if}
 
@@ -805,7 +975,7 @@
               <article class="message user" data-testid="user-message" role="group" aria-label={i18n.t('you')}>
                 {#if message.media && message.media.length > 0}
                   <div class="bubble-media" data-testid="bubble-media">
-                    {#each message.media as image (image.id)}
+                    {#each message.media.filter((item) => item.kind === 'image') as image (image.id)}
                       <button
                         type="button"
                         class="bubble-image-open"
@@ -888,8 +1058,29 @@
       </div>
 
       <div class="dock" data-view={readingView}>
-        {#if sendNotice}
+        {#if sendNotice && !sendRefusal}
           <p class="notice" data-testid="send-notice" role="status">{sendNotice}</p>
+        {/if}
+        {#if exportPath}
+          <p class="notice" data-testid="export-status" role="status">{i18n.t('exportDone')} <code>{exportPath}</code></p>
+        {/if}
+        {#if sendRefusal}
+          <div class="send-refusal" data-testid="send-refusal" role="alert">
+            <p>{sendNotice}</p>
+            {#if sendRefusal.candidates.length > 0}
+              <div class="switch-actions">
+                {#each sendRefusal.candidates as candidate (candidate)}
+                  <button
+                    type="button"
+                    data-testid={`switch-model-${candidate}`}
+                    onclick={() => switchModelTo(candidate)}
+                  >{i18n.t('switchModelAction')} · {candidate}</button>
+                {/each}
+              </div>
+            {:else}
+              <p>{i18n.t('noCapableModel')}</p>
+            {/if}
+          </div>
         {/if}
         <Composer
           bind:value={draft}
@@ -1053,6 +1244,15 @@
             onClose={() => (showModes = false)}
           />
         {/if}
+        <div class="setting-row">
+          <span>{i18n.t('dataSection')}</span>
+          <button
+            class="setting-button"
+            data-testid="open-data"
+            onclick={() => (showData = !showData)}
+          >{showData ? i18n.t('close') : i18n.t('manage')}</button>
+        </div>
+        {#if showData && ipc}<DataSettings {ipc} onClose={() => (showData = false)} />{/if}
       </section>
     {/if}
   </main>
@@ -1153,6 +1353,14 @@
   .menu button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 14px; text-align: left; }
   .menu button :global(svg) { color: var(--mute); }
 
+  .confirm-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 35%); }
+  .confirm { width: min(460px, 100%); padding: 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow); }
+  .confirm h2 { margin: 0 0 10px; font-family: var(--serif); font-size: 22px; }
+  .confirm p { margin: 0 0 16px; font-size: 14px; line-height: 1.6; }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  button.danger { border-color: transparent; background: var(--attn); color: var(--surface); }
+  .menu button.danger { color: var(--attn); background: transparent; }
+
   .inline-edit { display: flex; gap: 8px; width: min(720px, 100% - 48px); margin: 0 auto 8px; }
   .inline-edit input, .inline-edit select, .search-form input {
     flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-control);
@@ -1189,6 +1397,12 @@
   .dock { flex: none; width: min(720px, 100% - 48px); margin: 0 auto; padding-bottom: 18px; }
   .dock[data-view='baca'] { width: min(1040px, 100% - 48px); }
   .notice { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
+  .send-refusal { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--r-card); background: var(--surface); font-size: 13.5px; }
+  .send-refusal p { margin: 0 0 8px; }
+  .send-refusal p:last-child { margin-bottom: 0; }
+  .switch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .switch-actions button { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--text); font-size: 13px; }
+  .switch-actions button:hover { background: var(--raise); }
 
   .answer-group { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 8px; }
   .answer-group[data-format='sideBySide'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -83,6 +83,15 @@ export interface ReportExport {
   sha256?: string;
 }
 
+/** Result of exporting a conversation to a folder chosen in the shell. */
+export interface ConversationExport {
+  conversationId: string;
+  path: string;
+  markdownPath: string;
+  mediaCount: number;
+  artifactCount: number;
+}
+
 export interface Conversation {
   id: string;
   projectId: string;
@@ -145,10 +154,10 @@ export interface PasteMediaRequest {
   data: string;
 }
 
-/** Typed attach result: an opaque media ID for images, a path for documents. */
+/** Typed attach result: an opaque media ID for media, a path for documents. */
 export interface Attachment {
   id: string;
-  kind: 'image' | 'document';
+  kind: 'image' | 'audio' | 'video' | 'document';
   mime: string;
   name: string;
   size: number;
@@ -287,4 +296,35 @@ export interface RunRecord {
   status: RunStatus | string;
   answer: string;
   originalRunId?: string;
+}
+
+/** Settings › Data: bytes held by each part of the app data directory (#77). */
+export interface DataUsage {
+  historyBytes: number;
+  artifactsBytes: number;
+  mediaBytes: number;
+  totalBytes: number;
+}
+
+export interface DataCounts {
+  conversations: number;
+  approvals: number;
+  artifacts: number;
+  media: number;
+}
+
+/** Mirrors desktop.BackupResultDTO; no archive bytes ever cross IPC. */
+export interface BackupResult {
+  path: string;
+  bytes: number;
+  schemaVersion: number;
+  counts: DataCounts;
+}
+
+/** Mirrors desktop.RestoreResultDTO; reload tells the renderer to refresh. */
+export interface RestoreResult {
+  path: string;
+  schemaVersion: number;
+  counts: DataCounts;
+  reload: boolean;
 }
