@@ -125,6 +125,28 @@ func s3ToolEvent(t *testing.T, events []domain.RunEvent) map[string]bool {
 	return executed
 }
 
+// s3Drain collects the run events a live S3 call produces, keeping the whole
+// stream so tool and visual-first behaviour can be measured from it.
+func s3Drain(t *testing.T, h *appsvc.RunHandle) []domain.RunEvent {
+	t.Helper()
+	var events []domain.RunEvent
+	deadline := time.After(3 * time.Minute)
+	for {
+		select {
+		case ev, ok := <-h.Events():
+			if !ok {
+				return events
+			}
+			events = append(events, ev)
+			if ev.Type == domain.EventRunCompleted || ev.Type == domain.EventRunFailed || ev.Type == domain.EventRunCancelled {
+				return events
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for a terminal S3 run event")
+		}
+	}
+}
+
 func s3Run(t *testing.T, svc *appsvc.Service, projectID, title, prompt, modelRef string) []domain.RunEvent {
 	t.Helper()
 	conv, err := svc.CreateConversation(context.Background(), projectID, title, "chat")
@@ -137,7 +159,7 @@ func s3Run(t *testing.T, svc *appsvc.Service, projectID, title, prompt, modelRef
 	if err != nil {
 		t.Fatal(err)
 	}
-	return liveDrain(t, h)
+	return s3Drain(t, h)
 }
 
 func TestS3LiveToolAndVisualFirst(t *testing.T) {
