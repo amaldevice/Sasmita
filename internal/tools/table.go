@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/xuri/excelize/v2"
 	_ "modernc.org/sqlite"
 )
 
@@ -28,6 +29,7 @@ const (
 	MaxTableRowLimit               = 1000
 	tableSampleRows                = 5
 	tableTypeInferenceRows         = 100
+	tableInsertBatch               = 100
 	DefaultTableQueryTimeout       = 5 * time.Second
 )
 
@@ -108,42 +110,201 @@ func (s *TableStore) dbFor(runID string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Load reads an attached tabular file into the run's database. The loader is
-// chosen by extension in one place so a per-sheet XLSX loader (#75) can be
-// added without changing the tool or the query path.
+// Load reads an attached tabular file into the run's database and returns the
+// schema of its first table. XLSX workbooks hold one table per sheet, so use
+// LoadAll when every sheet matters.
 func (s *TableStore) Load(ctx context.Context, runID, path string) (TableSchema, error) {
-	info, err := os.Stat(path)
+	schemas, err := s.LoadAll(ctx, runID, path)
 	if err != nil {
 		return TableSchema{}, err
+	}
+	if len(schemas) == 0 {
+		return TableSchema{}, fmt.Errorf("file %q has no columns", filepath.Base(path))
+	}
+	return schemas[0], nil
+}
+
+// LoadAll reads an attached file into the run's database. CSV, TSV and JSON
+// contribute one table; each non-empty XLSX sheet contributes its own table
+// named from the sheet. The database is per run and never touches the source.
+func (s *TableStore) LoadAll(ctx context.Context, runID, path string) ([]TableSchema, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
 	}
 	limit := s.MaxFileBytes
 	if limit <= 0 {
 		limit = MaxTableFileBytes
 	}
 	if info.Size() > limit {
-		return TableSchema{}, errors.New("file exceeds the 200 MB limit for tabular data")
+		return nil, errors.New("file exceeds the 200 MB limit for tabular data")
 	}
-	file, err := os.Open(path)
+
+	var sources []tableSource
+	if strings.EqualFold(filepath.Ext(path), ".xlsx") {
+		sources, err = readXLSX(path)
+	} else {
+		var file *os.File
+		file, err = os.Open(path)
+		if err == nil {
+			defer file.Close()
+			sources, err = readTable(path, io.LimitReader(file, limit+1))
+		}
+	}
 	if err != nil {
-		return TableSchema{}, err
+		return nil, err
 	}
-	defer file.Close()
-	columns, records, err := readTable(path, io.LimitReader(file, limit+1))
-	if err != nil {
-		return TableSchema{}, err
-	}
-	if len(columns) == 0 {
-		return TableSchema{}, fmt.Errorf("file %q has no columns", filepath.Base(path))
+	if len(sources) == 0 {
+		return nil, fmt.Errorf("file %q has no tabular data", filepath.Base(path))
 	}
 
 	db, err := s.dbFor(runID)
 	if err != nil {
-		return TableSchema{}, err
+		return nil, err
 	}
-	table := uniqueTableName(db, path)
-	types := inferTypes(columns, records)
-	defs := make([]string, len(columns))
-	for i, column := range columns {
+	schemas := make([]TableSchema, 0, len(sources))
+	for _, source := range sources {
+		if len(source.Columns) == 0 {
+			continue
+		}
+		schema, err := writeTable(ctx, db, source)
+		if err != nil {
+			return nil, err
+		}
+		schemas = append(schemas, schema)
+	}
+	if len(schemas) == 0 {
+		return nil, fmt.Errorf("file %q has no columns", filepath.Base(path))
+	}
+	return schemas, nil
+}
+
+// tableSource is one file or one workbook sheet, ready to be written as a
+// single SQLite table.
+type tableSource struct {
+	Name    string
+	Columns []string
+	Records [][]any
+}
+
+// readTable chooses a loader by extension in one place, so the tool and the
+// query path do not change when a format is added.
+func readTable(path string, reader io.Reader) ([]tableSource, error) {
+	switch ext := strings.ToLower(filepath.Ext(path)); ext {
+	case ".csv", ".tsv":
+		comma := ','
+		if ext == ".tsv" {
+			comma = '\t'
+		}
+		columns, records, err := readDelimited(reader, comma)
+		if err != nil {
+			return nil, err
+		}
+		return []tableSource{{Name: tableStem(path), Columns: columns, Records: records}}, nil
+	case ".json":
+		columns, records, err := readJSON(reader)
+		if err != nil {
+			return nil, err
+		}
+		return []tableSource{{Name: tableStem(path), Columns: columns, Records: records}}, nil
+	default:
+		return nil, fmt.Errorf("unsupported tabular file type %q; CSV, TSV, JSON and XLSX are supported", ext)
+	}
+}
+
+// readXLSX streams every sheet of a workbook. Leading blank rows are skipped
+// before the header is detected; blank trailing rows are not stored. A sheet
+// without any header is omitted, so it never becomes a queryable table.
+func readXLSX(path string) ([]tableSource, error) {
+	book, err := excelize.OpenFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("cannot open workbook: %w", err)
+	}
+	defer book.Close()
+
+	sources := make([]tableSource, 0, len(book.GetSheetList()))
+	for _, sheet := range book.GetSheetList() {
+		rows, err := book.Rows(sheet)
+		if err != nil {
+			return nil, err
+		}
+		var columns []string
+		var records [][]any
+		for rows.Next() {
+			cells, err := rows.Columns()
+			if err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			cells = trimTrailingEmpty(cells)
+			if columns == nil {
+				if allEmpty(cells) {
+					continue // title or blank rows above the header
+				}
+				columns = normalizeColumns(cells)
+				continue
+			}
+			if allEmpty(cells) {
+				continue
+			}
+			row := make([]any, len(columns))
+			for i := range columns {
+				if i < len(cells) && strings.TrimSpace(cells[i]) != "" {
+					row[i] = strings.TrimSpace(cells[i])
+				}
+			}
+			records = append(records, row)
+		}
+		rowErr := rows.Error()
+		closeErr := rows.Close()
+		if rowErr == nil {
+			rowErr = closeErr
+		}
+		if rowErr != nil {
+			return nil, rowErr
+		}
+		if len(columns) > 0 {
+			sources = append(sources, tableSource{Name: sheet, Columns: columns, Records: records})
+		}
+	}
+	return sources, nil
+}
+
+func trimTrailingEmpty(cells []string) []string {
+	end := len(cells)
+	for end > 0 && strings.TrimSpace(cells[end-1]) == "" {
+		end--
+	}
+	return cells[:end]
+}
+
+func allEmpty(cells []string) bool {
+	for _, cell := range cells {
+		if strings.TrimSpace(cell) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func insertPlaceholders(rows, columns int) string {
+	row := "(" + strings.TrimSuffix(strings.Repeat("?,", columns), ",") + ")"
+	return strings.TrimSuffix(strings.Repeat(row+",", rows), ",")
+}
+
+func execBatch(ctx context.Context, stmt *sql.Stmt, values []any) error {
+	if _, err := stmt.ExecContext(ctx, values...); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+// writeTable creates one inferred-schema table and inserts its bounded rows.
+func writeTable(ctx context.Context, db *sql.DB, source tableSource) (TableSchema, error) {
+	table := uniqueTableName(db, source.Name)
+	types := inferTypes(source.Columns, source.Records)
+	defs := make([]string, len(source.Columns))
+	for i, column := range source.Columns {
 		defs[i] = fmt.Sprintf("%s %s", quoteIdent(column), types[i])
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -159,24 +320,33 @@ func (s *TableStore) Load(ctx context.Context, runID, path string) (TableSchema,
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %s (%s)", quoteIdent(table), strings.Join(defs, ", "))); err != nil {
 		return TableSchema{}, err
 	}
-	placeholders := make([]string, len(columns))
-	for i := range placeholders {
-		placeholders[i] = "?"
-	}
-	stmt, err := tx.PrepareContext(ctx, fmt.Sprintf("INSERT INTO %s VALUES (%s)", quoteIdent(table), strings.Join(placeholders, ", ")))
+	// Batched inserts keep a large workbook inside the tool timeout.
+	stmt, err := tx.PrepareContext(ctx, fmt.Sprintf("INSERT INTO %s VALUES %s",
+		quoteIdent(table), insertPlaceholders(tableInsertBatch, len(source.Columns))))
 	if err != nil {
 		return TableSchema{}, err
 	}
 	defer stmt.Close()
-	values := make([]any, len(columns))
-	for _, row := range records {
-		for i := range columns {
-			values[i] = convertValue(row[i], types[i])
+	values := make([]any, 0, tableInsertBatch*len(source.Columns))
+	for _, row := range source.Records {
+		for i := range source.Columns {
+			values = append(values, convertValue(row[i], types[i]))
 		}
-		if _, err := stmt.ExecContext(ctx, values...); err != nil {
+		if len(values) == cap(values) {
+			if err := execBatch(ctx, stmt, values); err != nil {
+				return TableSchema{}, err
+			}
+			values = values[:0]
+		}
+	}
+	if len(values) > 0 {
+		partial, err := tx.PrepareContext(ctx, fmt.Sprintf("INSERT INTO %s VALUES %s",
+			quoteIdent(table), insertPlaceholders(len(values)/len(source.Columns), len(source.Columns))))
+		if err != nil {
 			return TableSchema{}, err
 		}
-		if err := ctx.Err(); err != nil {
+		defer partial.Close()
+		if err := execBatch(ctx, partial, values); err != nil {
 			return TableSchema{}, err
 		}
 	}
@@ -186,25 +356,10 @@ func (s *TableStore) Load(ctx context.Context, runID, path string) (TableSchema,
 	committed = true
 	return TableSchema{
 		Table:    table,
-		Columns:  columnList(columns, types),
-		RowCount: len(records),
-		Sample:   sampleRows(columns, records, types),
+		Columns:  columnList(source.Columns, types),
+		RowCount: len(source.Records),
+		Sample:   sampleRows(source.Columns, source.Records, types),
 	}, nil
-}
-
-func readTable(path string, reader io.Reader) ([]string, [][]any, error) {
-	switch ext := strings.ToLower(filepath.Ext(path)); ext {
-	case ".csv", ".tsv":
-		comma := ','
-		if ext == ".tsv" {
-			comma = '\t'
-		}
-		return readDelimited(reader, comma)
-	case ".json":
-		return readJSON(reader)
-	default:
-		return nil, nil, fmt.Errorf("unsupported tabular file type %q; CSV, TSV and JSON are supported", ext)
-	}
 }
 
 func readDelimited(reader io.Reader, comma rune) ([]string, [][]any, error) {
@@ -411,8 +566,14 @@ func quoteIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
-func uniqueTableName(db *sql.DB, path string) string {
-	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+// tableStem is the default table name for single-table files.
+func tableStem(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+}
+
+// uniqueTableName sanitizes a file stem or sheet name into a SQL identifier
+// and disambiguates it against tables already in the run's database.
+func uniqueTableName(db *sql.DB, stem string) string {
 	var clean strings.Builder
 	for _, r := range stem {
 		switch {
@@ -615,8 +776,8 @@ type queryTableTool struct{ store *TableStore }
 func (queryTableTool) Spec() Spec {
 	return Spec{
 		Name: "query_table",
-		Description: "Load an attached CSV, TSV or JSON file into this run's in-memory table, then answer with one read-only SELECT. " +
-			"Without sql it returns schema, row count and a small sample.",
+		Description: "Load an attached CSV, TSV, JSON or XLSX file into this run's in-memory tables, then answer with one read-only SELECT. " +
+			"Each XLSX sheet becomes a table named from the sheet. Without sql it returns schema, row count and a small sample.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 			`"path":{"type":"string"},"sql":{"type":"string"},` +
 			`"limit":{"type":"integer","minimum":1,"maximum":1000},"offset":{"type":"integer","minimum":0}}}`),
@@ -654,11 +815,12 @@ func (t queryTableTool) Execute(ctx context.Context, args json.RawMessage) (stri
 		if err != nil {
 			return "", err
 		}
-		schema, err := store.Load(ctx, runID, resolved)
+		schemas, err := store.LoadAll(ctx, runID, resolved)
 		if err != nil {
 			return "", err
 		}
-		result.Path, result.Schema = path, &schema
+		result.Path, result.Schemas = path, schemas
+		result.Schema = &schemas[0]
 	}
 	if query != "" {
 		out, err := store.Query(ctx, runID, query, TableQueryOptions{Limit: in.Limit, Offset: in.Offset})
@@ -680,6 +842,7 @@ func (t queryTableTool) Execute(ctx context.Context, args json.RawMessage) (stri
 type queryTableResult struct {
 	Path      string           `json:"path,omitempty"`
 	Schema    *TableSchema     `json:"schema,omitempty"`
+	Schemas   []TableSchema    `json:"schemas,omitempty"`
 	SQL       string           `json:"sql,omitempty"`
 	Columns   []string         `json:"columns,omitempty"`
 	Rows      []map[string]any `json:"rows,omitempty"`
