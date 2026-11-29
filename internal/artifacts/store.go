@@ -251,6 +251,23 @@ func (s *Store) SetStatus(id string, status Status) error {
 	return s.mirror(&a)
 }
 
+// Remove deletes an artifact's payload directory. The caller removes the
+// mirrored database rows first; an artifact shared with another conversation
+// must never be passed here (ticket #76).
+func (s *Store) Remove(id string) error {
+	if s.Dir == "" {
+		return errors.New("artifact directory is not configured")
+	}
+	if !validID(id) {
+		return ErrInvalidID
+	}
+	err := os.RemoveAll(s.dir(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // VersionSource returns the source of one specific immutable version.
 func (s *Store) VersionSource(id string, version int) (Version, error) {
 	a, err := s.Load(id)

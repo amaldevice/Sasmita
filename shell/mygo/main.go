@@ -120,6 +120,10 @@ func (s *shellService) MoveConversation(ctx context.Context, conversationID, pro
 	return s.bindings.MoveConversation(ctx, conversationID, projectID)
 }
 
+func (s *shellService) DeleteConversation(ctx context.Context, conversationID string) error {
+	return s.bindings.DeleteConversation(ctx, conversationID)
+}
+
 func (s *shellService) SearchConversations(ctx context.Context, query string, limit int) ([]desktop.SearchResultDTO, error) {
 	return s.bindings.SearchConversations(ctx, query, limit)
 }
