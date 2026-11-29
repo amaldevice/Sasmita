@@ -49,6 +49,8 @@ export interface IPC {
   getConversation(conversationId: string): Promise<ConversationDetail>;
   renameConversation(conversationId: string, title: string): Promise<Conversation>;
   moveConversation(conversationId: string, projectId: string): Promise<Conversation>;
+  /** Explicit user action: remove one conversation and everything it owns. */
+  deleteConversation(conversationId: string): Promise<void>;
   searchConversations(query: string, limit: number): Promise<SearchResult[]>;
   listProjects(): Promise<Project[]>;
   /** Native picker plus import; returns typed media/document descriptors. */
@@ -118,6 +120,9 @@ const resolveApprovalBinding = bind<[string, string, string], void>(
 );
 const compactConversationBinding = bind<[string], CompactionRecord>(
   'shellService.CompactConversation', (conversationID: string) => [conversationID],
+);
+const deleteConversationBinding = bind<[string], void>(
+  'shellService.DeleteConversation', (conversationID: string) => [conversationID],
 );
 // Generated mygo.ts is refreshed by `mygo generate`; these long-form bindings
 // are declared locally for the same typed bridge (ticket #86).
@@ -214,6 +219,10 @@ export class MyGoIPC implements IPC {
 
   moveConversation(conversationId: string, projectId: string): Promise<Conversation> {
     return shellService.moveConversation(conversationId, projectId);
+  }
+
+  async deleteConversation(conversationId: string): Promise<void> {
+    await deleteConversationBinding(conversationId);
   }
 
   async searchConversations(query: string, limit: number): Promise<SearchResult[]> {
@@ -513,6 +522,31 @@ export class FakeIPC implements IPC {
     if (detail) this.state.details[conversationId] = { ...detail, conversation: update(detail.conversation) };
     this.save();
     return this.state.conversations.find((c) => c.id === conversationId)!;
+  }
+
+  async deleteConversation(conversationId: string): Promise<void> {
+    const runIds = this.state.runs
+      .filter((run) => run.conversationId === conversationId)
+      .map((run) => run.runId);
+    this.state.conversations = this.state.conversations.filter((c) => c.id !== conversationId);
+    delete this.state.details[conversationId];
+    for (const runId of runIds) {
+      delete this.state.snapshots[runId];
+      delete this.state.attachmentsByRun[runId];
+      delete this.state.mediaIdsByRun[runId];
+    }
+    this.state.runs = this.state.runs.filter((run) => run.conversationId !== conversationId);
+    this.state.approvals = Object.fromEntries(
+      Object.entries(this.state.approvals).filter(([, approval]) => approval.conversationId !== conversationId),
+    );
+    const removedExports = new Set(
+      this.state.generations
+        .filter((task) => task.conversationId === conversationId)
+        .map((task) => `export-${task.id}`),
+    );
+    this.state.reportExports = this.state.reportExports.filter((item) => !removedExports.has(item.artifactId));
+    this.state.generations = this.state.generations.filter((task) => task.conversationId !== conversationId);
+    this.save();
   }
 
   async searchConversations(query: string, limit: number): Promise<SearchResult[]> {

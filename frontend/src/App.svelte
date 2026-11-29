@@ -121,6 +121,8 @@
   let panelArtifact = $state<ArtifactRecord | null>(null);
   let panelState = $state<'side' | 'fullscreen'>('side');
   let menuOpen = $state(false);
+  let deleteTarget = $state<Conversation | null>(null);
+  let deleteError = $state('');
   // Opening the side panel tucks the sidebar into the rail; closing restores it.
   let collapsedBeforePanel = false;
   // Injected once at mount; not reactive state (the shell never swaps it).
@@ -300,6 +302,10 @@
     }
     if (event.key === 'Escape' && menuOpen) {
       menuOpen = false;
+      return;
+    }
+    if (event.key === 'Escape' && deleteTarget) {
+      cancelDelete();
       return;
     }
     if (event.key === 'Escape' && panelArtifact) {
@@ -707,6 +713,64 @@
     conversations = conversations.map((c) => (c.id === updated.id ? updated : c));
     moving = false;
   }
+
+  // Deletion is always confirmed by the user, never inferred or automatic.
+  function askDelete() {
+    menuOpen = false;
+    if (!detail) return;
+    deleteTarget = detail.conversation;
+    deleteError = '';
+  }
+
+  function cancelDelete() {
+    deleteTarget = null;
+    deleteError = '';
+  }
+
+  async function refreshSearch() {
+    if (!ipc || !searched || !searchQuery.trim()) {
+      searchResults = [];
+      return;
+    }
+    searchResults = await ipc.searchConversations(searchQuery.trim(), 20);
+  }
+
+  async function confirmDelete() {
+    const client = ipc;
+    const target = deleteTarget;
+    if (!client || !target) return;
+    try {
+      await client.deleteConversation(target.id);
+    } catch {
+      deleteError = i18n.t('deleteConversationFailed');
+      return;
+    }
+    deleteTarget = null;
+    // Drop every read model owned by the conversation before the next paint.
+    const removedRuns = runs.filter((record) => record.conversationId === target.id).map((record) => record.runId);
+    for (const runId of removedRuns) seenRuns.delete(runId);
+    runs = runs.filter((record) => record.conversationId !== target.id);
+    generationTasks = generationTasks.filter((task) => task.conversationId !== target.id);
+    searchResults = searchResults.filter((result) => result.conversationId !== target.id);
+    delete badges[target.id];
+    const recent = await safe(() => client.listRecentConversations('', 50), {
+      items: [] as Conversation[], nextCursor: '',
+    });
+    conversations = recent.items;
+    if (target.id === selectedId) {
+      const next = conversations[0];
+      selectedId = next?.id ?? '';
+      detail = next ? await safe(() => client.getConversation(next.id), null) : null;
+      if (detail) moveProject = detail.conversation.projectId;
+      renaming = false;
+      moving = false;
+      run = new ChatRun();
+      await refreshRuns();
+      await refreshReports();
+    }
+    await refreshBadges();
+    await refreshSearch();
+  }
 </script>
 
 <svelte:window onkeydown={shortcut} onclick={() => (menuOpen = false)} />
@@ -796,6 +860,9 @@
                     <Icon name="expand" size={16} />{i18n.t('openFolder')}
                   </button>
                 {/if}
+                <button role="menuitem" class="danger" data-testid="delete-button" onclick={askDelete}>
+                  <Icon name="trash" size={16} />{i18n.t('deleteConversation')}
+                </button>
               </div>
             {/if}
           </div>
@@ -819,6 +886,29 @@
           </select>
           <button class="primary" data-testid="move-save" onclick={() => void saveMove()}>{i18n.t('save')}</button>
           <button data-testid="move-cancel" onclick={() => (moving = false)}>{i18n.t('cancel')}</button>
+        </div>
+      {/if}
+      {#if deleteTarget}
+        <div class="confirm-backdrop">
+          <div
+            class="confirm"
+            role="dialog"
+            aria-modal="true"
+            aria-label={i18n.t('deleteConversation')}
+            data-testid="delete-confirm"
+          >
+            <h2>{i18n.t('deleteConversation')}</h2>
+            <p>{i18n.t('deleteConversationBody').replace('{title}', deleteTarget.title)}</p>
+            {#if deleteError}
+              <p class="notice" role="alert">{deleteError}</p>
+            {/if}
+            <div class="confirm-actions">
+              <button data-testid="delete-cancel" onclick={cancelDelete}>{i18n.t('cancel')}</button>
+              <button class="danger" data-testid="delete-confirm-button" onclick={() => void confirmDelete()}>
+                {i18n.t('deleteConversationConfirm')}
+              </button>
+            </div>
+          </div>
         </div>
       {/if}
 
@@ -1212,6 +1302,14 @@
   }
   .menu button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 14px; text-align: left; }
   .menu button :global(svg) { color: var(--mute); }
+
+  .confirm-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 35%); }
+  .confirm { width: min(460px, 100%); padding: 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow); }
+  .confirm h2 { margin: 0 0 10px; font-family: var(--serif); font-size: 22px; }
+  .confirm p { margin: 0 0 16px; font-size: 14px; line-height: 1.6; }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  button.danger { border-color: transparent; background: var(--attn); color: var(--surface); }
+  .menu button.danger { color: var(--attn); background: transparent; }
 
   .inline-edit { display: flex; gap: 8px; width: min(720px, 100% - 48px); margin: 0 auto 8px; }
   .inline-edit input, .inline-edit select, .search-form input {

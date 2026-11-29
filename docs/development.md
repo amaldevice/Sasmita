@@ -105,10 +105,16 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 
 ## Cross-cutting gaps
 
+### Conversation deletion (#76, part of #63)
+
+- **Requirement:** an explicit user action deletes one conversation with its messages, runs, approvals, checkpoints, artifacts and media; shared content-addressed media survives while another conversation still references it, and Sasmita never deletes history on its own (user stories 43–44 in [#63](https://github.com/amaldevice/Sasmita/issues/63)).
+- **Current:** [#76](https://github.com/amaldevice/Sasmita/issues/76) adds a confirmed delete action to the conversation menu, with ID/EN copy naming what will be removed. The typed `DeleteConversation` binding runs through `desktop.Bindings` → `appsvc.DeleteConversation` → one repository transaction: existing foreign keys cascade messages, runs, run events, usage, media, and generation rows, while approvals, checkpoints and the artifact mirror are deleted explicitly. Artifact and media files are removed after commit only when no other conversation references them; the sidebar and search read models refresh immediately. No migration was added.
+- **Done when:** Go seam 1 (`tests/integration/delete_conversation_seam1_test.go`) leaves no owned row or file and keeps shared media/artifacts; Playwright (`frontend/tests/delete-conversation.spec.ts`) covers confirmation, cancel, sidebar and search updates in ID and EN.
+
 ### Backup, restore, and data lifecycle
 
 - **Requirement:** consistent snapshot of database and artifact files, user-facing export and deletion, retention controls, and no automatic deletion of session history (TAD §13). Encryption at rest is evaluated only after backup/restore exists.
-- **Current:** WAL and versioned migrations ship; there is no snapshot, export, deletion, or retention control.
+- **Current:** WAL and versioned migrations ship, and a confirmed per-conversation deletion exists ([#76](https://github.com/amaldevice/Sasmita/issues/76)); there is still no snapshot, export, or retention control.
 - **Done when:** a restore of a snapshot taken before a migration reproduces conversations, approvals, and artifacts; export and deletion are reachable in Settings; history is never deleted automatically.
 
 ### Native tray and menu (#85, part of #63)
