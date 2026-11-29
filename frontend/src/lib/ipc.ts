@@ -20,6 +20,7 @@ import type {
   Conversation,
   ConversationDetail,
   GenerationTask,
+  PasteMediaRequest,
   Project,
   Role,
   RunEvent,
@@ -49,6 +50,11 @@ export interface IPC {
   listProjects(): Promise<Project[]>;
   /** Native picker plus import; returns typed media/document descriptors. */
   pickAttachments(conversationId?: string): Promise<Attachment[]>;
+  /**
+   * Paste/drop image bytes into the same import path as the picker. The
+   * payload is bounded; raw bytes are never persisted or put in the DOM.
+   */
+  attachMedia(conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]>;
   startRun(req: StartRunRequest, onEvent: (event: RunEvent) => void): Promise<RunHandle>;
   cancelRun(runId: string): Promise<void>;
   listRuns(conversationId: string): Promise<RunRecord[]>;
@@ -78,6 +84,23 @@ export interface IPC {
 const pickAttachmentsBinding = bind<[string], Attachment[]>(
   'shellService.PickAttachments', (conversationID: string) => [conversationID],
 );
+const attachMediaBinding = bind<[PasteMediaRequest], Attachment[]>(
+  'shellService.AttachMedia', (req: PasteMediaRequest) => [req],
+);
+
+/** Bound clipboard/drop payload; mirrors media.MaxImageBytes on the Go side. */
+export const MAX_PASTE_BYTES = 20 * 1024 * 1024;
+
+// Chunked so a large clipboard image never overflows fromCharCode's argument
+// limit. The encoded string exists only for the duration of the IPC call.
+function encodeBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
 const listPendingApprovalsBinding = bind<[string], Approval[]>(
   'shellService.ListPendingApprovals', (conversationID: string) => [conversationID],
 );
@@ -179,6 +202,11 @@ export class MyGoIPC implements IPC {
 
   pickAttachments(conversationId = ''): Promise<Attachment[]> {
     return pickAttachmentsBinding(conversationId);
+  }
+
+  async attachMedia(conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]> {
+    if (bytes.byteLength > MAX_PASTE_BYTES) throw new Error('image_too_large');
+    return attachMediaBinding({ conversationId, name, data: encodeBase64(bytes) });
   }
 
   getRunSnapshot(runId: string): Promise<RunSnapshot> {
@@ -311,6 +339,7 @@ export class FakeIPC implements IPC {
   private listeners = new Map<string, (event: RunEvent) => void>();
   private decisions = new Map<string, (decision: ApprovalDecision) => void>();
   private nextRun = 1;
+  private nextMedia = 1;
 
   constructor() {
     try {
@@ -437,6 +466,20 @@ export class FakeIPC implements IPC {
       id: 'note.txt', kind: 'document', mime: 'text/plain', name: 'note.txt',
       size: 16, path: 'note.txt',
     }];
+  }
+
+  async attachMedia(_conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]> {
+    if (bytes.byteLength > MAX_PASTE_BYTES) throw new Error('image_too_large');
+    // Fake mode keeps only the opaque ID, the name and the tiny preview; the
+    // pasted bytes are never written to localStorage or into the DOM.
+    const id = `media-paste-${Date.now()}-${this.nextMedia++}`;
+    const attachment: Attachment = {
+      id, kind: 'image', mime: 'image/png', name: name || 'clipboard.png',
+      size: bytes.byteLength, previewUrl: FAKE_PREVIEW,
+    };
+    this.state.mediaById[id] = attachment;
+    this.save();
+    return [attachment];
   }
 
   async compactConversation(conversationId: string): Promise<CompactionRecord> {

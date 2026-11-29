@@ -19,3 +19,9 @@ func (s *shellService) PickAttachments(ctx context.Context, conversationID strin
 	}
 	return s.bindings.ImportAttachments(ctx, conversationID, paths)
 }
+
+// AttachMedia takes clipboard/drop bytes from the renderer and routes them
+// through the same app-owned media import as the native picker.
+func (s *shellService) AttachMedia(ctx context.Context, req desktop.PasteMediaRequestDTO) ([]desktop.AttachmentDTO, error) {
+	return s.bindings.AttachMedia(ctx, req)
+}
