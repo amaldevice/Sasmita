@@ -36,6 +36,52 @@ func (f *fakeSecrets) Delete(_ context.Context, ref string) error {
 
 // The typed IPC surface must expose connection commands and must never return
 // a credential or a keychain reference to the frontend.
+// The S3 limited-support flag must survive the IPC boundary: the UI marks a
+// model only when the DTO actually carries the flag.
+func TestListModelsMarksLimitedSupport(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := repositories.New(db)
+	providerSvc := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{
+		Secrets:    &fakeSecrets{values: map[string]string{}},
+		NewAdapter: adapters.New,
+		NewID:      func() string { return "profile-1" },
+		Models: map[string][]model.ModelInfo{
+			"profile-1": {{ID: "gpt-lite", LimitedSupport: true}},
+		},
+	})
+	surface := desktop.NewServiceWithProviders(
+		appsvc.New(store, appsvc.Config{Provider: stubProvider{}}), providerSvc,
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[]}`)
+	}))
+	defer srv.Close()
+
+	created, err := surface.AddProviderProfile(ctx, desktop.AddProviderProfileRequestDTO{
+		Kind: string(domain.ProviderOpenAICompatible), DisplayName: "Local",
+		BaseURL: srv.URL, APIKey: "k",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models, err := surface.ListModels(ctx, created.ID)
+	if err != nil || len(models) != 1 || !models[0].LimitedSupport {
+		t.Fatalf("ListModels = %+v (err %v), want the limited-support flag", models, err)
+	}
+	raw, _ := json.Marshal(models)
+	if !strings.Contains(string(raw), `"limitedSupport":true`) {
+		t.Fatalf("model DTO dropped the limited-support flag: %s", raw)
+	}
+}
+
 func TestBindingsConnectionCommandsDoNotLeakSecrets(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))

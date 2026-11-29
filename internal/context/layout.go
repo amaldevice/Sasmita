@@ -12,10 +12,14 @@ import (
 	"github.com/amaldevice/sasmita/internal/modes"
 )
 
-// StaticSystemPrompt contains no per-request state: no date, cwd, git state or
-// workspace details. Dynamic information is a tail context note on a user turn
+// BasicSystemPrompt is the instruction shared by every model. StaticSystemPrompt
+// adds the visual-first instruction for models that pass the S3 gate.
+// Neither contains per-request state: no date, cwd, git state or workspace
+// details. Dynamic information is a tail context note on a user turn
 // (ADR-0001, GLOSSARY "context note").
-const StaticSystemPrompt = "You are Sasmita. Answer clearly and concisely. " + modes.VisualFirstInstructions
+const BasicSystemPrompt = "You are Sasmita. Answer clearly and concisely."
+
+const StaticSystemPrompt = BasicSystemPrompt + " " + modes.VisualFirstInstructions
 
 // SessionKey pins provider cache routing to a stable hash of the conversation
 // ID rather than a per-run or per-step value (research/prompt-caching.md #7).
@@ -31,6 +35,9 @@ type Builder struct {
 	// Media resolves canonical image parts to stored bytes when an adapter
 	// encodes the request. It is nil for text-only commands.
 	Media model.MediaSource
+	// SystemPrompt overrides StaticSystemPrompt. A model marked limited
+	// support uses BasicSystemPrompt so it is not told to answer visually.
+	SystemPrompt string
 }
 
 // Build returns the append-only request layout
@@ -38,7 +45,11 @@ type Builder struct {
 // Stored raw content blocks are copied verbatim so provider-specific shapes
 // (thinking, signatures, tool_use) survive reload unchanged.
 func (b Builder) Build(conversationID, modelRef, runID string, history []domain.Message) model.StreamRequest {
-	messages := []model.Message{{Role: "system", Content: StaticSystemPrompt}}
+	systemPrompt := b.SystemPrompt
+	if systemPrompt == "" {
+		systemPrompt = StaticSystemPrompt
+	}
+	messages := []model.Message{{Role: "system", Content: systemPrompt}}
 	for _, m := range history {
 		out := model.Message{Role: string(m.Role)}
 		rawParts := 0

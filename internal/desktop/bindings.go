@@ -14,6 +14,7 @@ import (
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
 	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/mcp"
 	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/onboarding"
 	"github.com/amaldevice/sasmita/internal/usage"
@@ -210,6 +211,12 @@ type Bindings interface {
 	ListModes(ctx context.Context) []ModeDTO
 	EstimateSwitch(ctx context.Context, req SwitchEstimateRequestDTO) (SwitchEstimateDTO, error)
 	CompactConversation(ctx context.Context, conversationID string) (CompactionDTO, error)
+	ListMCPServers(ctx context.Context) ([]MCPServerViewDTO, error)
+	AddMCPServer(ctx context.Context, req AddMCPServerRequestDTO) (MCPServerViewDTO, error)
+	TestMCPServer(ctx context.Context, id string) (MCPTestResultDTO, error)
+	EnableMCPServer(ctx context.Context, id string) error
+	DisableMCPServer(ctx context.Context, id string) error
+	RemoveMCPServer(ctx context.Context, id string) error
 }
 
 // Service adapts the application service to the typed bindings. It is shared
@@ -217,6 +224,7 @@ type Bindings interface {
 type Service struct {
 	svc        *appsvc.Service
 	providers  *appsvc.ProviderService
+	mcp        *mcp.Manager
 	localProbe onboarding.Probe
 	uiDataDir  string
 	media      *media.Service

@@ -28,6 +28,7 @@
     type ExamplePrompt,
   } from './lib/onboarding';
   import { createModeIPC, modeLabel, type Mode, type ModeIPC } from './lib/modes';
+  import MCPServers from './lib/MCPServers.svelte';
   import { notifyOnApproval } from './lib/notifications.svelte';
   import { ChatRun } from './lib/run.svelte';
   import { theme } from './lib/theme.svelte';
@@ -71,6 +72,7 @@
   });
 
   let showConnections = $state(false);
+  let showMCP = $state(false);
   let collapsed = $state(false);
   let view = $state<ShellView>('chat');
   let searchQuery = $state('');
@@ -134,6 +136,21 @@
   onMount(async () => {
     const shell = createIPC();
     ipc = shell;
+    // The native menu creates a chat through desktop.Bindings and tells us
+    // which conversation to select; the shell never mutates page state.
+    window.addEventListener('sasmita:native-new-chat', (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (!id) return;
+      void (async () => {
+        const created = await safe(() => shell.getConversation(id), null);
+        if (!created) return;
+        conversations = [created.conversation, ...conversations.filter((c) => c.id !== id)];
+        selectedId = id;
+        detail = created;
+        moveProject = created.conversation.projectId;
+        setReadingView('chat');
+      })();
+    });
     installArtifactNavigationGuard();
     artifacts = await safe(() => createArtifactIPC().listArtifacts(), []);
     modeIPC = createModeIPC(shell);
@@ -798,6 +815,15 @@
           >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
         {#if showConnections}<Connections onClose={() => (showConnections = false)} />{/if}
+        <div class="setting-row">
+          <span>{i18n.t('mcpServers')}</span>
+          <button
+            class="setting-button"
+            data-testid="open-mcp"
+            onclick={() => (showMCP = !showMCP)}
+          >{showMCP ? i18n.t('close') : i18n.t('manage')}</button>
+        </div>
+        {#if showMCP}<MCPServers onClose={() => (showMCP = false)} />{/if}
       </section>
     {/if}
   </main>

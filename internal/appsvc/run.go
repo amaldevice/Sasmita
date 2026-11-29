@@ -392,7 +392,8 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	result, streamErr := s.cfg.Agent.Run(agentCtx, agent.Request{
 		ConversationID: run.ConversationID, RunID: run.ID, CheckpointID: checkpointID,
 		Mode: run.ModeID, ProjectID: conv.ProjectID, ScopeRoots: roots,
-		ModelRef: run.ModelRef, History: view, Provider: provider,
+		ModelRef: run.ModelRef, LimitedSupport: s.isLimitedSupport(run.ModelRef),
+		History: view, Provider: provider,
 	}, func(sig domain.AgentSignal) {
 		switch sig.Kind {
 		case domain.AgentTextDelta:
