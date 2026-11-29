@@ -6,6 +6,7 @@ toolchain go1.27.3
 
 require (
 	github.com/cloudwego/eino v0.9.23
+	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
 	modernc.org/sqlite v1.63.0
 )
 

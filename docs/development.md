@@ -18,7 +18,7 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 ### Analis Data (`query_table` + Pyodide)
 
 - **Requirement:** `query_table` is the first path for CSV/JSON/tabular data, returning schema, row count, aggregates, and a small sample with paging (TAD §11.6). Python is a fallback in a hidden `Untrusted` window: WebContent process + WASM, `connect-src 'none'`, files copied as bytes, no host filesystem per run, and code visible in an expandable panel (TAD §5, §20). Gate: cold start ≤3 s, idle shutdown after 10 min, timeout 60 s, input 200 MB, ~0.4–0.55 GB while pandas is loaded, no `fetch`, OOM isolation.
-- **Current:** `query_table` is deliberately excluded from the Mode catalog (`internal/modes/catalog.go`, `internal/modes/catalog_parity_test.go`); the Mode is listed as unavailable; the PDF/DOCX/XLSX parsing library is undecided.
+- **Current:** `query_table` is deliberately excluded from the Mode catalog (`internal/modes/catalog.go`, `internal/modes/catalog_parity_test.go`); the Mode is listed as unavailable. The PDF/DOCX/XLSX parsing library decision is recorded in [ADR-0007](adr/0007-parsing-libraries.md) via #63/#73; the read-only `read_document` tool extracts page/section-anchored text from PDF and DOCX inside the run scope.
 - **Done when:** a 50 MB workbook query returns bounded schema, sample, and paging through `query_table`; a Python fallback runs in the hidden Untrusted window with no network and no host filesystem; and the S4 gate is recorded.
 
 ### MCP
@@ -117,7 +117,7 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 |---|---|
 | Default provider for users without an API key | An ADR records the chosen default or the explicit bring-your-own policy |
 | Web search provider | Recorded in [ADR-0006](adr/0006-web-search-fallback-chain.md): TinySearch → Tavily → Exa → Parallel, BYOK keys in Keychain, explicit egress label, and a degraded answer on total failure |
-| PDF/DOCX/XLSX parsing library | An ADR records the library and its licence/distribution impact |
+| PDF/DOCX/XLSX parsing library | Recorded in [ADR-0007](adr/0007-parsing-libraries.md): pure-Go PDF text layer (`ledongthuc/pdf`, BSD-3-Clause), DOCX `word/document.xml`, excelize for XLSX; OCR out of scope (#63, #73) |
 | `run_script` threshold per model | S3 defines the threshold and the enablement policy |
 | "Limited support" model marking | Models failing S3 lose meta-tools and visual-first in the UI |
 | Encryption at rest (SQLCipher) | Evaluated after backup/restore; an ADR records the decision |
