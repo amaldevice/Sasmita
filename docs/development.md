@@ -87,11 +87,11 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 
 ## Cross-cutting gaps
 
-### Backup, restore, and data lifecycle
+### Backup, restore, and data lifecycle ([#77](https://github.com/amaldevice/Sasmita/issues/77), part of [#63](https://github.com/amaldevice/Sasmita/issues/63))
 
 - **Requirement:** consistent snapshot of database and artifact files, user-facing export and deletion, retention controls, and no automatic deletion of session history (TAD §13). Encryption at rest is evaluated only after backup/restore exists.
-- **Current:** WAL and versioned migrations ship; there is no snapshot, export, deletion, or retention control.
-- **Done when:** a restore of a snapshot taken before a migration reproduces conversations, approvals, and artifacts; export and deletion are reachable in Settings; history is never deleted automatically.
+- **Current (#77):** `internal/backup` writes one `tar.gz` with a `VACUUM INTO` database copy, the artifact and media directories, and a manifest (schema version, app version, counts, SHA-256 per file). Restore extracts into a fresh directory, verifies checksums and record counts, runs migrations forward, then swaps each path with an atomic rename; a damaged or foreign archive is refused with one plain message and leaves live data untouched. Settings › Data shows bytes used by history, artifacts and media and offers backup/restore through `desktop.Bindings` and fake IPC; a Go seam test restores a pre-migration snapshot and finds conversations, an approval, artifact bytes and an imported image intact. The automatic pre-migration snapshot and retention of the last few automatic backups remain in [#78](https://github.com/amaldevice/Sasmita/issues/78); user-facing export/deletion remains in [#79](https://github.com/amaldevice/Sasmita/issues/79). History is never deleted automatically.
+- **Done when:** a restore of a snapshot taken before a migration reproduces conversations, approvals, artifacts and media; export and deletion are reachable in Settings; history is never deleted automatically.
 
 ### Native tray and menu (#85, part of #63)
 

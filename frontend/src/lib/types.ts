@@ -259,3 +259,34 @@ export interface RunRecord {
   answer: string;
   originalRunId?: string;
 }
+
+/** Settings › Data: bytes held by each part of the app data directory (#77). */
+export interface DataUsage {
+  historyBytes: number;
+  artifactsBytes: number;
+  mediaBytes: number;
+  totalBytes: number;
+}
+
+export interface DataCounts {
+  conversations: number;
+  approvals: number;
+  artifacts: number;
+  media: number;
+}
+
+/** Mirrors desktop.BackupResultDTO; no archive bytes ever cross IPC. */
+export interface BackupResult {
+  path: string;
+  bytes: number;
+  schemaVersion: number;
+  counts: DataCounts;
+}
+
+/** Mirrors desktop.RestoreResultDTO; reload tells the renderer to refresh. */
+export interface RestoreResult {
+  path: string;
+  schemaVersion: number;
+  counts: DataCounts;
+  reload: boolean;
+}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
+	"github.com/amaldevice/sasmita/internal/backup"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/mcp"
 	"github.com/amaldevice/sasmita/internal/media"
@@ -218,6 +219,11 @@ type Bindings interface {
 	EnableMCPServer(ctx context.Context, id string) error
 	DisableMCPServer(ctx context.Context, id string) error
 	RemoveMCPServer(ctx context.Context, id string) error
+	// Data commands back Settings › Data. The shell owns the file dialogs and
+	// passes only an absolute archive path across this boundary.
+	GetDataUsage(ctx context.Context) (DataUsageDTO, error)
+	BackupData(ctx context.Context, path string) (BackupResultDTO, error)
+	RestoreData(ctx context.Context, path string) (RestoreResultDTO, error)
 }
 
 // Service adapts the application service to the typed bindings. It is shared
@@ -229,6 +235,7 @@ type Service struct {
 	localProbe onboarding.Probe
 	uiDataDir  string
 	media      *media.Service
+	backup     *backup.Service
 }
 
 // SetUIDataDir configures the read-only artifact directory used by the bounded
