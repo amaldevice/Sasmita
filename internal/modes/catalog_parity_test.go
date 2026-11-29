@@ -25,11 +25,20 @@ func TestCatalogMatchesFrontendFixture(t *testing.T) {
 	if !reflect.DeepEqual(got, fixture) {
 		t.Fatalf("Mode catalog drifted from frontend fixture\nbackend: %+v\nfixture: %+v", got, fixture)
 	}
+	// query_table ships with Analis Data (ticket #74) and nowhere else.
+	enabledIn := []string{}
 	for _, mode := range got {
 		for _, tool := range mode.ToolsetIDs {
 			if tool == "query_table" {
-				t.Fatalf("out-of-scope tool query_table is enabled in Mode %s", mode.ID)
+				enabledIn = append(enabledIn, mode.ID)
 			}
 		}
+	}
+	if len(enabledIn) != 1 || enabledIn[0] != modes.ModeAnalisData {
+		t.Fatalf("query_table enabled in Modes %v, want only %s", enabledIn, modes.ModeAnalisData)
+	}
+	selected, err := modes.Select(modes.ModeAnalisData)
+	if err != nil || !selected.Available {
+		t.Fatalf("Analis Data is not selectable: %+v, %v", selected, err)
 	}
 }

@@ -89,6 +89,7 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 		ID        string `json:"id"`
 		Overwrite bool   `json:"overwrite"`
 		Command   string `json:"command"`
+		SQL       string `json:"sql"`
 	}
 	_ = json.Unmarshal(req.Arguments, &args)
 	d := func(outcome Outcome, reason, action, resource, impact string) Decision {
@@ -118,6 +119,27 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 			resource = "artifact baru"
 		}
 		return d(Allow, "new immutable artifact version", "Menyimpan versi artifact", resource, "Membuat versi baru yang tidak dapat diubah; versi lama tetap tersimpan.")
+	case "query_table":
+		// Read-only analysis of attached tabular data, only in Analis Data.
+		path := strings.TrimSpace(args.Path)
+		resource := path
+		if resource == "" {
+			resource = "data dari run ini"
+		}
+		if req.Mode != ModeAnalisData {
+			return d(Deny, "query_table is not enabled in this Mode", "Membaca data", resource,
+				"Ditolak: tool ini hanya tersedia di Mode Analis Data.")
+		}
+		if strings.TrimSpace(args.SQL) == "" && path == "" {
+			return d(Deny, "path or sql is required", "Membaca data", "(tidak ada berkas)",
+				"Tidak ada berkas atau query yang akan dijalankan.")
+		}
+		if path != "" && !withinScope(path, req.Scope.Roots) {
+			return d(Deny, "path is outside the approved workspace", "Membaca data", path,
+				"Ditolak karena berada di luar workspace yang disetujui.")
+		}
+		return d(Allow, "read-only tabular query", "Membaca dan menghitung data", resource,
+			"Hanya SELECT yang diizinkan; berkas asli tidak diubah.")
 	case "read_project_file":
 		path := strings.TrimSpace(args.Path)
 		if path == "" {

@@ -308,6 +308,9 @@ func (s *Service) emitTerminal(ctx context.Context, stream *eventStream, runID, 
 func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStream, cancel context.CancelFunc, provider model.ModelProvider, kind domain.ProviderKind) {
 	defer cancel()
 	defer s.runtime.Finish(run.ID)
+	// The per-run in-memory table database dies with the run; source files are
+	// never touched (ticket #74).
+	defer s.tables.Close(run.ID)
 	persistCtx := context.WithoutCancel(ctx)
 
 	if err := s.store.UpdateRunStatus(persistCtx, run.ID, domain.RunPreparing, nil); err != nil {
@@ -352,7 +355,9 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	}
 	attached := append([]string(nil), run.Attachments...)
 	roots = append(roots, attached...)
-	scope := tools.Scope{Roots: roots, Attached: attached}
+	scope := tools.Scope{
+		Roots: roots, Attached: attached, RunID: run.ID, Mode: run.ModeID,
+	}
 	agentCtx := tools.WithScope(ctx, scope)
 	checkpointID := run.ID
 	if run.OriginalRunID != "" {

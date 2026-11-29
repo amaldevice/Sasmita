@@ -18,7 +18,7 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 ### Analis Data (`query_table` + Pyodide)
 
 - **Requirement:** `query_table` is the first path for CSV/JSON/tabular data, returning schema, row count, aggregates, and a small sample with paging (TAD §11.6). Python is a fallback in a hidden `Untrusted` window: WebContent process + WASM, `connect-src 'none'`, files copied as bytes, no host filesystem per run, and code visible in an expandable panel (TAD §5, §20). Gate: cold start ≤3 s, idle shutdown after 10 min, timeout 60 s, input 200 MB, ~0.4–0.55 GB while pandas is loaded, no `fetch`, OOM isolation.
-- **Current:** `query_table` is deliberately excluded from the Mode catalog (`internal/modes/catalog.go`, `internal/modes/catalog_parity_test.go`); the Mode is listed as unavailable; the PDF/DOCX/XLSX parsing library is undecided.
+- **Current:** ticket #74 (parent #63) ships the no-Python path: Analis Data is selectable with `query_table` (CSV, TSV, JSON arrays), read-only `SELECT`, paging and a bounded sample. Data lives in a per-run in-memory SQLite database discarded at run end; source files are never modified. The SQL is shown in the folded activity timeline and results render through table/chart UI blocks. XLSX sheets (#75), document extraction (#73) and the Python fallback remain open; the parsing-library ADR is undecided.
 - **Done when:** a 50 MB workbook query returns bounded schema, sample, and paging through `query_table`; a Python fallback runs in the hidden Untrusted window with no network and no host filesystem; and the S4 gate is recorded.
 
 ### MCP
@@ -30,7 +30,7 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 ### Custom Modes and permission scopes
 
 - **Requirement:** user-defined Modes with an explicit tool set, scope, and policy, alongside the built-ins (TAD §10, §22 Phase 4).
-- **Current:** five built-ins; Chat, Riset, and Penulisan are selectable, Analis Data and Coding are listed as coming later. Policy covers built-in scopes only.
+- **Current:** five built-ins; Chat, Riset, Penulisan and Analis Data are selectable, Coding is listed as coming later. Policy covers built-in scopes only.
 - **Done when:** a user-created Mode with an explicit tool set and scope is selectable, and tools outside that set are denied by policy.
 
 ## Phase 5 — long-form and coding

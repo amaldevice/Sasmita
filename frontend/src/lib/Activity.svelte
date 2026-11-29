@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { activityLabel, isActiveStatus } from './activity';
+  import { activityLabel, isActiveStatus, querySQL } from './activity';
   import Icon from './Icon.svelte';
   import Spark from './Spark.svelte';
   import { i18n } from './i18n.svelte';
@@ -59,6 +59,7 @@
         <span class={['marker', { proposed: step.phase === 'proposed' }]} aria-hidden="true"></span>
         <span class={['chip', { proposed: step.phase === 'proposed' }]}>{step.name}</span>
         <span class="phase">{phaseLabel(step.phase)}</span>
+        {#if querySQL(step)}<code class="sql" data-testid="tool-sql">{querySQL(step)}</code>{/if}
         {#if step.output}<span class="detail">{step.output}</span>{/if}
         {#if step.summary}<span class="detail">{step.summary}</span>{/if}
         {#if step.artifactRef}
@@ -88,6 +89,7 @@
   .chip.proposed { background: transparent; border: 1px dashed var(--line-strong); color: var(--mute); }
   .phase { color: var(--faint); font-size: 12.5px; }
   .detail { color: var(--text); font-family: var(--mono); font-size: 12px; }
+  .sql { color: var(--text); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
   .ref { color: var(--ok); font-family: var(--mono); font-size: 12px; }
   @keyframes soft { 50% { opacity: 0.6; } }
 </style>

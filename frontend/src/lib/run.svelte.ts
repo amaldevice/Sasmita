@@ -86,6 +86,7 @@ export class ChatRun {
       callId?: string;
       name?: string;
       risk?: string;
+      input?: unknown;
       output?: string;
       summary?: string;
       artifactRef?: string;
@@ -130,6 +131,12 @@ export class ChatRun {
             name: payload.name ?? '',
             phase,
             risk: payload.risk,
+            input:
+              typeof payload.input === 'string'
+                ? payload.input
+                : payload.input
+                  ? JSON.stringify(payload.input)
+                  : undefined,
             output: payload.output,
             summary: payload.summary,
             artifactRef: payload.artifactRef,

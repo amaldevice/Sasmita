@@ -130,6 +130,8 @@ export interface ToolStep {
   name: string;
   phase: 'proposed' | 'executed' | 'artifact' | 'failed' | 'denied';
   risk?: string;
+  /** Exact tool arguments as JSON; query_table's SQL is read from here. */
+  input?: string;
   output?: string;
   summary?: string;
   artifactRef?: string;

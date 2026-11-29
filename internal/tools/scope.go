@@ -4,10 +4,13 @@ import "context"
 
 // Scope is the per-run resource boundary. Roots come from the conversation's
 // project; attached files are added explicitly. A conversation without a
-// project has no roots, so file tools can only read attached paths.
+// project has no roots, so file tools can only read attached paths. RunID keys
+// the per-run in-memory table database; Mode gates Mode-scoped tools.
 type Scope struct {
 	Roots    []string
 	Attached []string
+	RunID    string
+	Mode     string
 }
 
 type scopeKey struct{}

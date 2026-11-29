@@ -75,6 +75,21 @@ func TestDefaultMatrixEvaluatesToolArgumentsScopeAndMode(t *testing.T) {
 			want: policy.Approval,
 		},
 		{
+			name: "query_table needs Analis Data Mode",
+			req:  policy.Request{ToolID: "query_table", Arguments: []byte(`{"path":"sales.csv"}`), Mode: policy.ModeChat, Scope: policy.Scope{Roots: []string{root}}},
+			want: policy.Deny,
+		},
+		{
+			name: "query_table reads attached data without approval",
+			req:  policy.Request{ToolID: "query_table", Arguments: []byte(`{"path":"sales.csv"}`), Mode: policy.ModeAnalisData, Scope: policy.Scope{Roots: []string{root}}},
+			want: policy.Allow,
+		},
+		{
+			name: "query_table cannot read outside the run scope",
+			req:  policy.Request{ToolID: "query_table", Arguments: []byte(`{"path":"../secrets.csv"}`), Mode: policy.ModeAnalisData, Scope: policy.Scope{Roots: []string{root}}},
+			want: policy.Deny,
+		},
+		{
 			name: "unknown tool fails closed",
 			req:  policy.Request{ToolID: "mystery", Arguments: []byte(`{}`), Mode: policy.ModeChat},
 			want: policy.Deny,

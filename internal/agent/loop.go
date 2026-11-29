@@ -132,7 +132,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		var err error
 		if call.Name == "call_tool" && l.engine.cfg.Discovery != nil {
 			var real model.ToolCall
-			real, err = l.engine.cfg.Discovery.Resolve(call)
+			real, err = l.engine.cfg.Discovery.Resolve(ctx, call)
 			if err != nil {
 				activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: err.Error()}
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
