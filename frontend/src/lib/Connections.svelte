@@ -169,6 +169,9 @@
           <span class="num">tools: {model.capabilities.tools}</span>
           <span class="num">vision: {model.capabilities.vision}</span>
           <span class="num">context: {model.capabilities.contextWindow ?? 'unknown'}</span>
+          {#if model.limitedSupport}
+            <span class="limited" data-testid="limited-support-mark">{i18n.t('limitedSupport')}</span>
+          {/if}
         </div>
       {/each}
     </div>
@@ -205,6 +208,7 @@
   .actions { display: flex; gap: 8px; }
   .model { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
   .model .num { display: inline-block; margin-right: 12px; color: var(--mute); font-size: 12px; }
+  .model .limited { display: inline-block; margin-right: 12px; color: var(--gold); font-size: 12px; }
   .result-ok { color: var(--ok); }
   .result-bad { color: var(--danger); }
   .form-error { margin-top: 8px; color: var(--danger); }

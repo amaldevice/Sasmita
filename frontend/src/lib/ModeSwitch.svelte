@@ -106,6 +106,9 @@
       onclick={() => toggle('model')}
     >
       <span class="key">{i18n.t('model')}</span>{modelId || '—'}
+      {#if models.find((model) => model.id === modelId)?.limitedSupport}
+        <small class="limited" data-testid="limited-support-chip">{i18n.t('limitedSupport')}</small>
+      {/if}
       <Icon name="down" size={14} />
     </button>
     {#if open === 'model'}
@@ -121,6 +124,9 @@
               onclick={() => void choose('model', model.id)}
             >
               <span>{model.id}</span>
+              {#if model.limitedSupport}
+                <small class="limited" data-testid="limited-support-option">{i18n.t('limitedSupport')}</small>
+              {/if}
               {#if model.capabilities.contextWindow !== null}
                 <small class="num">{i18n.formatNumber(model.capabilities.contextWindow)}</small>
               {/if}
@@ -166,6 +172,7 @@
   .menu button.active { color: var(--accent); }
   .menu button:disabled { color: var(--faint); cursor: not-allowed; }
   .menu small { color: var(--faint); font-size: 12px; }
+  .chip .limited, .menu .limited { color: var(--gold); font-size: 11px; }
   .popover {
     position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 21;
     width: max-content; max-width: 340px;

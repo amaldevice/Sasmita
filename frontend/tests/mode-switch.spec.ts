@@ -32,8 +32,11 @@ test('composer chips list Modes, mark future ones, and switch model', async ({ p
 
   await page.getByTestId('model-chip').click();
   await expect(page.getByTestId('model-menu').getByTestId('model-option')).toHaveCount(2);
+  // #88: the limited-support mark follows the selected model into the chip.
+  await expect(page.getByTestId('model-option-model-b')).toContainText('Dukungan terbatas');
   await page.getByTestId('model-option-model-b').click();
   await expect(page.getByTestId('model-chip')).toContainText('model-b');
+  await expect(page.getByTestId('model-chip')).toContainText('Dukungan terbatas');
 });
 
 /**

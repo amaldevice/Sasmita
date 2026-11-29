@@ -66,9 +66,9 @@ var builtins = []Mode{
 	{
 		ID: ModeAnalisData, Name: "Analis Data",
 		Instructions: "Load attached CSV, TSV or JSON data with query_table and answer with one read-only SELECT; show the method used. No Python and no shell.",
-		// query_table, calculator and the visual tools are available in Phase 4.
-		// read_document joins this set when the document tools land (#73).
-		ToolsetIDs: []string{"query_table", "calculator", "render_ui", "load_skill"}, SkillIDs: []string{},
+		// query_table, read_document (#73), the calculator and the visual
+		// tools are available in Phase 4.
+		ToolsetIDs: []string{"query_table", "read_document", "calculator", "render_ui", "load_skill"}, SkillIDs: []string{},
 		Workspace: "attached", PermissionProfile: "data-worker", ContextPolicy: "full-history",
 		Available: true, Phase: 4,
 	},

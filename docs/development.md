@@ -18,7 +18,7 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 ### Analis Data (`query_table` + Pyodide)
 
 - **Requirement:** `query_table` is the first path for CSV/JSON/tabular data, returning schema, row count, aggregates, and a small sample with paging (TAD §11.6). Python is a fallback in a hidden `Untrusted` window: WebContent process + WASM, `connect-src 'none'`, files copied as bytes, no host filesystem per run, and code visible in an expandable panel (TAD §5, §20). Gate: cold start ≤3 s, idle shutdown after 10 min, timeout 60 s, input 200 MB, ~0.4–0.55 GB while pandas is loaded, no `fetch`, OOM isolation.
-- **Current:** ticket #74 (parent #63) ships the no-Python path: Analis Data is selectable with `query_table` (CSV, TSV, JSON arrays), read-only `SELECT`, paging and a bounded sample. Data lives in a per-run in-memory SQLite database discarded at run end; source files are never modified. The SQL is shown in the folded activity timeline and results render through table/chart UI blocks. XLSX sheets (#75), document extraction (#73) and the Python fallback remain open; the parsing-library ADR is undecided.
+- **Current:** ticket #74 (parent #63) ships the no-Python path: Analis Data is selectable with `query_table` (CSV, TSV, JSON arrays), read-only `SELECT`, paging and a bounded sample. Data lives in a per-run in-memory SQLite database discarded at run end; source files are never modified. The SQL is shown in the folded activity timeline and results render through table/chart UI blocks. The read-only `read_document` tool from #73 extracts page/section-anchored text from PDF and DOCX, with parsing libraries recorded in [ADR-0007](adr/0007-parsing-libraries.md). XLSX sheets (#75) and the Python fallback remain open.
 - **Done when:** a 50 MB workbook query returns bounded schema, sample, and paging through `query_table`; a Python fallback runs in the hidden Untrusted window with no network and no host filesystem; and the S4 gate is recorded.
 
 ### MCP
@@ -87,10 +87,10 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 - **Current:** WAL and versioned migrations ship; there is no snapshot, export, deletion, or retention control.
 - **Done when:** a restore of a snapshot taken before a migration reproduces conversations, approvals, and artifacts; export and deletion are reachable in Settings; history is never deleted automatically.
 
-### Native tray and menu
+### Native tray and menu (#85, part of #63)
 
-- **Requirement:** the MyGo spike must prove tray and menu alongside IPC, window lifecycle, file dialogs, permissions, and packaging (TAD §4).
-- **Current:** file dialogs and native notifications are wired; tray and menu are not.
+- **Requirement:** the MyGo spike must prove tray and menu alongside IPC, window lifecycle, file dialogs, permissions, and packaging (TAD §4; user stories 66–67 in #63).
+- **Current (#85):** the shell installs App, Edit, View, Window and Help menus with standard roles/accelerators, plus a tray item reusing `shell/mygo/resources/icon.png`. New chat and Open window route through `internal/desktop` bindings and the shell's window seam; the tray badge counts waiting approvals via `ListPendingApprovals`, refreshing when an approval notification arrives and when the window is shown or focused. `shell/mygo/menu_test.go` exercises the labels, roles, accelerators, routed actions and badge wiring without native UI. A `sasmita:native-new-chat` DOM event lets the renderer select the chat the shell created; packaged-app menu-bar placement still needs a manual check.
 - **Done when:** tray and menu actions are wired through `internal/desktop` and exercised by the shell seam.
 
 ## Gate evidence
@@ -104,7 +104,7 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 | RSS idle ≤150 MB, chat ≤250 MB, startup ≤2 s | Open — see [packaged build](benchmarks/package-build-final.md) |
 | WKWebView CSP and bridge isolation | Open — see [ticket 28](benchmarks/ticket-28-artifact-isolation.md) |
 | Freeze detection and UI recovery ≤5 s in packaged app | Open — see [ticket 29](benchmarks/ticket-29-live-artifacts.md) |
-| `find_tools`/`call_tool` ≥90%, visual-first ≥90% | Open — S3 not run |
+| `find_tools`/`call_tool` ≥90%, visual-first ≥90% | Defined, not measured — live harness with the 20+20 fixed prompts and thresholds exists behind `//go:build live`; marking and feature-off wiring verified with fake providers. See [S3](benchmarks/s3-tool-visual.md) and #88 |
 | Pyodide cold start ≤3 s, idle shutdown, OOM isolation | Open — Phase 4 |
 | Seatbelt allow/deny cases | Open — Phase 5 |
 | MCP add/test/enable/disable/disconnect | Open — Phase 4 |
@@ -115,10 +115,10 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 
 | Decision | Recorded when |
 |---|---|
-| Default provider for users without an API key | An ADR records the chosen default or the explicit bring-your-own policy |
+| Default provider for users without an API key | Recorded in [ADR-0008](adr/0008-default-provider.md): no bundled provider; bring your own key or use a detected local server ([#63](https://github.com/amaldevice/Sasmita/issues/63)) |
 | Web search provider | Recorded in [ADR-0006](adr/0006-web-search-fallback-chain.md): TinySearch → Tavily → Exa → Parallel, BYOK keys in Keychain, explicit egress label, and a degraded answer on total failure |
-| PDF/DOCX/XLSX parsing library | An ADR records the library and its licence/distribution impact |
+| PDF/DOCX/XLSX parsing library | Recorded in [ADR-0007](adr/0007-parsing-libraries.md): pure-Go PDF text layer (`ledongthuc/pdf`, BSD-3-Clause), DOCX `word/document.xml`, excelize for XLSX; OCR out of scope (#63, #73) |
 | `run_script` threshold per model | S3 defines the threshold and the enablement policy |
-| "Limited support" model marking | Models failing S3 lose meta-tools and visual-first in the UI |
+| "Limited support" model marking | Defined by #88: per-model flag in config/model metadata, mirrored to the model list and Mode chip; flagged models lose `find_tools`/`call_tool` and visual-first. Live per-model results still open — [S3](benchmarks/s3-tool-visual.md), parent #63 |
 | Encryption at rest (SQLCipher) | Evaluated after backup/restore; an ADR records the decision |
 | A2UI / AG-UI adapters | A second frontend or interoperability requirement is recorded; until then `sasmita.ui/v1` is the only contract |
