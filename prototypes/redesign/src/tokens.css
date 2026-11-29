@@ -1,0 +1,128 @@
+/* PROTOTYPE tokens: brand board world (aubergine night, cream ink, violet + gold).
+   One grey family: every neutral is tinted from the brand violet. */
+@font-face {
+  font-family: 'Gilda Display';
+  src: url('/fonts/GildaDisplay-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
+@property --arc {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ground: #0e0a14;
+  --side: #130f1b;
+  --surface: #1a1524;
+  --raise: #251e31;
+  --line: #2c243a;
+  --line-strong: #3b3149;
+  --text: #f4ece1;
+  --mute: #a99eb6;
+  --faint: #8e849c;
+  --violet: #8b5cf6;
+  --violet-ink: #b39bff;
+  --violet-deep: #4b2d9b;
+  --violet-wash: rgb(139 92 246 / 0.14);
+  --gold: #f6c177;
+  --gold-ink: #f6c177;
+  --gold-wash: rgb(246 193 119 / 0.12);
+  --ok: #7bd8a4;
+  --ink-btn: #f4ece1;
+  --ink-btn-text: #160f20;
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -12px rgb(0 0 0 / 0.6);
+  --glow-a: rgb(75 45 155 / 0.55);
+  --glow-b: rgb(139 92 246 / 0.22);
+  --glow-gold: rgb(246 193 119 / 0.5);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --ground: #f8f3ec;
+  --side: #f1eae2;
+  --surface: #fffdfa;
+  --raise: #eee6ea;
+  --line: #e5dcdc;
+  --line-strong: #d6cad0;
+  --text: #1c1426;
+  --mute: #685e74;
+  --faint: #776d84;
+  --violet: #7c4dea;
+  --violet-ink: #6a3fd9;
+  --violet-deep: #4b2d9b;
+  --violet-wash: rgb(124 77 234 / 0.1);
+  --gold: #d9963a;
+  --gold-ink: #8f5a0e;
+  --gold-wash: rgb(217 150 58 / 0.14);
+  --ok: #1f7a4b;
+  --ink-btn: #1c1426;
+  --ink-btn-text: #fbf6ef;
+  --shadow: 0 1px 2px rgb(40 20 60 / 0.06), 0 12px 32px -14px rgb(40 20 60 / 0.22);
+  --glow-a: rgb(139 92 246 / 0.22);
+  --glow-b: rgb(246 193 119 / 0.28);
+  --glow-gold: rgb(217 150 58 / 0.55);
+}
+
+:root {
+  --serif: 'Gilda Display', 'New York', ui-serif, Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --r-row: 10px;
+  --r-card: 14px;
+  --r-composer: 26px;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body {
+  background: var(--ground);
+  color: var(--text);
+  font: 15px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  transition: background-color 240ms var(--ease), color 240ms var(--ease);
+}
+button {
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+input, textarea { font: inherit; color: inherit; caret-color: var(--gold); }
+::selection { background: var(--violet-wash); color: var(--text); }
+:focus-visible { outline: 2px solid var(--violet-ink); outline-offset: 2px; border-radius: 8px; }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+p, li { text-wrap: pretty; }
+h1, h2, h3 { text-wrap: balance; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); filter: blur(3px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes twinkle {
+  0%, 100% { transform: scale(0.82) rotate(0deg); opacity: 0.75; }
+  50% { transform: scale(1.08) rotate(45deg); opacity: 1; }
+}
+@keyframes sweep { to { --arc: 360deg; } }
+@keyframes bloom {
+  from { opacity: 0; transform: translateY(40px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes breathe {
+  0%, 100% { box-shadow: 0 0 0 0 var(--gold-wash); }
+  50% { box-shadow: 0 0 0 6px var(--gold-wash); }
+}
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
