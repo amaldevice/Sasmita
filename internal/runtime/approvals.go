@@ -43,7 +43,10 @@ type ApprovalRequest struct {
 	Egress            string
 	PermissionProfile string
 	Risk              string
-	OnPending         func(*domain.Approval) error
+	// Active Mode tool-set enforcement is applied at every call (ticket #83).
+	AllowedToolIDs []string
+	EnforceToolset bool
+	OnPending      func(*domain.Approval) error
 }
 
 // ApprovalResult is what the agent loop needs: proceed, skip with a denial, or
@@ -96,6 +99,7 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 		Mode: policy.Mode(req.Mode), Scope: policy.Scope{ProjectID: req.ProjectID, Roots: req.ScopeRoots},
 		Source: req.Source, Egress: req.Egress,
 		PermissionProfile: req.PermissionProfile, Risk: req.Risk,
+		AllowedToolIDs: req.AllowedToolIDs, EnforceToolset: req.EnforceToolset,
 	}, grant)
 	switch decision.Outcome {
 	case policy.Allow:

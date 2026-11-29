@@ -48,6 +48,10 @@ type Request struct {
 	Egress            string
 	PermissionProfile string
 	Risk              string
+	// The active Mode's explicit tool set (ticket #83). EnforceToolset is true
+	// for user Modes; built-ins stay governed by the v1 TAD §15.3 matrix.
+	AllowedToolIDs []string
+	EnforceToolset bool
 }
 
 type Outcome string
@@ -101,6 +105,25 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 	_ = json.Unmarshal(req.Arguments, &args)
 	d := func(outcome Outcome, reason, action, resource, impact string) Decision {
 		return Decision{Outcome: outcome, Reason: reason, Action: action, Resource: resource, Impact: impact}
+	}
+
+	// A user Mode names its tools explicitly. Deny anything outside that set
+	// before the normal matrix, so even a tool the matrix would allow cannot
+	// run. An empty explicit set therefore denies every call (fail closed).
+	// find_tools/call_tool are discovery plumbing, not capabilities: the loop
+	// resolves call_tool to the real tool before this check (ADR-0003).
+	if req.EnforceToolset && req.ToolID != "find_tools" && req.ToolID != "call_tool" {
+		inSet := false
+		for _, id := range req.AllowedToolIDs {
+			if id == req.ToolID {
+				inSet = true
+				break
+			}
+		}
+		if !inSet {
+			return d(Deny, "tool is not in the active Mode's tool set", "Menjalankan tool", req.ToolID,
+				"Ditolak: tool ini tidak ada dalam daftar tool Mode yang sedang dipakai.")
+		}
 	}
 
 	// MCP servers are external components and are not trusted by default, even

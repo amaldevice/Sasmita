@@ -30,7 +30,10 @@ type ApprovalRequest struct {
 	Egress            string
 	PermissionProfile string
 	Risk              string
-	OnPending         func(*domain.Approval) error
+	// Active Mode tool set (ticket #83), forwarded to policy at call time.
+	AllowedToolIDs []string
+	EnforceToolset bool
+	OnPending      func(*domain.Approval) error
 }
 
 type ApprovalResult struct {

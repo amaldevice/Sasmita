@@ -12,7 +12,6 @@ import (
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/genui"
 	"github.com/amaldevice/sasmita/internal/model"
-	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/tools"
 )
 
@@ -185,7 +184,8 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	if modeID == "" {
 		modeID = defaultMode
 	}
-	if _, err := modes.Select(modeID); err != nil {
+	activeMode, err := s.selectMode(ctx, modeID)
+	if err != nil {
 		return nil, err
 	}
 	now := s.cfg.Now()
@@ -412,6 +412,15 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		s.fail(ctx, persistCtx, run, stream, err)
 		return
 	}
+	// A user Mode carries an explicit tool set and workspace scope. Resolved
+	// here so every tool call in this run is gated by the same snapshot.
+	activeMode, err := s.selectMode(persistCtx, run.ModeID)
+	if err != nil {
+		s.fail(ctx, persistCtx, run, stream, err)
+		return
+	}
+	enforceToolset := !activeMode.BuiltIn
+	allowedToolIDs := append([]string(nil), activeMode.ToolsetIDs...)
 	// Approval scope and the checkpoint ID come from the stored run: a resumed
 	// attempt reuses the original run's approval decisions and checkpoint.
 	conv, err := s.store.GetConversation(persistCtx, run.ConversationID)
@@ -432,6 +441,17 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	}
 	attached := append([]string(nil), run.Attachments...)
 	roots = append(roots, attached...)
+	if !activeMode.BuiltIn {
+		// A user Mode's workspace narrows folder access. "none" keeps the
+		// run entirely off the filesystem; "attached" keeps only the files
+		// picked for this run; "project" keeps the project root as above.
+		switch activeMode.Workspace {
+		case "none":
+			roots = nil
+		case "attached":
+			roots = append([]string(nil), attached...)
+		}
+	}
 	scope := tools.Scope{
 		Roots: roots, Attached: attached, RunID: run.ID, Mode: run.ModeID,
 	}
@@ -459,6 +479,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	result, streamErr := s.cfg.Agent.Run(agentCtx, agent.Request{
 		ConversationID: run.ConversationID, RunID: run.ID, CheckpointID: checkpointID,
 		Mode: run.ModeID, ProjectID: conv.ProjectID, ScopeRoots: roots,
+		AllowedToolIDs: allowedToolIDs, EnforceToolset: enforceToolset,
 		ModelRef: run.ModelRef, LimitedSupport: s.isLimitedSupport(run.ModelRef),
 		History: view, Provider: provider,
 	}, func(sig domain.AgentSignal) {

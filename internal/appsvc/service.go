@@ -21,6 +21,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/genui"
 	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/model"
+	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/policy"
 	"github.com/amaldevice/sasmita/internal/runtime"
@@ -107,6 +108,8 @@ type Service struct {
 	genui        *genui.Store
 	discovery    *discovery.Service
 	tables       *tools.TableStore
+	// modeResolver overlays persisted user Modes on the read-only catalog.
+	modeResolver *modes.Resolver
 
 	limitedMu      sync.RWMutex
 	limitedSupport map[string]bool
@@ -277,6 +280,7 @@ func New(store *repositories.Store, cfg Config) *Service {
 		genui:          gen,
 		discovery:      disc,
 		tables:         cfg.Tables,
+		modeResolver:   modes.NewResolver(userModeLister(store)),
 		limitedSupport: limited,
 	}
 }

@@ -21,6 +21,7 @@ func (a approvalGateAdapter) Authorize(ctx context.Context, req agent.ApprovalRe
 		Arguments: req.Arguments, ScopeRoots: req.ScopeRoots,
 		Source: req.Source, Egress: req.Egress,
 		PermissionProfile: req.PermissionProfile, Risk: req.Risk,
+		AllowedToolIDs: req.AllowedToolIDs, EnforceToolset: req.EnforceToolset,
 		OnPending: req.OnPending,
 	})
 	return agent.ApprovalResult{Allowed: result.Allowed, Denied: result.Denied, Reason: result.Reason}, err

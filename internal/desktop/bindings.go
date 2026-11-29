@@ -219,6 +219,11 @@ type Bindings interface {
 	GetUsageReport(ctx context.Context) (UsageReportDTO, error)
 	ListModes(ctx context.Context) []ModeDTO
 	EstimateSwitch(ctx context.Context, req SwitchEstimateRequestDTO) (SwitchEstimateDTO, error)
+	// User Mode commands. Built-ins stay read-only in the Go catalog.
+	CreateUserMode(ctx context.Context, req ModeInputDTO) (ModeDTO, error)
+	UpdateUserMode(ctx context.Context, id string, req ModeInputDTO) (ModeDTO, error)
+	DuplicateUserMode(ctx context.Context, id string) (ModeDTO, error)
+	DeleteUserMode(ctx context.Context, id string) error
 	CompactConversation(ctx context.Context, conversationID string) (CompactionDTO, error)
 	ListMCPServers(ctx context.Context) ([]MCPServerViewDTO, error)
 	AddMCPServer(ctx context.Context, req AddMCPServerRequestDTO) (MCPServerViewDTO, error)

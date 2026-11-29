@@ -35,6 +35,10 @@ type Request struct {
 	Mode           string
 	ProjectID      string
 	ScopeRoots     []string
+	// AllowedToolIDs is the active Mode's explicit set; EnforceToolset is true
+	// only for user Modes (ticket #83).
+	AllowedToolIDs []string
+	EnforceToolset bool
 	ModelRef       string
 	// LimitedSupport comes from the S3 gate: this model loses meta-tools and
 	// the visual-first instruction for this run.
