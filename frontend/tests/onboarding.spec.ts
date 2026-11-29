@@ -88,3 +88,19 @@ test('empty state has a heading, one sentence and 2x2 cards wired to the run pat
   await expect(page.getByTestId('user-message').locator('p')).toHaveText(prompt);
   await expect(page.getByTestId('assistant-answer').locator('p')).toBeVisible({ timeout: 15_000 });
 });
+
+test('skip enters chat but sending asks for a provider first', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('sasmita.connections.v1', JSON.stringify({ profiles: [], models: {} }));
+  });
+  await page.goto('/?fake=1&onboarding=1&detect=none');
+
+  await page.getByTestId('onboarding-skip').click();
+  await expect(page.getByTestId('onboarding')).toHaveCount(0);
+  await expect(page.getByTestId('composer-input')).toBeVisible();
+
+  await page.getByTestId('composer-input').fill('Halo');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('send-notice')).toContainText('Hubungkan provider');
+  await expect(page.getByTestId('assistant-answer')).toHaveCount(0);
+});
