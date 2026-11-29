@@ -15,6 +15,12 @@ Current state of Sasmita against [TAD v0.3](../SASMITA_TAD_v0.3.0.md), as of `v0
 
 Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outside this gap.
 
+### Attachments and media
+
+- **Requirement:** imported images reach the model as native media parts, and switching to a target that cannot carry a media part — or compacting an older turn — never sends unusable media. A one-line note stands in for the stored media while canonical history and the bubble keep it (user stories 20 and 23 in [#63](https://github.com/amaldevice/Sasmita/issues/63)).
+- **Current:** ticket #66 (parent #63) stores images in an app-owned content-addressed store and sends base64 `image_url` data URLs through the OpenAI-compatible adapter. Ticket [#67](https://github.com/amaldevice/Sasmita/issues/67) adds base64 `image` source blocks to the Anthropic-compatible adapter, a one-line placeholder in `modes.ActiveHistory` when the target cannot accept a media kind, and a one-line description for media folded by compaction. Encoding is deterministic from stored bytes, so the canonical golden prefix holds with media. Seam-1 tests cover text+image, the turn-2 prefix, a provider switch, and compaction with an image; canonical history is never rewritten and the UI still renders the media preview. Audio, video, documents, and the pre-send support gate remain open.
+- **Done when:** every supported media kind and provider has a golden request test plus a seam-1 switch/compaction case, and the send gate reports unsupported media before a run starts.
+
 ### Analis Data (`query_table` + Pyodide)
 
 - **Requirement:** `query_table` is the first path for CSV/JSON/tabular data, returning schema, row count, aggregates, and a small sample with paging (TAD §11.6). Python is a fallback in a hidden `Untrusted` window: WebContent process + WASM, `connect-src 'none'`, files copied as bytes, no host filesystem per run, and code visible in an expandable panel (TAD §5, §20). Gate: cold start ≤3 s, idle shutdown after 10 min, timeout 60 s, input 200 MB, ~0.4–0.55 GB while pandas is loaded, no `fetch`, OOM isolation.
