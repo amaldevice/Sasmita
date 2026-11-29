@@ -22,8 +22,12 @@ const (
 // ModelCapabilities is the capability profile shown in the model list. A nil
 // ContextWindow means the provider did not report one.
 type ModelCapabilities struct {
-	Tools         CapabilityState `json:"tools"`
-	Vision        CapabilityState `json:"vision"`
+	Tools  CapabilityState `json:"tools"`
+	Vision CapabilityState `json:"vision"`
+	// AudioInput and VideoInput are native input modalities. Vision covers
+	// images. All three come from provider metadata or config, never a name.
+	AudioInput    CapabilityState `json:"audioInput"`
+	VideoInput    CapabilityState `json:"videoInput"`
 	ContextWindow *int64          `json:"contextWindow"`
 }
 

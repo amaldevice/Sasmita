@@ -59,7 +59,22 @@ func (s *Service) activeContext(ctx context.Context, conversationID, modeID stri
 	if err != nil {
 		return nil, nil, err
 	}
-	return canonical, modes.ActiveHistory(canonical, mode, kind), nil
+	return canonical, modes.ActiveHistory(canonical, mode, kind, mediaAcceptance(kind)), nil
+}
+
+// mediaAcceptance derives the media kinds a target wire format can carry. An
+// undeclared provider keeps every part (pre-switch behaviour); both known
+// adapters carry images (#66, #67). A target that declares another kind cannot
+// accept media, so the active context stands in with a one-line note.
+func mediaAcceptance(kind domain.ProviderKind) modes.MediaAcceptance {
+	switch kind {
+	case "":
+		return nil
+	case domain.ProviderOpenAICompatible, domain.ProviderAnthropicCompatible:
+		return func(mediaKind string) bool { return mediaKind == "image" }
+	default:
+		return func(string) bool { return false }
+	}
 }
 
 // systemMessages are the Mode instructions that precede canonical history in

@@ -283,7 +283,8 @@ func (m *Manager) List(ctx context.Context) ([]domain.MCPServerView, error) {
 
 // RegisterTools exposes cached MCP tools through tools.Registry as
 // discovery-only tools. It never changes the frozen provider tool list
-// (ADR-0003), and discovery wiring itself belongs to a later ticket.
+// (ADR-0003). Every registered tool carries its source, egress label and the
+// server's permission profile so the policy broker gates it like a built-in.
 func (m *Manager) RegisterTools(registry *tools.Registry) error {
 	servers, err := m.cfg.Store.ListMCPServers(context.Background())
 	if err != nil {
@@ -297,6 +298,11 @@ func (m *Manager) RegisterTools(registry *tools.Registry) error {
 		if err != nil {
 			return err
 		}
+		profile := firstNonEmpty(server.PermissionProfile, defaultProfile)
+		risk := tools.RiskReadOnly
+		if profile == "write" || profile == "external_write" {
+			risk = tools.RiskWrite
+		}
 		for _, tool := range listed {
 			exposed := tool.Name
 			if _, exists := registry.Spec(exposed); exists {
@@ -306,8 +312,10 @@ func (m *Manager) RegisterTools(registry *tools.Registry) error {
 				manager: m, serverID: server.ID, toolName: tool.Name,
 				spec: tools.Spec{
 					Name: exposed, Description: tool.Description,
-					InputSchema: tool.InputSchema, Risk: tools.RiskReadOnly,
+					InputSchema: tool.InputSchema, Risk: risk,
 					Timeout: server.CallTimeout,
+					Source:  tools.SourceMCP, Egress: "local",
+					PermissionProfile: profile,
 				},
 			})
 		}

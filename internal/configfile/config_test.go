@@ -89,6 +89,42 @@ func TestLimitedSupportConfigMarksModel(t *testing.T) {
 	}
 }
 
+func TestConfigSupportsAudioAndVideoNextToVision(t *testing.T) {
+	path := writeConfig(t, `{
+	  "providers": {
+	    "p1": {
+	      "baseUrl": "https://x.test/v1",
+	      "models": [{"id": "m", "supportsVision": true, "supportsAudio": false, "supportsVideo": true}]
+	    }
+	  }
+	}`)
+	file, err := configfile.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := file.Models()["p1"]
+	if len(models) != 1 {
+		t.Fatalf("models = %+v", models)
+	}
+	caps := models[0].Capabilities
+	if caps.Vision != model.CapabilitySupported ||
+		caps.AudioInput != model.CapabilityUnsupported ||
+		caps.VideoInput != model.CapabilitySupported {
+		t.Fatalf("capabilities = %+v, want vision supported, audio unsupported, video supported", caps)
+	}
+
+	// A model with no capability fields must stay unknown, never guessed.
+	path = writeConfig(t, `{"providers":{"p1":{"baseUrl":"https://x.test/v1","models":[{"id":"unknown"}]}}}`)
+	file, err = configfile.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps = file.Models()["p1"][0].Capabilities
+	if caps.Vision != model.CapabilityUnknown || caps.AudioInput != model.CapabilityUnknown || caps.VideoInput != model.CapabilityUnknown {
+		t.Fatalf("unconfigured capabilities = %+v, want all unknown", caps)
+	}
+}
+
 func TestLoadRejectsRawAPIKey(t *testing.T) {
 	path := writeConfig(t, `{"providers":{"x":{"baseUrl":"https://x.test/v1","apiKey":"secret"}}}`)
 	if _, err := configfile.Load(path); err == nil {

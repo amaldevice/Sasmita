@@ -11,7 +11,13 @@
   import CursorField from './lib/CursorField.svelte';
   import Connections from './lib/Connections.svelte';
   import Diagnostics from './lib/Diagnostics.svelte';
-  import { createConnectionIPC, type ModelInfo, type ProviderProfile } from './lib/connections';
+  import {
+    capabilityOf,
+    createConnectionIPC,
+    type ModelInfo,
+    type Modality,
+    type ProviderProfile,
+  } from './lib/connections';
   import { egressProviderLabel } from './lib/egress';
   import EmptyState from './lib/EmptyState.svelte';
   import InterruptedRun from './lib/InterruptedRun.svelte';
@@ -29,6 +35,7 @@
     shouldShowOnboarding,
     type ExamplePrompt,
   } from './lib/onboarding';
+  import { mediaVisibility } from './lib/mediaVisibility';
   import { createModeIPC, modeLabel, type Mode, type ModeIPC } from './lib/modes';
   import MCPServers from './lib/MCPServers.svelte';
   import { notifyOnApproval } from './lib/notifications.svelte';
@@ -60,6 +67,7 @@
   let detail = $state<ConversationDetail | null>(null);
   let draft = $state('');
   let attachments = $state<Attachment[]>([]);
+  let lightbox = $state<Attachment | null>(null);
   let run = $state(new ChatRun());
   let runs = $state<RunRecord[]>([]);
   let generationTasks = $state<GenerationTask[]>([]);
@@ -105,11 +113,16 @@
   let modelId = $state('');
   let providerId = $state('');
   let sendNotice = $state('');
+  // A typed send-gate refusal keeps the modalities and the models that can
+  // accept them so the composer can offer a one-click switch.
+  let sendRefusal = $state<{ modalities: Modality[]; candidates: string[] } | null>(null);
   // Reading layout is view-local: Chat opens one column, Baca two columns below.
   let format = $state<AnswerFormat>(DEFAULT_FORMATS.chat);
   let panelArtifact = $state<ArtifactRecord | null>(null);
   let panelState = $state<'side' | 'fullscreen'>('side');
   let menuOpen = $state(false);
+  let deleteTarget = $state<Conversation | null>(null);
+  let deleteError = $state('');
   // Opening the side panel tucks the sidebar into the rail; closing restores it.
   let collapsedBeforePanel = false;
   // Injected once at mount; not reactive state (the shell never swaps it).
@@ -277,9 +290,22 @@
     collapsed = collapsedBeforePanel;
   }
 
+  function focusOnMount(node: HTMLElement) {
+    node.focus();
+  }
+
   function shortcut(event: KeyboardEvent) {
+    if (event.key === 'Escape' && lightbox) {
+      event.preventDefault();
+      lightbox = null;
+      return;
+    }
     if (event.key === 'Escape' && menuOpen) {
       menuOpen = false;
+      return;
+    }
+    if (event.key === 'Escape' && deleteTarget) {
+      cancelDelete();
       return;
     }
     if (event.key === 'Escape' && panelArtifact) {
@@ -378,16 +404,74 @@
     return i18n.t('imageUnsupported');
   }
 
+  function refusalCopy(modality: string): string {
+    if (modality === 'image') return i18n.t('mediaUnsupportedImage');
+    if (modality === 'video') return i18n.t('mediaUnsupportedVideo');
+    return i18n.t('mediaUnsupportedAudio');
+  }
+
+  // The Go send gate returns a stable code; all user-facing copy lives here.
+  function handleSendError(cause: unknown) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (!message.includes('media_unsupported')) {
+      sendNotice = message;
+      return;
+    }
+    const raw = message.match(/modalities=([a-z,]+)/)?.[1] ?? '';
+    const modalities = raw
+      .split(',')
+      .filter((m): m is Modality => m === 'image' || m === 'audio' || m === 'video');
+    const selected = models.find((model) => model.id === (modelId || 'gpt-test'));
+    const candidates = models
+      .filter((model) => model.id !== selected?.id)
+      .filter((model) => modalities.every((m) => capabilityOf(model, m) === 'supported'))
+      .map((model) => model.id);
+    sendRefusal = { modalities, candidates };
+    sendNotice = [...modalities.map(refusalCopy), i18n.t('chooseAnotherModel')].join(' ');
+  }
+
+  function switchModelTo(id: string) {
+    selectChoice('model', id);
+    sendRefusal = null;
+    sendNotice = '';
+  }
+
+  // Picker, paste and drop all converge here: one deduplicated list of typed
+  // descriptors, with image bytes crossing IPC only for the latter two.
+  function addAttachments(picked: Attachment[]) {
+    const known = new Set(attachments.map((item) => item.id));
+    attachments = [...attachments, ...picked.filter((item) => !known.has(item.id))];
+  }
+
   async function attachFiles() {
     if (!ipc) return;
     try {
-      const picked = await ipc.pickAttachments(selectedId);
-      const known = new Set(attachments.map((item) => item.id));
-      attachments = [...attachments, ...picked.filter((item) => !known.has(item.id))];
+      addAttachments(await ipc.pickAttachments(selectedId));
+      sendNotice = '';
+      sendRefusal = null;
+    } catch (cause) {
+      sendNotice = attachErrorNotice(cause);
+    }
+  }
+
+  async function attachImageBytes(file: File) {
+    if (!ipc) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      addAttachments(await ipc.attachMedia(selectedId, file.name || 'clipboard.png', bytes));
       sendNotice = '';
     } catch (cause) {
       sendNotice = attachErrorNotice(cause);
     }
+  }
+
+  async function attachDroppedFiles(files: File[]) {
+    const images = files.filter((file) => file.type.startsWith('image/'));
+    if (images.length === 0) {
+      sendNotice = i18n.t('imageUnsupported');
+      return;
+    }
+    for (const file of images) await attachImageBytes(file);
   }
 
   function removeAttachment(id: string) {
@@ -398,6 +482,7 @@
   async function selectProfile(id: string) {
     providerId = id;
     sendNotice = '';
+    sendRefusal = null;
     models = [];
     if (!id || !connectionIPC) return;
     models = await connectionIPC.listModels(id);
@@ -411,9 +496,19 @@
       return;
     }
     sendNotice = '';
-    const mediaIds = attachments.filter((item) => item.kind === 'image').map((item) => item.id);
+    sendRefusal = null;
+    const refs = modelId || 'gpt-test';
+    const model = models.find((item) => item.id === refs);
+    const media = attachments.filter(
+      (item): item is Attachment & { kind: Modality } => item.kind !== 'document',
+    );
+    const mediaIds = media.map((item) => item.id);
     const paths = attachments.filter((item) => item.kind === 'document').map((item) => item.path ?? item.id);
-    const media = attachments.filter((item) => item.kind === 'image');
+    // Unknown support is not a refusal: the run proceeds with a gentle notice.
+    if (media.some((item) => capabilityOf(model, item.kind) === 'unknown')) {
+      sendNotice = i18n.t('mediaUnknownNotice');
+    }
+    const before = detail.messages.length;
     const userMessage = {
       id: `local-${Date.now()}`,
       conversationId: selectedId,
@@ -424,15 +519,23 @@
     };
     detail.messages = [...detail.messages, userMessage];
     run.begin();
-    const handle = await ipc.startRun(
-      {
-        conversationId: selectedId, text, modelRef: modelId || 'gpt-test', modeId, providerId,
-        attachments: paths, mediaIds,
-      },
-      applyEvent,
-    );
-    attachments = [];
-    run.setRunId(handle.runId);
+    try {
+      const handle = await ipc.startRun(
+        {
+          conversationId: selectedId, text, modelRef: refs, modeId, providerId,
+          attachments: paths, mediaIds,
+        },
+        applyEvent,
+      );
+      attachments = [];
+      run.setRunId(handle.runId);
+    } catch (cause) {
+      // A refused send leaves no run and no optimistic user turn behind; the
+      // attachments stay so a one-click switch can retry immediately.
+      detail.messages = detail.messages.slice(0, before);
+      run.streaming = false;
+      handleSendError(cause);
+    }
   }
 
   function getUIData(ref: string, limit: number) {
@@ -610,6 +713,64 @@
     conversations = conversations.map((c) => (c.id === updated.id ? updated : c));
     moving = false;
   }
+
+  // Deletion is always confirmed by the user, never inferred or automatic.
+  function askDelete() {
+    menuOpen = false;
+    if (!detail) return;
+    deleteTarget = detail.conversation;
+    deleteError = '';
+  }
+
+  function cancelDelete() {
+    deleteTarget = null;
+    deleteError = '';
+  }
+
+  async function refreshSearch() {
+    if (!ipc || !searched || !searchQuery.trim()) {
+      searchResults = [];
+      return;
+    }
+    searchResults = await ipc.searchConversations(searchQuery.trim(), 20);
+  }
+
+  async function confirmDelete() {
+    const client = ipc;
+    const target = deleteTarget;
+    if (!client || !target) return;
+    try {
+      await client.deleteConversation(target.id);
+    } catch {
+      deleteError = i18n.t('deleteConversationFailed');
+      return;
+    }
+    deleteTarget = null;
+    // Drop every read model owned by the conversation before the next paint.
+    const removedRuns = runs.filter((record) => record.conversationId === target.id).map((record) => record.runId);
+    for (const runId of removedRuns) seenRuns.delete(runId);
+    runs = runs.filter((record) => record.conversationId !== target.id);
+    generationTasks = generationTasks.filter((task) => task.conversationId !== target.id);
+    searchResults = searchResults.filter((result) => result.conversationId !== target.id);
+    delete badges[target.id];
+    const recent = await safe(() => client.listRecentConversations('', 50), {
+      items: [] as Conversation[], nextCursor: '',
+    });
+    conversations = recent.items;
+    if (target.id === selectedId) {
+      const next = conversations[0];
+      selectedId = next?.id ?? '';
+      detail = next ? await safe(() => client.getConversation(next.id), null) : null;
+      if (detail) moveProject = detail.conversation.projectId;
+      renaming = false;
+      moving = false;
+      run = new ChatRun();
+      await refreshRuns();
+      await refreshReports();
+    }
+    await refreshBadges();
+    await refreshSearch();
+  }
 </script>
 
 <svelte:window onkeydown={shortcut} onclick={() => (menuOpen = false)} />
@@ -699,6 +860,9 @@
                     <Icon name="expand" size={16} />{i18n.t('openFolder')}
                   </button>
                 {/if}
+                <button role="menuitem" class="danger" data-testid="delete-button" onclick={askDelete}>
+                  <Icon name="trash" size={16} />{i18n.t('deleteConversation')}
+                </button>
               </div>
             {/if}
           </div>
@@ -722,6 +886,29 @@
           </select>
           <button class="primary" data-testid="move-save" onclick={() => void saveMove()}>{i18n.t('save')}</button>
           <button data-testid="move-cancel" onclick={() => (moving = false)}>{i18n.t('cancel')}</button>
+        </div>
+      {/if}
+      {#if deleteTarget}
+        <div class="confirm-backdrop">
+          <div
+            class="confirm"
+            role="dialog"
+            aria-modal="true"
+            aria-label={i18n.t('deleteConversation')}
+            data-testid="delete-confirm"
+          >
+            <h2>{i18n.t('deleteConversation')}</h2>
+            <p>{i18n.t('deleteConversationBody').replace('{title}', deleteTarget.title)}</p>
+            {#if deleteError}
+              <p class="notice" role="alert">{deleteError}</p>
+            {/if}
+            <div class="confirm-actions">
+              <button data-testid="delete-cancel" onclick={cancelDelete}>{i18n.t('cancel')}</button>
+              <button class="danger" data-testid="delete-confirm-button" onclick={() => void confirmDelete()}>
+                {i18n.t('deleteConversationConfirm')}
+              </button>
+            </div>
+          </div>
         </div>
       {/if}
 
@@ -766,13 +953,22 @@
               <article class="message user" data-testid="user-message" role="group" aria-label={i18n.t('you')}>
                 {#if message.media && message.media.length > 0}
                   <div class="bubble-media" data-testid="bubble-media">
-                    {#each message.media as image (image.id)}
-                      <img
-                        data-testid="bubble-image"
-                        src={image.previewUrl ?? ''}
-                        alt={image.name}
-                        loading="lazy"
-                      />
+                    {#each message.media.filter((item) => item.kind === 'image') as image (image.id)}
+                      <button
+                        type="button"
+                        class="bubble-image-open"
+                        data-testid="bubble-image-open"
+                        aria-label={`${i18n.t('imageLightbox')}: ${image.name}`}
+                        onclick={() => (lightbox = image)}
+                      >
+                        <img
+                          data-testid="bubble-image"
+                          src={image.previewUrl ?? ''}
+                          alt={image.name}
+                          loading="lazy"
+                          use:mediaVisibility={image.previewUrl ?? ''}
+                        />
+                      </button>
                     {/each}
                   </div>
                 {/if}
@@ -840,8 +1036,26 @@
       </div>
 
       <div class="dock" data-view={readingView}>
-        {#if sendNotice}
+        {#if sendNotice && !sendRefusal}
           <p class="notice" data-testid="send-notice" role="status">{sendNotice}</p>
+        {/if}
+        {#if sendRefusal}
+          <div class="send-refusal" data-testid="send-refusal" role="alert">
+            <p>{sendNotice}</p>
+            {#if sendRefusal.candidates.length > 0}
+              <div class="switch-actions">
+                {#each sendRefusal.candidates as candidate (candidate)}
+                  <button
+                    type="button"
+                    data-testid={`switch-model-${candidate}`}
+                    onclick={() => switchModelTo(candidate)}
+                  >{i18n.t('switchModelAction')} · {candidate}</button>
+                {/each}
+              </div>
+            {:else}
+              <p>{i18n.t('noCapableModel')}</p>
+            {/if}
+          </div>
         {/if}
         <Composer
           bind:value={draft}
@@ -856,6 +1070,8 @@
           {egressLabel}
           onattach={attachFiles}
           onremoveattachment={removeAttachment}
+          onpastefile={(file) => void attachImageBytes(file)}
+          ondropfiles={(files) => void attachDroppedFiles(files)}
           working={run.streaming}
           oncancel={() => void cancel()}
         />
@@ -1024,6 +1240,27 @@
     </aside>
   {/if}
 
+  {#if lightbox}
+    <div
+      class="lightbox"
+      data-testid="lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={i18n.t('imageLightbox')}
+    >
+      <img data-testid="lightbox-image" src={lightbox.previewUrl ?? ''} alt={lightbox.name} />
+      <button
+        type="button"
+        class="lightbox-close"
+        data-testid="lightbox-close"
+        aria-label={i18n.t('closeLightbox')}
+        title={`${i18n.t('closeLightbox')} (Esc)`}
+        onclick={() => (lightbox = null)}
+        {@attach focusOnMount}
+      ><Icon name="close" size={20} /></button>
+    </div>
+  {/if}
+
   {#if showOnboarding}
     <Onboarding onDone={() => { completeOnboarding(); showOnboarding = false; }} />
   {/if}
@@ -1066,6 +1303,14 @@
   .menu button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 14px; text-align: left; }
   .menu button :global(svg) { color: var(--mute); }
 
+  .confirm-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 35%); }
+  .confirm { width: min(460px, 100%); padding: 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow); }
+  .confirm h2 { margin: 0 0 10px; font-family: var(--serif); font-size: 22px; }
+  .confirm p { margin: 0 0 16px; font-size: 14px; line-height: 1.6; }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  button.danger { border-color: transparent; background: var(--attn); color: var(--surface); }
+  .menu button.danger { color: var(--attn); background: transparent; }
+
   .inline-edit { display: flex; gap: 8px; width: min(720px, 100% - 48px); margin: 0 auto 8px; }
   .inline-edit input, .inline-edit select, .search-form input {
     flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-control);
@@ -1083,8 +1328,16 @@
   .message p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; }
   .message.user { display: flex; flex-direction: column; align-items: flex-end; }
   .message.user p { max-width: 78%; padding: 10px 16px; border-radius: 18px; background: var(--raise); font-size: 15.5px; line-height: 1.55; }
-  .bubble-media { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
-  .bubble-media img { max-width: 320px; max-height: 240px; border-radius: 14px; border: 1px solid var(--line); object-fit: cover; }
+  .bubble-media {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 8px; max-width: 420px; margin-bottom: 8px;
+  }
+  .bubble-image-open {
+    display: block; padding: 0; overflow: hidden; aspect-ratio: 4 / 3;
+    border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+  }
+  .bubble-image-open:hover:not(:disabled) { border-color: var(--accent); }
+  .bubble-image-open :global(img) { width: 100%; height: 100%; object-fit: cover; }
   .answer p { color: color-mix(in oklab, var(--text) 90%, var(--mute)); max-width: 68ch; }
   .answer-title { margin: 4px 0 10px; font: 400 30px/1.15 var(--serif); letter-spacing: -0.01em; }
   .reading-column[data-view='baca'] .answer-title { font-size: 42px; }
@@ -1094,6 +1347,12 @@
   .dock { flex: none; width: min(720px, 100% - 48px); margin: 0 auto; padding-bottom: 18px; }
   .dock[data-view='baca'] { width: min(1040px, 100% - 48px); }
   .notice { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
+  .send-refusal { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--r-card); background: var(--surface); font-size: 13.5px; }
+  .send-refusal p { margin: 0 0 8px; }
+  .send-refusal p:last-child { margin-bottom: 0; }
+  .switch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .switch-actions button { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--text); font-size: 13px; }
+  .switch-actions button:hover { background: var(--raise); }
 
   .answer-group { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 8px; }
   .answer-group[data-format='sideBySide'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1162,6 +1421,20 @@
   .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; }
   .panel-body > :global(*) { flex: 1; }
   @keyframes slide { from { opacity: 0; transform: translateX(32px); } }
+
+  .lightbox {
+    position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
+    padding: 48px; background: rgba(12, 10, 18, 0.78); backdrop-filter: blur(8px);
+  }
+  .lightbox img {
+    max-width: min(92vw, 1400px); max-height: 88vh; object-fit: contain;
+    border-radius: 16px; box-shadow: var(--shadow); background: var(--surface);
+  }
+  .lightbox-close {
+    position: absolute; top: 20px; right: 24px; width: 40px; height: 40px;
+    display: grid; place-items: center; border: 1px solid var(--line-strong);
+    border-radius: 50%; background: var(--surface); color: var(--text);
+  }
 
   @media (max-width: 900px) {
     .format-bar, .provider-select { display: none; }

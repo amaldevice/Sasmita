@@ -82,7 +82,9 @@ type Model struct {
 	Name           string `json:"name"`
 	ContextWindow  *int64 `json:"contextWindow"`
 	SupportsTools  *bool  `json:"supportsTools"`
-	SupportsVision *bool  `json:"supportsVision"`
+	SupportsVision *bool  `json:"supportsVision"` // images
+	SupportsAudio  *bool  `json:"supportsAudio"`
+	SupportsVideo  *bool  `json:"supportsVideo"`
 	// LimitedSupport records an S3 failure: the model loses meta-tools and
 	// visual-first. Config wins so a known-bad model is marked before a live run.
 	LimitedSupport bool `json:"limitedSupport"`
@@ -234,6 +236,8 @@ func (f *File) Models() map[string][]model.ModelInfo {
 				Capabilities: model.ModelCapabilities{
 					Tools:         model.BoolCapability(spec.SupportsTools),
 					Vision:        model.BoolCapability(spec.SupportsVision),
+					AudioInput:    model.BoolCapability(spec.SupportsAudio),
+					VideoInput:    model.BoolCapability(spec.SupportsVideo),
 					ContextWindow: spec.ContextWindow,
 				},
 				LimitedSupport: spec.LimitedSupport,

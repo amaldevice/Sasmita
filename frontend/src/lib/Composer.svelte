@@ -21,6 +21,8 @@
     egressLabel = '',
     onattach = () => {},
     onremoveattachment = () => {},
+    onpastefile = () => {},
+    ondropfiles = () => {},
     working = false,
     oncancel = () => {},
   }: {
@@ -37,6 +39,8 @@
     egressLabel?: string;
     onattach?: () => void | Promise<void>;
     onremoveattachment?: (id: string) => void;
+    onpastefile?: (file: File) => void | Promise<void>;
+    ondropfiles?: (files: File[]) => void | Promise<void>;
     /** A run is streaming: the rim light travels and Send becomes Stop. */
     working?: boolean;
     oncancel?: () => void;
@@ -74,9 +78,60 @@
     node.addEventListener('input', fit);
     return () => node.removeEventListener('input', fit);
   }
+
+  let dragging = $state(false);
+
+  // Paste and drop feed the same import command as the picker. The renderer
+  // reads image bytes only for the duration of that bounded IPC call.
+  function handlePaste(event: ClipboardEvent) {
+    const image = Array.from(event.clipboardData?.items ?? []).find((item) => item.type.startsWith('image/'));
+    const file = image?.getAsFile();
+    if (!file) return;
+    event.preventDefault();
+    void onpastefile(file);
+  }
+
+  function hasFiles(event: DragEvent): boolean {
+    return Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  }
+
+  function handleDragEnter(event: DragEvent) {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragging = true;
+  }
+
+  function handleDragOver(event: DragEvent) {
+    if (!dragging) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleDragLeave(event: DragEvent) {
+    if (!dragging) return;
+    const next = event.relatedTarget as Node | null;
+    if (next && (event.currentTarget as HTMLElement).contains(next)) return;
+    dragging = false;
+  }
+
+  function handleDrop(event: DragEvent) {
+    event.preventDefault();
+    dragging = false;
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length > 0) void ondropfiles(files);
+  }
 </script>
 
-<form class={['composer', { working }]} onsubmit={submit}>
+<form
+  class={['composer', { working, dragging }]}
+  data-testid="composer"
+  onsubmit={submit}
+  onpaste={handlePaste}
+  ondragenter={handleDragEnter}
+  ondragover={handleDragOver}
+  ondragleave={handleDragLeave}
+  ondrop={handleDrop}
+>
   {#if attachments.length > 0}
     <div class="attachments" data-testid="attachment-list">
       {#each attachments as attachment (attachment.id)}
@@ -134,6 +189,12 @@
       title={working ? i18n.t('stopRun') : `${i18n.t('send')} (Enter)`}
     ><Icon name={working ? 'stop' : 'up'} size={18} /></button>
   </div>
+  {#if dragging}
+    <div class="drop-target" data-testid="composer-drop-target">
+      <Icon name="clip" size={22} />
+      <span>{i18n.t('dropImages')}</span>
+    </div>
+  {/if}
 </form>
 
 <style>
@@ -214,4 +275,22 @@
   .file-remove { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); }
   .file-remove:hover:not(:disabled) { background: var(--line); color: var(--text); }
   .egress { display: inline-flex; align-items: center; font-size: 12.5px; color: var(--mute); }
+
+  .composer.dragging { border-color: var(--accent); }
+  .drop-target {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: inherit;
+    background: var(--violet-wash);
+    color: var(--accent);
+    font-size: 14px;
+    font-weight: 600;
+    pointer-events: none;
+  }
 </style>
