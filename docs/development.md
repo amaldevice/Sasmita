@@ -15,6 +15,12 @@ Current state of Sasmita against [TAD v0.3](../SASMITA_TAD_v0.3.0.md), as of `v0
 
 Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outside this gap.
 
+### Media egress notice (#69, part of #63)
+
+- **Requirement:** before sending, the user sees that media leaves the Mac and which named provider receives it; a local server shows nothing (TAD §15; user stories 14–15 in [#63](https://github.com/amaldevice/Sasmita/issues/63)).
+- **Current:** [#69](https://github.com/amaldevice/Sasmita/issues/69) records a `run.egress` event on the run when media is sent to a non-loopback base URL — `localhost`, `127.0.0.1` and `::1` are treated as local — and the composer shows "dikirim ke <provider>" / "sent to <provider>" beside media attachments for a remote profile. The label lives in the versioned run-event stream, so no migration is needed.
+- **Done when:** Go seam 1 (`tests/integration/egress_seam1_test.go`) records the provider label for a remote media run and none for loopback hosts or a text-only run; Playwright (`frontend/tests/egress.spec.ts`) shows the notice in both languages for a remote profile and nothing for a loopback profile.
+
 ### Analis Data (`query_table` + Pyodide)
 
 - **Requirement:** `query_table` is the first path for CSV/JSON/tabular data, returning schema, row count, aggregates, and a small sample with paging (TAD §11.6). Python is a fallback in a hidden `Untrusted` window: WebContent process + WASM, `connect-src 'none'`, files copied as bytes, no host filesystem per run, and code visible in an expandable panel (TAD §5, §20). Gate: cold start ≤3 s, idle shutdown after 10 min, timeout 60 s, input 200 MB, ~0.4–0.55 GB while pandas is loaded, no `fetch`, OOM isolation.

@@ -46,7 +46,11 @@ test('outline approval, section states, pause and resume', async ({ page }) => {
 test('report resumes at the next queued section after restart', async ({ page }) => {
   await page.goto('/?fake=1&reportstep=600');
   await page.getByTestId('nav-report').click();
-  await page.getByTestId('report-outline-title').nth(0).fill('Pendahuluan');
+  const titles = page.getByTestId('report-outline-title');
+  await titles.nth(0).fill('Pendahuluan');
+  await titles.nth(1).fill('Metode');
+  await page.getByTestId('report-add-outline').click();
+  await titles.nth(2).fill('Kesimpulan');
   await page.getByTestId('report-create').click();
   await page.getByTestId('report-approve').click();
   await expect
@@ -63,7 +67,7 @@ test('report resumes at the next queued section after restart', async ({ page })
   await expect
     .poll(() => page.getByTestId('report-status').textContent(), { timeout: 15_000 })
     .toBe('completed');
-  await expect(page.getByTestId('report-section-content')).toHaveCount(2);
+  await expect(page.getByTestId('report-section-content')).toHaveCount(3);
 });
 
 /** Every new label is present in both locales (story #78). */
