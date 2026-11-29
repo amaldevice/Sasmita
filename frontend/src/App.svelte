@@ -133,6 +133,21 @@
   onMount(async () => {
     const shell = createIPC();
     ipc = shell;
+    // The native menu creates a chat through desktop.Bindings and tells us
+    // which conversation to select; the shell never mutates page state.
+    window.addEventListener('sasmita:native-new-chat', (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (!id) return;
+      void (async () => {
+        const created = await safe(() => shell.getConversation(id), null);
+        if (!created) return;
+        conversations = [created.conversation, ...conversations.filter((c) => c.id !== id)];
+        selectedId = id;
+        detail = created;
+        moveProject = created.conversation.projectId;
+        setReadingView('chat');
+      })();
+    });
     installArtifactNavigationGuard();
     artifacts = await safe(() => createArtifactIPC().listArtifacts(), []);
     modeIPC = createModeIPC(shell);
