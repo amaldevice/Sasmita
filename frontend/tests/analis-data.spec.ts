@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
  * blocks. The fake IPC replays a recorded query_table run verbatim.
  */
 test('analyst selects Analis Data and reads a table answer with its SQL', async ({ page }) => {
-  await page.goto('/?fake=1&query=1&step=120');
+  await page.goto('/?fake=1&query=1&step=400');
 
   await page.getByTestId('mode-chip').click();
   await page.getByTestId('mode-option-analis-data').click();
