@@ -5,6 +5,9 @@ const STORAGE_KEY = 'sasmita.locale';
 const strings = {
   id: {
     newChat: 'Percakapan baru',
+    menuOpenWindow: 'Buka jendela',
+    menuPendingApprovals: 'Persetujuan tertunda',
+    menuHelp: 'Bantuan Sasmita',
     search: 'Cari',
     projects: 'Proyek',
     artifacts: 'Artifact',
@@ -70,6 +73,7 @@ const strings = {
     disabled: 'Nonaktif',
     mode: 'Mode',
     comingLater: 'Segera hadir',
+    limitedSupport: 'Dukungan terbatas',
     rereadWarning: 'Dibaca ulang penuh',
     tokens: 'token',
     continue: 'Lanjutkan',
@@ -185,6 +189,9 @@ const strings = {
   },
   en: {
     newChat: 'New chat',
+    menuOpenWindow: 'Open window',
+    menuPendingApprovals: 'Pending approvals',
+    menuHelp: 'Sasmita Help',
     search: 'Search',
     projects: 'Projects',
     artifacts: 'Artifacts',
@@ -250,6 +257,7 @@ const strings = {
     disabled: 'Off',
     mode: 'Mode',
     comingLater: 'Coming later',
+    limitedSupport: 'Limited support',
     rereadWarning: 'Re-read at full price',
     tokens: 'tokens',
     continue: 'Continue',

@@ -47,6 +47,9 @@ type Model struct {
 	ContextWindow  *int64 `json:"contextWindow"`
 	SupportsTools  *bool  `json:"supportsTools"`
 	SupportsVision *bool  `json:"supportsVision"`
+	// LimitedSupport records an S3 failure: the model loses meta-tools and
+	// visual-first. Config wins so a known-bad model is marked before a live run.
+	LimitedSupport bool `json:"limitedSupport"`
 }
 
 // ResolvePath prefers an explicit env path, then a project-local
@@ -129,6 +132,7 @@ func (f *File) Models() map[string][]model.ModelInfo {
 					Vision:        model.BoolCapability(spec.SupportsVision),
 					ContextWindow: spec.ContextWindow,
 				},
+				LimitedSupport: spec.LimitedSupport,
 			})
 		}
 		if len(infos) > 0 {

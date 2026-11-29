@@ -10,6 +10,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/agent"
@@ -70,6 +71,9 @@ type Config struct {
 	Now                 func() time.Time
 	NewID               func() string
 	Runtime             *runtime.Manager
+	// LimitedSupportModels are model IDs that failed the S3 gate (from config
+	// or provider metadata). Such a run loses meta-tools and visual-first.
+	LimitedSupportModels map[string]bool
 }
 
 type Service struct {
@@ -84,6 +88,9 @@ type Service struct {
 	providerFor  func(context.Context, string) (model.ModelProvider, error)
 	genui        *genui.Store
 	discovery    *discovery.Service
+
+	limitedMu      sync.RWMutex
+	limitedSupport map[string]bool
 }
 
 // SetProviderResolver wires profile-based adapter resolution. The shell that
@@ -91,6 +98,26 @@ type Service struct {
 // their single configured adapter.
 func (s *Service) SetProviderResolver(resolve func(context.Context, string) (model.ModelProvider, error)) {
 	s.providerFor = resolve
+}
+
+// SetLimitedSupportModels updates the S3 marking after config is loaded. The
+// map is copied so later changes to the caller's map cannot affect a run.
+func (s *Service) SetLimitedSupportModels(ids map[string]bool) {
+	limited := make(map[string]bool, len(ids))
+	for id, flagged := range ids {
+		if flagged {
+			limited[id] = true
+		}
+	}
+	s.limitedMu.Lock()
+	s.limitedSupport = limited
+	s.limitedMu.Unlock()
+}
+
+func (s *Service) isLimitedSupport(modelRef string) bool {
+	s.limitedMu.RLock()
+	defer s.limitedMu.RUnlock()
+	return s.limitedSupport[modelRef]
 }
 
 func New(store *repositories.Store, cfg Config) *Service {
@@ -146,6 +173,12 @@ func New(store *repositories.Store, cfg Config) *Service {
 		kind = domain.ProviderKind(aware.ProviderKind())
 	}
 	builder := ctxlayout.Builder{Tools: cfg.Tools}
+	limited := make(map[string]bool, len(cfg.LimitedSupportModels))
+	for id, flagged := range cfg.LimitedSupportModels {
+		if flagged {
+			limited[id] = true
+		}
+	}
 	return &Service{
 		store:   store,
 		cfg:     cfg,
@@ -160,11 +193,12 @@ func New(store *repositories.Store, cfg Config) *Service {
 			NewID:             cfg.NewID,
 			Now:               cfg.Now,
 		},
-		runtime:      cfg.Runtime,
-		approvals:    cfg.Approvals,
-		providerKind: kind,
-		genui:        gen,
-		discovery:    disc,
+		runtime:        cfg.Runtime,
+		approvals:      cfg.Approvals,
+		providerKind:   kind,
+		genui:          gen,
+		discovery:      disc,
+		limitedSupport: limited,
 	}
 }
 
