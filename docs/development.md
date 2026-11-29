@@ -100,7 +100,7 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 | Gate | Status |
 |---|---|
 | Golden prefix, both adapters | Closed by seam-1 tests |
-| ≥80% cache hit from turn 3 on DeepSeek/OpenRouter | Open — no live credentials; see [S2](benchmarks/s2-adapters-cache.md) |
+| ≥80% cache hit from turn 3 on DeepSeek/OpenRouter | Partial — Orvix `deepseek-v4.1-flash` 93.5% over 30 turns; DeepSeek direct and OpenRouter open; see [S2](benchmarks/s2-adapters-cache.md) |
 | RSS idle ≤150 MB, chat ≤250 MB, startup ≤2 s | Open — see [packaged build](benchmarks/package-build-final.md) |
 | WKWebView CSP and bridge isolation | Open — see [ticket 28](benchmarks/ticket-28-artifact-isolation.md) |
 | Freeze detection and UI recovery ≤5 s in packaged app | Open — see [ticket 29](benchmarks/ticket-29-live-artifacts.md) |
