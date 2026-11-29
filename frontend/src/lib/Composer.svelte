@@ -18,6 +18,7 @@
     estimate = async () => ({ estimatedTokens: 0, warn: false, estimated: true }),
     onselect = () => {},
     attachments = [],
+    egressLabel = '',
     onattach = () => {},
     onremoveattachment = () => {},
     onpastefile = () => {},
@@ -34,6 +35,8 @@
     estimate?: (kind: Choice, value: string) => Promise<SwitchEstimate>;
     onselect?: (kind: Choice, value: string) => void;
     attachments?: Attachment[];
+    /** Named remote provider for attached media; empty for a local server. */
+    egressLabel?: string;
     onattach?: () => void | Promise<void>;
     onremoveattachment?: (id: string) => void;
     onpastefile?: (file: File) => void | Promise<void>;
@@ -44,6 +47,7 @@
   } = $props();
 
   const ready = $derived(value.trim().length > 0);
+  const hasMedia = $derived(attachments.some((item) => item.kind !== 'document'));
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -152,6 +156,9 @@
           ><Icon name="close" size={13} /></button>
         </span>
       {/each}
+      {#if hasMedia && egressLabel}
+        <span class="egress" data-testid="egress-notice">{i18n.t('sentTo')} {egressLabel}</span>
+      {/if}
     </div>
   {/if}
   <textarea
@@ -267,6 +274,7 @@
   .file-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-remove { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); }
   .file-remove:hover:not(:disabled) { background: var(--line); color: var(--text); }
+  .egress { display: inline-flex; align-items: center; font-size: 12.5px; color: var(--mute); }
 
   .composer.dragging { border-color: var(--accent); }
   .drop-target {
