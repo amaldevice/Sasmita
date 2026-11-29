@@ -29,6 +29,7 @@
     shouldShowOnboarding,
     type ExamplePrompt,
   } from './lib/onboarding';
+  import { mediaVisibility } from './lib/mediaVisibility';
   import { createModeIPC, modeLabel, type Mode, type ModeIPC } from './lib/modes';
   import MCPServers from './lib/MCPServers.svelte';
   import { notifyOnApproval } from './lib/notifications.svelte';
@@ -60,6 +61,7 @@
   let detail = $state<ConversationDetail | null>(null);
   let draft = $state('');
   let attachments = $state<Attachment[]>([]);
+  let lightbox = $state<Attachment | null>(null);
   let run = $state(new ChatRun());
   let runs = $state<RunRecord[]>([]);
   let generationTasks = $state<GenerationTask[]>([]);
@@ -277,7 +279,16 @@
     collapsed = collapsedBeforePanel;
   }
 
+  function focusOnMount(node: HTMLElement) {
+    node.focus();
+  }
+
   function shortcut(event: KeyboardEvent) {
+    if (event.key === 'Escape' && lightbox) {
+      event.preventDefault();
+      lightbox = null;
+      return;
+    }
     if (event.key === 'Escape' && menuOpen) {
       menuOpen = false;
       return;
@@ -378,16 +389,41 @@
     return i18n.t('imageUnsupported');
   }
 
+  // Picker, paste and drop all converge here: one deduplicated list of typed
+  // descriptors, with image bytes crossing IPC only for the latter two.
+  function addAttachments(picked: Attachment[]) {
+    const known = new Set(attachments.map((item) => item.id));
+    attachments = [...attachments, ...picked.filter((item) => !known.has(item.id))];
+  }
+
   async function attachFiles() {
     if (!ipc) return;
     try {
-      const picked = await ipc.pickAttachments(selectedId);
-      const known = new Set(attachments.map((item) => item.id));
-      attachments = [...attachments, ...picked.filter((item) => !known.has(item.id))];
+      addAttachments(await ipc.pickAttachments(selectedId));
       sendNotice = '';
     } catch (cause) {
       sendNotice = attachErrorNotice(cause);
     }
+  }
+
+  async function attachImageBytes(file: File) {
+    if (!ipc) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      addAttachments(await ipc.attachMedia(selectedId, file.name || 'clipboard.png', bytes));
+      sendNotice = '';
+    } catch (cause) {
+      sendNotice = attachErrorNotice(cause);
+    }
+  }
+
+  async function attachDroppedFiles(files: File[]) {
+    const images = files.filter((file) => file.type.startsWith('image/'));
+    if (images.length === 0) {
+      sendNotice = i18n.t('imageUnsupported');
+      return;
+    }
+    for (const file of images) await attachImageBytes(file);
   }
 
   function removeAttachment(id: string) {
@@ -767,12 +803,21 @@
                 {#if message.media && message.media.length > 0}
                   <div class="bubble-media" data-testid="bubble-media">
                     {#each message.media as image (image.id)}
-                      <img
-                        data-testid="bubble-image"
-                        src={image.previewUrl ?? ''}
-                        alt={image.name}
-                        loading="lazy"
-                      />
+                      <button
+                        type="button"
+                        class="bubble-image-open"
+                        data-testid="bubble-image-open"
+                        aria-label={`${i18n.t('imageLightbox')}: ${image.name}`}
+                        onclick={() => (lightbox = image)}
+                      >
+                        <img
+                          data-testid="bubble-image"
+                          src={image.previewUrl ?? ''}
+                          alt={image.name}
+                          loading="lazy"
+                          use:mediaVisibility={image.previewUrl ?? ''}
+                        />
+                      </button>
                     {/each}
                   </div>
                 {/if}
@@ -856,6 +901,8 @@
           {egressLabel}
           onattach={attachFiles}
           onremoveattachment={removeAttachment}
+          onpastefile={(file) => void attachImageBytes(file)}
+          ondropfiles={(files) => void attachDroppedFiles(files)}
           working={run.streaming}
           oncancel={() => void cancel()}
         />
@@ -1024,6 +1071,27 @@
     </aside>
   {/if}
 
+  {#if lightbox}
+    <div
+      class="lightbox"
+      data-testid="lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={i18n.t('imageLightbox')}
+    >
+      <img data-testid="lightbox-image" src={lightbox.previewUrl ?? ''} alt={lightbox.name} />
+      <button
+        type="button"
+        class="lightbox-close"
+        data-testid="lightbox-close"
+        aria-label={i18n.t('closeLightbox')}
+        title={`${i18n.t('closeLightbox')} (Esc)`}
+        onclick={() => (lightbox = null)}
+        {@attach focusOnMount}
+      ><Icon name="close" size={20} /></button>
+    </div>
+  {/if}
+
   {#if showOnboarding}
     <Onboarding onDone={() => { completeOnboarding(); showOnboarding = false; }} />
   {/if}
@@ -1083,8 +1151,16 @@
   .message p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; }
   .message.user { display: flex; flex-direction: column; align-items: flex-end; }
   .message.user p { max-width: 78%; padding: 10px 16px; border-radius: 18px; background: var(--raise); font-size: 15.5px; line-height: 1.55; }
-  .bubble-media { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
-  .bubble-media img { max-width: 320px; max-height: 240px; border-radius: 14px; border: 1px solid var(--line); object-fit: cover; }
+  .bubble-media {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 8px; max-width: 420px; margin-bottom: 8px;
+  }
+  .bubble-image-open {
+    display: block; padding: 0; overflow: hidden; aspect-ratio: 4 / 3;
+    border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+  }
+  .bubble-image-open:hover:not(:disabled) { border-color: var(--accent); }
+  .bubble-image-open :global(img) { width: 100%; height: 100%; object-fit: cover; }
   .answer p { color: color-mix(in oklab, var(--text) 90%, var(--mute)); max-width: 68ch; }
   .answer-title { margin: 4px 0 10px; font: 400 30px/1.15 var(--serif); letter-spacing: -0.01em; }
   .reading-column[data-view='baca'] .answer-title { font-size: 42px; }
@@ -1162,6 +1238,20 @@
   .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; }
   .panel-body > :global(*) { flex: 1; }
   @keyframes slide { from { opacity: 0; transform: translateX(32px); } }
+
+  .lightbox {
+    position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
+    padding: 48px; background: rgba(12, 10, 18, 0.78); backdrop-filter: blur(8px);
+  }
+  .lightbox img {
+    max-width: min(92vw, 1400px); max-height: 88vh; object-fit: contain;
+    border-radius: 16px; box-shadow: var(--shadow); background: var(--surface);
+  }
+  .lightbox-close {
+    position: absolute; top: 20px; right: 24px; width: 40px; height: 40px;
+    display: grid; place-items: center; border: 1px solid var(--line-strong);
+    border-radius: 50%; background: var(--surface); color: var(--text);
+  }
 
   @media (max-width: 900px) {
     .format-bar, .provider-select { display: none; }
