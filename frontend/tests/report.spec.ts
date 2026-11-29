@@ -74,4 +74,61 @@ test('report labels are translated', async ({ page }) => {
   await expect(page.getByTestId('report-new')).toHaveText('New report');
   await expect(page.getByTestId('report-add-outline')).toHaveText('Add section');
   await expect(page.getByTestId('report-budget-input')).toHaveAttribute('aria-label', 'Token budget');
+  await expect(page.getByTestId('report-export')).toHaveText('Export report');
+});
+
+async function createFinishedReport(page: import('@playwright/test').Page): Promise<void> {
+  await page.goto('/?fake=1&reportstep=100');
+  await page.getByTestId('nav-report').click();
+  await page.getByTestId('report-outline-title').nth(0).fill('Pendahuluan');
+  await page.getByTestId('report-create').click();
+  await page.getByTestId('report-approve').click();
+  await expect
+    .poll(() => page.getByTestId('report-status').textContent(), { timeout: 10_000 })
+    .toBe('completed');
+}
+
+/** Regenerate, rewrite-selection and continue each append a version. The
+ *  version the writer approved keeps its original bytes (ticket #87). */
+test('editing a section appends versions and preserves the approved version', async ({ page }) => {
+  await createFinishedReport(page);
+
+  await page.getByTestId('report-section-approve').click();
+  await page.getByTestId('report-section-regenerate').click();
+  await expect(page.getByTestId('report-section-version')).toHaveText(/Versi 2/);
+
+  await page.getByTestId('report-rewrite-old').fill('ditulis ulang');
+  await page.getByTestId('report-rewrite-new').fill('direvisi');
+  await page.getByTestId('report-rewrite').click();
+  await expect(page.getByTestId('report-section-version')).toHaveText(/Versi 3/);
+
+  await page.getByTestId('report-continue-note').fill('tambah studi kasus');
+  await page.getByTestId('report-continue').click();
+  await expect(page.getByTestId('report-section-version')).toHaveText(/Versi 4/);
+
+  const state = await page.evaluate(() => JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}'));
+  const versions = state.generations[0].sections[0].versions;
+  expect(versions).toHaveLength(4);
+  expect(versions[0].approved).toBe(true);
+  expect(versions[0].content).not.toContain('direvisi');
+  expect(versions[1].content).toContain('ditulis ulang');
+  expect(versions[2].content).toContain('direvisi');
+  expect(versions[3].content).toContain('Lanjutan');
+});
+
+/** Each export appends a version to one artifact; earlier exports survive. */
+test('export produces a versioned artifact without overwriting earlier exports', async ({ page }) => {
+  await createFinishedReport(page);
+
+  await page.getByTestId('report-export').click();
+  await expect(page.getByTestId('report-notice')).toContainText('artifact://export-');
+  await page.getByTestId('report-export').click();
+  await expect(page.getByTestId('report-notice')).toContainText('Versi 2');
+
+  const state = await page.evaluate(() => JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}'));
+  const exports = state.reportExports;
+  expect(exports).toHaveLength(2);
+  expect(exports[0].artifactId).toBe(exports[1].artifactId);
+  expect(exports[0].version).toBe(1);
+  expect(exports[1].version).toBe(2);
 });
