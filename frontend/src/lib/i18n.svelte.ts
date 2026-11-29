@@ -5,6 +5,9 @@ const STORAGE_KEY = 'sasmita.locale';
 const strings = {
   id: {
     newChat: 'Percakapan baru',
+    menuOpenWindow: 'Buka jendela',
+    menuPendingApprovals: 'Persetujuan tertunda',
+    menuHelp: 'Bantuan Sasmita',
     search: 'Cari',
     projects: 'Proyek',
     artifacts: 'Artifact',
@@ -159,6 +162,9 @@ const strings = {
   },
   en: {
     newChat: 'New chat',
+    menuOpenWindow: 'Open window',
+    menuPendingApprovals: 'Pending approvals',
+    menuHelp: 'Sasmita Help',
     search: 'Search',
     projects: 'Projects',
     artifacts: 'Artifacts',

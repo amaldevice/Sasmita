@@ -31,6 +31,7 @@ type shellService struct {
 	app      *appsvc.Service
 	live     liveReporter
 	notifier desktopNotifier
+	tray     *shellTray
 }
 
 func (s *shellService) CreateConversation(ctx context.Context, projectID, title, modeID string) (desktop.ConversationDTO, error) {
@@ -126,8 +127,12 @@ func (s *shellService) ListProjects(ctx context.Context) ([]desktop.ProjectDTO, 
 // NotifyApproval is the one-way binding used by the renderer's focus-gated
 // hook. The Go side checks frontmost state again, so a stale renderer cannot
 // produce a notification while Sasmita is in the foreground.
-func (s *shellService) NotifyApproval(_ context.Context, title, body string) error {
-	return notifyApproval(s.notifier, title, body)
+func (s *shellService) NotifyApproval(ctx context.Context, title, body string) error {
+	err := notifyApproval(s.notifier, title, body)
+	if s.tray != nil {
+		s.tray.Refresh(ctx)
+	}
+	return err
 }
 
 // CompactConversation is the user-requested compaction command; canonical
@@ -322,6 +327,9 @@ func main() {
 			Title: "Sasmita", URL: "/",
 			Width: 1280, Height: 860, MinWidth: 900, MinHeight: 620,
 		})
+		if err := installShellMenu(shell, win); err != nil {
+			log.Printf("Sasmita menu/tray setup failed: %v", err)
+		}
 		shell.notifier = mygoNotifier{window: win}
 		// MyGo v0.10 treats custom schemes as trusted in the main frame.
 		// NavigateEvent has no frame flag; iframe loads of artifact:// are not

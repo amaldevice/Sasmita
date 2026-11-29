@@ -87,10 +87,10 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 - **Current:** WAL and versioned migrations ship; there is no snapshot, export, deletion, or retention control.
 - **Done when:** a restore of a snapshot taken before a migration reproduces conversations, approvals, and artifacts; export and deletion are reachable in Settings; history is never deleted automatically.
 
-### Native tray and menu
+### Native tray and menu (#85, part of #63)
 
-- **Requirement:** the MyGo spike must prove tray and menu alongside IPC, window lifecycle, file dialogs, permissions, and packaging (TAD §4).
-- **Current:** file dialogs and native notifications are wired; tray and menu are not.
+- **Requirement:** the MyGo spike must prove tray and menu alongside IPC, window lifecycle, file dialogs, permissions, and packaging (TAD §4; user stories 66–67 in #63).
+- **Current (#85):** the shell installs App, Edit, View, Window and Help menus with standard roles/accelerators, plus a tray item reusing `shell/mygo/resources/icon.png`. New chat and Open window route through `internal/desktop` bindings and the shell's window seam; the tray badge counts waiting approvals via `ListPendingApprovals`, refreshing when an approval notification arrives and when the window is shown or focused. `shell/mygo/menu_test.go` exercises the labels, roles, accelerators, routed actions and badge wiring without native UI. A `sasmita:native-new-chat` DOM event lets the renderer select the chat the shell created; packaged-app menu-bar placement still needs a manual check.
 - **Done when:** tray and menu actions are wired through `internal/desktop` and exercised by the shell seam.
 
 ## Gate evidence
@@ -115,7 +115,7 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 
 | Decision | Recorded when |
 |---|---|
-| Default provider for users without an API key | An ADR records the chosen default or the explicit bring-your-own policy |
+| Default provider for users without an API key | Recorded in [ADR-0008](adr/0008-default-provider.md): no bundled provider; bring your own key or use a detected local server ([#63](https://github.com/amaldevice/Sasmita/issues/63)) |
 | Web search provider | Recorded in [ADR-0006](adr/0006-web-search-fallback-chain.md): TinySearch → Tavily → Exa → Parallel, BYOK keys in Keychain, explicit egress label, and a degraded answer on total failure |
 | PDF/DOCX/XLSX parsing library | An ADR records the library and its licence/distribution impact |
 | `run_script` threshold per model | S3 defines the threshold and the enablement policy |
