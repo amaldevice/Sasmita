@@ -641,35 +641,40 @@
 
   function approveReportSection(sectionId: string) {
     const task = activeReport;
-    if (!ipc || !task) return;
-    void reportEdit(() => ipc.approveSection(task.id, sectionId));
+    const client = ipc;
+    if (!client || !task) return;
+    void reportEdit(() => client.approveSection(task.id, sectionId));
   }
 
   function regenerateReportSection(sectionId: string) {
     const task = activeReport;
-    if (!ipc || !task) return;
-    void reportEdit(() => ipc.regenerateSection(task.id, sectionId));
+    const client = ipc;
+    if (!client || !task) return;
+    void reportEdit(() => client.regenerateSection(task.id, sectionId));
   }
 
   function rewriteReportSection(req: { sectionId: string; old: string; next: string }) {
     const task = activeReport;
-    if (!ipc || !task) return;
-    void reportEdit(() => ipc.rewriteSelection(task.id, req.sectionId, req.old, req.next));
+    const client = ipc;
+    if (!client || !task) return;
+    void reportEdit(() => client.rewriteSelection(task.id, req.sectionId, req.old, req.next));
   }
 
   function continueReportSection(req: { sectionId: string; instruction: string }) {
     const task = activeReport;
-    if (!ipc || !task) return;
-    void reportEdit(() => ipc.continueSection(task.id, req.sectionId, req.instruction));
+    const client = ipc;
+    if (!client || !task) return;
+    void reportEdit(() => client.continueSection(task.id, req.sectionId, req.instruction));
   }
 
   function exportReport() {
     const task = activeReport;
-    if (!ipc || !task) return;
+    const client = ipc;
+    if (!client || !task) return;
     reportNotice = '';
     void reportEdit(
       async () => {
-        const result = await ipc.exportReport(task.id);
+        const result = await client.exportReport(task.id);
         reportNotice = `${result.ref} — ${i18n.t('reportVersion')} ${result.version}`;
       },
     );

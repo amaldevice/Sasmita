@@ -143,7 +143,7 @@ test('settings lists image, audio and video support in both languages', async ({
   await expect(row).toContainText('audio: tidak didukung');
   await expect(row).toContainText('video: tidak diketahui');
 
-  await page.getByTestId('toggle-language').click();
+  await page.getByTestId('lang-en').click();
   await expect(row).toContainText('image: supported');
   await expect(row).toContainText('audio: unsupported');
   await expect(row).toContainText('video: unknown');

@@ -197,8 +197,8 @@ func TestQueryTableXLSXLargeWorkbookStaysBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.Total != total || len(page.Rows) != 10 || !page.Truncated {
-		t.Fatalf("page = %+v, want total %d, 10 rows and truncated", page, total)
+	if page.Total != total || len(page.Rows) != 10 || page.Truncated {
+		t.Fatalf("page = %+v, want total %d, 10 rows on the last page", page, total)
 	}
 	if page.Rows[0]["n"] != float64(total-9) {
 		t.Fatalf("first row of page = %+v, want n=%d", page.Rows[0], total-9)

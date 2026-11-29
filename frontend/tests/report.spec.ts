@@ -78,6 +78,8 @@ test('report labels are translated', async ({ page }) => {
   await expect(page.getByTestId('report-new')).toHaveText('New report');
   await expect(page.getByTestId('report-add-outline')).toHaveText('Add section');
   await expect(page.getByTestId('report-budget-input')).toHaveAttribute('aria-label', 'Token budget');
+  await page.getByTestId('report-outline-title').nth(0).fill('Pendahuluan');
+  await page.getByTestId('report-create').click();
   await expect(page.getByTestId('report-export')).toHaveText('Export report');
 });
 

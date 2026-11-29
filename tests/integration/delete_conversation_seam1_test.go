@@ -1,11 +1,15 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,6 +40,9 @@ func TestSeam1DeleteConversationRemovesOwnedRowsAndFiles(t *testing.T) {
 	}
 	store := repositories.New(db)
 	now := time.Now()
+	if err := store.CreateProject(ctx, &domain.Project{ID: "p1", Name: "Delete", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
 	for _, conv := range []*domain.Conversation{
 		{ID: "conv-own", ProjectID: "p1", Title: "Owned", ActiveModeID: "chat", CreatedAt: now, UpdatedAt: now},
 		{ID: "conv-keep", ProjectID: "p1", Title: "Keep", ActiveModeID: "chat", CreatedAt: now, UpdatedAt: now},
@@ -58,6 +65,22 @@ func TestSeam1DeleteConversationRemovesOwnedRowsAndFiles(t *testing.T) {
 		t.Fatalf("second import = %+v (err %v), want %s", again, err, shared.ID)
 	}
 	mediaFile := filepath.Join(dir, "media", shared.ID[:2], shared.ID)
+	// A second, distinct image is owned only by the conversation being deleted.
+	ownedImg := image.NewRGBA(image.Rect(0, 0, 3, 3))
+	ownedImg.Set(0, 0, color.RGBA{R: 200, A: 255})
+	var ownedBuf bytes.Buffer
+	if err := png.Encode(&ownedBuf, ownedImg); err != nil {
+		t.Fatal(err)
+	}
+	ownedImagePath := filepath.Join(dir, "owned.png")
+	if err := os.WriteFile(ownedImagePath, ownedBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ownedMedia, err := mediaStore.Import(ctx, ownedImagePath, "conv-own")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownedMediaFile := filepath.Join(dir, "media", ownedMedia.ID[:2], ownedMedia.ID)
 
 	artifactStore := artifacts.NewStore(filepath.Join(dir, "artifacts"))
 	artifactStore.DB = db
@@ -150,7 +173,7 @@ func TestSeam1DeleteConversationRemovesOwnedRowsAndFiles(t *testing.T) {
 		{"search index", `SELECT COUNT(*) FROM conversation_fts WHERE conversation_id = ?`, []any{"conv-own"}},
 		{"owned artifact", `SELECT COUNT(*) FROM artifacts WHERE id = ?`, []any{owned.ID}},
 		{"owned artifact versions", `SELECT COUNT(*) FROM artifact_versions WHERE artifact_id = ?`, []any{owned.ID}},
-		{"owned media", `SELECT COUNT(*) FROM media_items WHERE id = ?`, []any{shared.ID}},
+		{"owned media", `SELECT COUNT(*) FROM media_items WHERE id = ?`, []any{ownedMedia.ID}},
 	} {
 		if got := countDeleteRows(t, db, tc.query, tc.args...); got != 0 {
 			t.Errorf("%s remaining after delete = %d, want 0", tc.name, got)
@@ -159,7 +182,7 @@ func TestSeam1DeleteConversationRemovesOwnedRowsAndFiles(t *testing.T) {
 	if _, err := os.Stat(ownedArtifactDir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("owned artifact directory remains: %v", err)
 	}
-	if _, err := os.Stat(mediaFile); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(ownedMediaFile); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("owned media file remains: %v", err)
 	}
 

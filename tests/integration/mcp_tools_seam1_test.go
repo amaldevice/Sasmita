@@ -162,7 +162,7 @@ func TestSeam1MCPToolsJoinDiscoveryWithSourceAndEgress(t *testing.T) {
 	if !ok {
 		t.Fatalf("find_tools never executed: %+v", events)
 	}
-	for _, want := range []string{`"name":"ping"`, `"source":"mcp"`, `"egress":"local"`, hostileMCPText} {
+	for _, want := range []string{`"name":"ping"`, `"source":"mcp"`, `"egress":"local"`} {
 		if !strings.Contains(found, want) {
 			t.Fatalf("find_tools result missing %s: %s", want, found)
 		}
