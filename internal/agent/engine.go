@@ -89,10 +89,18 @@ type engine struct {
 	builder ctxlayout.Builder
 }
 
-func withoutMetaTools(defs []model.ToolDefinition) []model.ToolDefinition {
+// limitedSupportDefinitions removes the S3-gated features for a model that
+// failed the gate: discovery meta-tools and the visual-first tool set. Other
+// built-ins (calculator, search, read_project_file, write_artifact) stay.
+func limitedSupportDefinitions(defs []model.ToolDefinition) []model.ToolDefinition {
+	gated := map[string]bool{
+		"find_tools": true, "call_tool": true,
+		"render_ui": true, "load_skill": true,
+		"create_artifact": true, "edit_artifact": true, "rewrite_artifact": true,
+	}
 	out := make([]model.ToolDefinition, 0, len(defs))
 	for _, def := range defs {
-		if def.Name == "find_tools" || def.Name == "call_tool" {
+		if gated[def.Name] {
 			continue
 		}
 		out = append(out, def)
@@ -106,7 +114,7 @@ func (e *engine) Run(ctx context.Context, req Request, emit func(domain.AgentSig
 	if req.LimitedSupport {
 		// S3 fallback: no meta-tools and no visual-first instruction. Other
 		// built-ins stay available; only the gated features are removed.
-		definitions = withoutMetaTools(definitions)
+		definitions = limitedSupportDefinitions(definitions)
 		systemPrompt = ctxlayout.BasicSystemPrompt
 	} else if e.cfg.Discovery != nil {
 		definitions = e.cfg.Discovery.Definitions(req.ConversationID)

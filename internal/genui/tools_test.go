@@ -109,7 +109,7 @@ func TestGenUIToolsRegisterThroughBuiltinRegistry(t *testing.T) {
 		names = append(names, d.Name)
 	}
 	got := strings.Join(names, ",")
-	if got != "calculator,load_skill,read_project_file,render_ui,search,write_artifact" {
+	if got != "calculator,load_skill,read_document,read_project_file,render_ui,search,write_artifact" {
 		t.Fatalf("definitions = %q", got)
 	}
 	for _, name := range []string{"render_ui", "load_skill"} {

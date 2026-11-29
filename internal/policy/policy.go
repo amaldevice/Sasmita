@@ -127,6 +127,17 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 			return d(Deny, "path is outside the approved workspace", "Membaca berkas", path, "Ditolak karena berada di luar workspace yang disetujui.")
 		}
 		return d(Allow, "read within approved workspace", "Membaca berkas", path, "Hanya membaca isi berkas ke dalam jawaban; berkas tidak diubah.")
+	case "read_document":
+		// Read-only extraction of text already inside the run's project and
+		// attachment scope: no approval, and the result stays data (TAD §20).
+		path := strings.TrimSpace(args.Path)
+		if path == "" {
+			return d(Deny, "path is required", "Membaca dokumen", "(tidak ada dokumen)", "Tidak ada dokumen yang akan dibaca.")
+		}
+		if !withinScope(path, req.Scope.Roots) {
+			return d(Deny, "path is outside the approved workspace", "Membaca dokumen", path, "Ditolak karena berada di luar workspace yang disetujui.")
+		}
+		return d(Allow, "read within approved workspace", "Membaca dokumen", path, "Hanya mengekstrak teks sebagai data; dokumen tidak diubah dan tidak perlu persetujuan.")
 	case "write_artifact":
 		resource := strings.TrimSpace(args.Name)
 		if resource == "" {

@@ -92,6 +92,13 @@ func New(cfg Config) *Registry {
 	}
 	r.artifacts.NewID = cfg.NewID
 	r.register(fileTool{roots: cfg.WorkspaceRoots, attached: cfg.AttachedFiles, readLimit: cfg.OutputCap * 4})
+	// read_document keeps each page/chunk well below the output cap so long
+	// documents page cleanly instead of becoming a single artifact summary.
+	documentMax := cfg.OutputCap / 2
+	if documentMax < 256 {
+		documentMax = 256
+	}
+	r.register(documentTool{roots: cfg.WorkspaceRoots, attached: cfg.AttachedFiles, max: documentMax})
 	r.register(searchTool{
 		roots: cfg.WorkspaceRoots, search: cfg.Search, readLimit: cfg.OutputCap / 2,
 	})

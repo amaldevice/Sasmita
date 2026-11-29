@@ -28,6 +28,7 @@
     type ExamplePrompt,
   } from './lib/onboarding';
   import { createModeIPC, modeLabel, type Mode, type ModeIPC } from './lib/modes';
+  import MCPServers from './lib/MCPServers.svelte';
   import { notifyOnApproval } from './lib/notifications.svelte';
   import { ChatRun } from './lib/run.svelte';
   import { theme } from './lib/theme.svelte';
@@ -70,6 +71,7 @@
   });
 
   let showConnections = $state(false);
+  let showMCP = $state(false);
   let collapsed = $state(false);
   let view = $state<ShellView>('chat');
   let searchQuery = $state('');
@@ -787,6 +789,15 @@
           >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
         {#if showConnections}<Connections onClose={() => (showConnections = false)} />{/if}
+        <div class="setting-row">
+          <span>{i18n.t('mcpServers')}</span>
+          <button
+            class="setting-button"
+            data-testid="open-mcp"
+            onclick={() => (showMCP = !showMCP)}
+          >{showMCP ? i18n.t('close') : i18n.t('manage')}</button>
+        </div>
+        {#if showMCP}<MCPServers onClose={() => (showMCP = false)} />{/if}
       </section>
     {/if}
   </main>
