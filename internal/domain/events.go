@@ -19,6 +19,7 @@ const (
 	EventRunFailed            = "run.failed"
 	EventRunCancelled         = "run.cancelled"
 	EventRunInterrupted       = "run.interrupted"
+	EventRunEgress            = "run.egress"
 	EventApprovalRequired     = "tool.approval_required"
 	EventModelRequestStarted  = "model.request_started"
 	EventModelTextDelta       = "model.text_delta"
@@ -84,6 +85,14 @@ type UsagePayload struct {
 type ErrorPayload struct {
 	Envelope
 	Message string `json:"message"`
+}
+
+// EgressPayload records that a run's media leaves the Mac for a named remote
+// provider. It is emitted only for a non-loopback profile carrying media
+// (TAD §15); a local server produces no such event.
+type EgressPayload struct {
+	Envelope
+	Provider string `json:"provider"`
 }
 
 // ApprovalPayload is the inline approval card in the run stream. It carries
