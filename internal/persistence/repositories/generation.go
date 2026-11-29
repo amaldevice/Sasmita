@@ -29,7 +29,7 @@ func encodeStrings(values []string) string {
 	return string(raw)
 }
 
-func decodeStrings(raw string) []string {
+func decodeGenStrings(raw string) []string {
 	var out []string
 	_ = json.Unmarshal([]byte(raw), &out)
 	return out
@@ -59,7 +59,7 @@ func (s *Store) CreateGenerationTaskTx(ctx context.Context, task *domain.Generat
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO generation_tasks(`+generationTaskColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		task.ID, task.ConversationID, task.Title, task.Prompt, task.ModelRef, task.ProviderID, string(task.Status),
-		encodeOutline(task.Outline), boolInt(task.OutlineApproved),
+		encodeOutline(task.Outline), genBoolInt(task.OutlineApproved),
 		task.BudgetTokens, task.UsedTokens, task.ContinuitySummary,
 		encodeStrings(task.References), encodeStrings(task.ArtifactIDs), task.CurrentRunID,
 		stamp(task.CreatedAt), stamp(task.UpdatedAt),
@@ -79,7 +79,7 @@ func (s *Store) CreateGenerationTaskTx(ctx context.Context, task *domain.Generat
 	return tx.Commit()
 }
 
-func boolInt(v bool) int {
+func genBoolInt(v bool) int {
 	if v {
 		return 1
 	}
@@ -124,8 +124,8 @@ func scanGenerationTask(row *sql.Row) (*domain.GenerationTask, error) {
 	task.Status = domain.GenerationStatus(status)
 	task.OutlineApproved = approved != 0
 	task.Outline = decodeOutline(outline)
-	task.References = decodeStrings(references)
-	task.ArtifactIDs = decodeStrings(artifacts)
+	task.References = decodeGenStrings(references)
+	task.ArtifactIDs = decodeGenStrings(artifacts)
 	task.CreatedAt, task.UpdatedAt = parseStamp(created), parseStamp(updated)
 	return &task, nil
 }
@@ -148,11 +148,11 @@ func (s *Store) generationSections(ctx context.Context, taskID string) ([]domain
 	return out, rows.Err()
 }
 
-type rowScanner interface {
+type genRowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanGenerationSection(row rowScanner) (*domain.ReportSection, error) {
+func scanGenerationSection(row genRowScanner) (*domain.ReportSection, error) {
 	var section domain.ReportSection
 	var state, created, updated string
 	if err := row.Scan(&section.ID, &section.TaskID, &section.OutlineID, &section.Position,
@@ -249,16 +249,14 @@ func (s *Store) UpdateGenerationTask(ctx context.Context, task *domain.Generatio
 			references_json = ?, artifact_ids_json = ?, current_run_id = ?, updated_at = ?
 		 WHERE id = ?`,
 		task.Title, task.Prompt, task.ModelRef, task.ProviderID, string(task.Status), encodeOutline(task.Outline),
-		boolInt(task.OutlineApproved), task.BudgetTokens, task.UsedTokens,
+		genBoolInt(task.OutlineApproved), task.BudgetTokens, task.UsedTokens,
 		task.ContinuitySummary, encodeStrings(task.References), encodeStrings(task.ArtifactIDs),
 		task.CurrentRunID, stamp(task.UpdatedAt), task.ID,
 	); err != nil {
 		return err
 	}
-	for i := range task.Sections {
-		if _, err := tx.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(task.Sections[i])...); err != nil {
-			return err
-		}
-	}
+	// Sections are committed only through UpdateGenerationSection, the
+	// per-section durability boundary. Upserting them here would let a stale
+	// in-memory copy overwrite a finished section.
 	return tx.Commit()
 }

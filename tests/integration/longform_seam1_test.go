@@ -35,7 +35,7 @@ func sectionPosition(req model.StreamRequest) int {
 	if len(fields) == 0 {
 		return 0
 	}
-	n, err := strconv.Atoi(fields[0])
+	n, err := strconv.Atoi(strings.TrimSuffix(fields[0], ":"))
 	if err != nil {
 		return 0
 	}
@@ -111,7 +111,24 @@ func sectionEvent(ev domain.RunEvent) (int, string, bool) {
 	if json.Unmarshal(ev.Payload, &payload) != nil {
 		return 0, "", false
 	}
-	return payload.Position, payload.State, true
+	return payload.Position, string(payload.State), true
+}
+
+func drainGeneration(t *testing.T, h *appsvc.GenerationHandle) []domain.RunEvent {
+	t.Helper()
+	var out []domain.RunEvent
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev, ok := <-h.Events():
+			if !ok {
+				return out
+			}
+			out = append(out, ev)
+		case <-deadline:
+			t.Fatal("timed out waiting for terminal generation RunEvent")
+		}
+	}
 }
 
 func reportOutline() []domain.OutlineItem {
@@ -134,13 +151,14 @@ func TestSeam1LongFormInterruptRestartResume(t *testing.T) {
 	first := newReportProvider(bodies, 2)
 	svc, store := stateTestService(t, path, first)
 
-	task, err := svc.StartGeneration(ctx, domain.StartGenerationRequest{
+	startHandle, err := svc.StartGeneration(ctx, domain.StartGenerationRequest{
 		ConversationID: "c1", Title: "Quarterly report", Prompt: "draft the report",
 		Outline: reportOutline(), BudgetTokens: 20_000, ModelRef: "gpt-test",
 	})
 	if err != nil {
 		t.Fatalf("StartGeneration: %v", err)
 	}
+	task := startHandle.Task
 	if task.ID == "" || task.Status != domain.GenerationAwaitingOutline || len(task.Sections) != 3 {
 		t.Fatalf("created task = %+v", task)
 	}
@@ -218,7 +236,7 @@ func TestSeam1LongFormInterruptRestartResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResumeGeneration: %v", err)
 	}
-	events := drain(t, resumed)
+	events := drainGeneration(t, resumed)
 	seenDone := map[int]bool{}
 	for _, ev := range events {
 		if pos, state, ok := sectionEvent(ev); ok && state == string(domain.SectionDone) {
@@ -294,14 +312,14 @@ func (p windowProvider) ListModels(context.Context) ([]model.ModelInfo, error) {
 
 func TestSeam1GenerationBudgetClampsToProviderLimit(t *testing.T) {
 	svc, _ := stateTestService(t, filepath.Join(t.TempDir(), "sasmita.db"), windowProvider{window: 4096})
-	task, err := svc.StartGeneration(context.Background(), domain.StartGenerationRequest{
+	startHandle, err := svc.StartGeneration(context.Background(), domain.StartGenerationRequest{
 		ConversationID: "c1", Title: "Small window", Outline: reportOutline(),
 		BudgetTokens: 1_000_000, ModelRef: "gpt-test",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task.BudgetTokens <= 0 || task.BudgetTokens > 4096 {
-		t.Fatalf("budget = %d, want clamped to the 4096-token window", task.BudgetTokens)
+	if startHandle.Task.BudgetTokens <= 0 || startHandle.Task.BudgetTokens > 4096 {
+		t.Fatalf("budget = %d, want clamped to the 4096-token window", startHandle.Task.BudgetTokens)
 	}
 }

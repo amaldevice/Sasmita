@@ -45,10 +45,11 @@ func TestBindingsExposeModesAndSwitchEstimate(t *testing.T) {
 			t.Errorf("Mode %q should be selectable", id)
 		}
 	}
-	for _, id := range []string{"analis-data", "coding"} {
-		if available[id] {
-			t.Errorf("Mode %q should be marked coming later", id)
-		}
+	if !available["analis-data"] {
+		t.Error("Mode \"analis-data\" should be selectable after #74")
+	}
+	if available["coding"] {
+		t.Error("Mode \"coding\" should be marked coming later")
 	}
 
 	short, err := bindings.EstimateSwitch(ctx, desktop.SwitchEstimateRequestDTO{

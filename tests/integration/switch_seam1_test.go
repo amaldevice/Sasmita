@@ -200,7 +200,7 @@ func TestSeam1BuiltInModesAndRereadThreshold(t *testing.T) {
 
 	modes := svc.ListModes(ctx)
 	wantAvailable := map[string]bool{
-		"chat": true, "riset": true, "penulisan": true, "analis-data": false, "coding": false,
+		"chat": true, "riset": true, "penulisan": true, "analis-data": true, "coding": false,
 	}
 	if len(modes) != len(wantAvailable) {
 		t.Fatalf("catalog has %d Modes, want %d", len(modes), len(wantAvailable))

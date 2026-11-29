@@ -134,7 +134,7 @@ func TestQueryTableAcceptsOnlyOneReadOnlySelect(t *testing.T) {
 		})
 	}
 	got, err := callQueryTable(t, NewTableStore(), "run-select-ok", path,
-		"SELECT month, total FROM sales WHERE total > 100 ORDER BY total", 0, 0)
+		"SELECT month, total FROM sales WHERE total > 200 ORDER BY total", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -260,7 +260,7 @@ func (s *Service) beginGenerationRun(ctx context.Context, task *domain.Generatio
 	if provider == nil {
 		return nil, ErrProviderUnavailable
 	}
-	if next, _ := nextGenerationSection(task); next == nil {
+	if _, next := nextGenerationSection(task); next == nil {
 		task.Status = domain.GenerationCompleted
 		task.UpdatedAt = s.cfg.Now()
 		if err := s.store.UpdateGenerationTask(ctx, task); err != nil {
