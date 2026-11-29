@@ -12,6 +12,7 @@
   import Connections from './lib/Connections.svelte';
   import Diagnostics from './lib/Diagnostics.svelte';
   import { createConnectionIPC, type ModelInfo, type ProviderProfile } from './lib/connections';
+  import { egressProviderLabel } from './lib/egress';
   import EmptyState from './lib/EmptyState.svelte';
   import InterruptedRun from './lib/InterruptedRun.svelte';
   import Icon from './lib/Icon.svelte';
@@ -63,6 +64,7 @@
   let runs = $state<RunRecord[]>([]);
   let generationTasks = $state<GenerationTask[]>([]);
   let reportError = $state('');
+  let reportNotice = $state('');
   let reportBusy = $state(false);
   let badges = $state<Record<string, SidebarBadge>>({});
   const seenRuns = new Set<string>();
@@ -96,6 +98,8 @@
   let modes = $state<Mode[]>([]);
   let models = $state<ModelInfo[]>([]);
   let profiles = $state<ProviderProfile[]>([]);
+  // Before sending, name the remote provider beside attached media (TAD §15).
+  let egressLabel = $derived(egressProviderLabel(profiles.find((item) => item.id === providerId)));
   let artifacts = $state<ArtifactRecord[]>([]);
   let modeId = $state('chat');
   let modelId = $state('');
@@ -516,6 +520,58 @@
     }
   }
 
+  // Editing commands append immutable versions; the section list is reloaded
+  // from the canonical task after each one so the UI shows the newest version.
+  async function reportEdit(action: () => Promise<void>) {
+    if (!ipc) return;
+    reportBusy = true;
+    reportError = '';
+    try {
+      await action();
+      await refreshReports();
+    } catch (cause) {
+      reportError = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      reportBusy = false;
+    }
+  }
+
+  function approveReportSection(sectionId: string) {
+    const task = activeReport;
+    if (!ipc || !task) return;
+    void reportEdit(() => ipc.approveSection(task.id, sectionId));
+  }
+
+  function regenerateReportSection(sectionId: string) {
+    const task = activeReport;
+    if (!ipc || !task) return;
+    void reportEdit(() => ipc.regenerateSection(task.id, sectionId));
+  }
+
+  function rewriteReportSection(req: { sectionId: string; old: string; next: string }) {
+    const task = activeReport;
+    if (!ipc || !task) return;
+    void reportEdit(() => ipc.rewriteSelection(task.id, req.sectionId, req.old, req.next));
+  }
+
+  function continueReportSection(req: { sectionId: string; instruction: string }) {
+    const task = activeReport;
+    if (!ipc || !task) return;
+    void reportEdit(() => ipc.continueSection(task.id, req.sectionId, req.instruction));
+  }
+
+  function exportReport() {
+    const task = activeReport;
+    if (!ipc || !task) return;
+    reportNotice = '';
+    void reportEdit(
+      async () => {
+        const result = await ipc.exportReport(task.id);
+        reportNotice = `${result.ref} — ${i18n.t('reportVersion')} ${result.version}`;
+      },
+    );
+  }
+
   async function search() {
     if (!ipc) return;
     searched = true;
@@ -797,6 +853,7 @@
           estimate={estimateSelection}
           onselect={selectChoice}
           {attachments}
+          {egressLabel}
           onattach={attachFiles}
           onremoveattachment={removeAttachment}
           working={run.streaming}
@@ -854,11 +911,17 @@
         task={activeReport}
         busy={reportBusy}
         error={reportError}
+        notice={reportNotice}
         onCreate={(req) => void createReport(req)}
         onApprove={() => draftReport('approve')}
         onPause={() => void pauseReport()}
         onResume={() => draftReport('resume')}
         onCancel={() => void cancelReport()}
+        onApproveSection={(sectionId) => approveReportSection(sectionId)}
+        onRegenerateSection={(sectionId) => regenerateReportSection(sectionId)}
+        onRewriteSelection={(req) => rewriteReportSection(req)}
+        onContinueSection={(req) => continueReportSection(req)}
+        onExport={() => exportReport()}
       />
     {:else}
       <section class="view" data-testid="settings-view">

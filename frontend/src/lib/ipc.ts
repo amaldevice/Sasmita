@@ -21,6 +21,8 @@ import type {
   ConversationDetail,
   GenerationTask,
   Project,
+  ReportExport,
+  ReportSection,
   Role,
   RunEvent,
   StartGenerationRequest,
@@ -71,6 +73,12 @@ export interface IPC {
   cancelGeneration(taskId: string): Promise<void>;
   getGenerationTask(taskId: string): Promise<GenerationTask>;
   listGenerationTasks(conversationId: string): Promise<GenerationTask[]>;
+  /** Editing and export append immutable versions; approved work is preserved. */
+  approveSection(taskId: string, sectionId: string): Promise<void>;
+  regenerateSection(taskId: string, sectionId: string): Promise<void>;
+  rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void>;
+  continueSection(taskId: string, sectionId: string, instruction: string): Promise<void>;
+  exportReport(taskId: string): Promise<ReportExport>;
 }
 
 // The generated client is refreshed by `mygo generate`; these local bindings
@@ -109,6 +117,21 @@ const getGenerationTaskBinding = bind<[string], GenerationTask>(
 );
 const listGenerationTasksBinding = bind<[string], GenerationTask[]>(
   'shellService.ListGenerationTasks', (conversationID: string) => [conversationID],
+);
+const approveSectionBinding = bind<[string, string], void>(
+  'shellService.ApproveSection', (taskID: string, sectionID: string) => [taskID, sectionID],
+);
+const regenerateSectionBinding = bind<[string, string], void>(
+  'shellService.RegenerateSection', (taskID: string, sectionID: string) => [taskID, sectionID],
+);
+const rewriteSelectionBinding = bind<[string, string, string, string], void>(
+  'shellService.RewriteSelection', (taskID: string, sectionID: string, old: string, next: string) => [taskID, sectionID, old, next],
+);
+const continueSectionBinding = bind<[string, string, string], void>(
+  'shellService.ContinueSection', (taskID: string, sectionID: string, instruction: string) => [taskID, sectionID, instruction],
+);
+const exportReportBinding = bind<[string], ReportExport>(
+  'shellService.ExportReport', (taskID: string) => [taskID],
 );
 
 /** Uses the TypeScript client generated from the Go bindings by `mygo generate`. */
@@ -239,6 +262,26 @@ export class MyGoIPC implements IPC {
   listGenerationTasks(conversationId: string): Promise<GenerationTask[]> {
     return listGenerationTasksBinding(conversationId);
   }
+
+  async approveSection(taskId: string, sectionId: string): Promise<void> {
+    await approveSectionBinding(taskId, sectionId);
+  }
+
+  async regenerateSection(taskId: string, sectionId: string): Promise<void> {
+    await regenerateSectionBinding(taskId, sectionId);
+  }
+
+  async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
+    await rewriteSelectionBinding(taskId, sectionId, old, next);
+  }
+
+  async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
+    await continueSectionBinding(taskId, sectionId, instruction);
+  }
+
+  exportReport(taskId: string): Promise<ReportExport> {
+    return exportReportBinding(taskId);
+  }
 }
 
 const STORAGE_KEY = 'sasmita.fake.v1';
@@ -259,6 +302,7 @@ interface StoredState {
   approvals: Record<string, StoredApproval>;
   attachmentsByRun: Record<string, string[]>;
   generations: GenerationTask[];
+  reportExports: ReportExport[];
   mediaIdsByRun: Record<string, string[]>;
   mediaById: Record<string, Attachment>;
 }
@@ -294,6 +338,7 @@ function seedState(): StoredState {
     approvals: {},
     attachmentsByRun: {},
     generations: [],
+    reportExports: [],
     mediaIdsByRun: {},
     mediaById: {},
   };
@@ -326,6 +371,7 @@ export class FakeIPC implements IPC {
             approvals: parsed.approvals ?? {},
             attachmentsByRun: parsed.attachmentsByRun ?? {},
             generations: parsed.generations ?? [],
+            reportExports: parsed.reportExports ?? [],
             mediaIdsByRun: parsed.mediaIdsByRun ?? {},
             mediaById: parsed.mediaById ?? {},
           }
@@ -695,6 +741,80 @@ export class FakeIPC implements IPC {
     return this.state.generations
       .filter((task) => task.conversationId === conversationId)
       .map((task) => structuredClone(task));
+  }
+
+  private editableSection(taskId: string, sectionId: string): ReportSection {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    const section = task.sections.find((item) => item.id === sectionId);
+    if (!section) throw new Error(`generation section ${sectionId} not found`);
+    if (section.state !== 'done' && section.state !== 'approved') {
+      throw new Error(`section ${sectionId} is not finished`);
+    }
+    return section;
+  }
+
+  /** Version history is append-only: earlier bytes, including the approved
+   *  version, are never changed by a later edit. */
+  private appendSectionVersion(section: ReportSection, content: string): void {
+    const versions = section.versions ?? [];
+    if (versions.length === 0) {
+      versions.push({ number: 1, content: section.content, createdAt: new Date().toISOString() });
+    }
+    versions.push({ number: versions.length + 1, content, createdAt: new Date().toISOString() });
+    section.versions = versions;
+    section.content = content;
+    section.version = versions.length;
+    section.state = 'done';
+  }
+
+  async approveSection(taskId: string, sectionId: string): Promise<void> {
+    const section = this.editableSection(taskId, sectionId);
+    if (!section.versions || section.versions.length === 0) {
+      section.versions = [{ number: section.version || 1, content: section.content, createdAt: new Date().toISOString() }];
+    }
+    section.versions[section.versions.length - 1].approved = true;
+    section.state = 'approved';
+    this.save();
+  }
+
+  async regenerateSection(taskId: string, sectionId: string): Promise<void> {
+    const section = this.editableSection(taskId, sectionId);
+    this.appendSectionVersion(section, `Bagian ${section.position}: ${section.title} (ditulis ulang).`);
+    this.save();
+  }
+
+  async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
+    const section = this.editableSection(taskId, sectionId);
+    if (!old || section.content.split(old).length - 1 !== 1) {
+      throw new Error('teks yang dipilih harus cocok tepat satu kali');
+    }
+    this.appendSectionVersion(section, section.content.replace(old, next));
+    this.save();
+  }
+
+  async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
+    const section = this.editableSection(taskId, sectionId);
+    const tail = instruction.trim() ? ` Lanjutan: ${instruction.trim()}.` : ' Lanjutan bagian ini.';
+    this.appendSectionVersion(section, `${section.content}${tail}`);
+    this.save();
+  }
+
+  async exportReport(taskId: string): Promise<ReportExport> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    const artifactId = `export-${taskId}`;
+    const version = this.state.reportExports.filter((item) => item.artifactId === artifactId).length + 1;
+    const record: ReportExport = {
+      artifactId,
+      ref: `artifact://${artifactId}`,
+      uri: `artifact://${artifactId}/`,
+      version,
+      sha256: `fake-${version}`,
+    };
+    this.state.reportExports.push(record);
+    this.save();
+    return structuredClone(record);
   }
 
   private reportStepMs(): number {

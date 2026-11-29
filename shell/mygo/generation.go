@@ -53,6 +53,29 @@ func (s *shellService) ListGenerationTasks(ctx context.Context, conversationID s
 	return s.bindings.ListGenerationTasks(ctx, conversationID)
 }
 
+// Long-form editing and export are synchronous pass-throughs. Storage and the
+// immutable-version rules live in appsvc/artifacts, never in the shell (ADR-0002).
+
+func (s *shellService) ApproveSection(ctx context.Context, taskID, sectionID string) (desktop.ReportSectionDTO, error) {
+	return s.bindings.ApproveSection(ctx, taskID, sectionID)
+}
+
+func (s *shellService) RegenerateSection(ctx context.Context, taskID, sectionID string) (desktop.ReportSectionDTO, error) {
+	return s.bindings.RegenerateSection(ctx, taskID, sectionID)
+}
+
+func (s *shellService) RewriteSelection(ctx context.Context, req desktop.RewriteSelectionRequestDTO) (desktop.ReportSectionDTO, error) {
+	return s.bindings.RewriteSelection(ctx, req)
+}
+
+func (s *shellService) ContinueSection(ctx context.Context, req desktop.ContinueSectionRequestDTO) (desktop.ReportSectionDTO, error) {
+	return s.bindings.ContinueSection(ctx, req)
+}
+
+func (s *shellService) ExportReport(ctx context.Context, taskID string) (desktop.ReportExportDTO, error) {
+	return s.bindings.ExportReport(ctx, taskID)
+}
+
 // The generation handle has the same streaming shape as a chat run handle;
 // reusing streamRun keeps backpressure and terminal handling in one place.
 func generationStreamHandle(handle desktop.GenerationHandleDTO) desktop.RunHandleDTO {
