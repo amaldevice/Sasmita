@@ -115,7 +115,7 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 
 | Decision | Recorded when |
 |---|---|
-| Default provider for users without an API key | An ADR records the chosen default or the explicit bring-your-own policy |
+| Default provider for users without an API key | Recorded in [ADR-0008](adr/0008-default-provider.md): no bundled provider; bring your own key or use a detected local server ([#63](https://github.com/amaldevice/Sasmita/issues/63)) |
 | Web search provider | Recorded in [ADR-0006](adr/0006-web-search-fallback-chain.md): TinySearch → Tavily → Exa → Parallel, BYOK keys in Keychain, explicit egress label, and a degraded answer on total failure |
 | PDF/DOCX/XLSX parsing library | An ADR records the library and its licence/distribution impact |
 | `run_script` threshold per model | S3 defines the threshold and the enablement policy |
