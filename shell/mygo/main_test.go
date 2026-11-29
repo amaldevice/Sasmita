@@ -1,14 +1,24 @@
 package main
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/amaldevice/sasmita/internal/artifacts"
+	"github.com/amaldevice/sasmita/internal/backup"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/model/adapters"
 	"github.com/amaldevice/sasmita/internal/model/adapters/openai"
+	"github.com/amaldevice/sasmita/internal/persistence/migrations"
+	"github.com/amaldevice/sasmita/internal/persistence/sqlite"
 )
 
 // The shipped shell must enable automatic compaction: a zero budget makes
@@ -45,5 +55,114 @@ func TestSetupSucceedsWithoutProviderEnv(t *testing.T) {
 	}
 	if shell.bindings == nil || shell.app == nil {
 		t.Fatal("setup did not initialise bindings and application services")
+	}
+}
+
+// Startup protects existing data before applying pending migrations: the
+// archive records schema version 0 while the live handle reaches Latest.
+func TestSetupTakesAutomaticSnapshotBeforeMigrating(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SASMITA_DB_PATH", filepath.Join(dir, "sasmita.db"))
+	t.Setenv("SASMITA_OPENAI_BASE_URL", "")
+	var shell shellService
+	if err := setup(&shell); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	snaps := shellAutomaticSnapshots(t, dir)
+	if len(snaps) != 1 {
+		t.Fatalf("automatic snapshots at startup = %d, want 1", len(snaps))
+	}
+	manifest := shellArchiveManifest(t, snaps[0])
+	if manifest.Format != backup.Format || manifest.SchemaVersion != 0 {
+		t.Fatalf("snapshot format/version = %q/%d, want %q/0", manifest.Format, manifest.SchemaVersion, backup.Format)
+	}
+	if shell.data == nil || shell.data.DB() == nil {
+		t.Fatal("setup did not wire the backup service to the live database")
+	}
+	if version, err := migrations.Version(shell.data.DB()); err != nil {
+		t.Fatal(err)
+	} else if version != migrations.Latest {
+		t.Fatalf("live schema version = %d, want %d", version, migrations.Latest)
+	}
+}
+
+// If the automatic snapshot cannot be written, setup reports the failure and
+// leaves the database unmigrated instead of upgrading without a safety copy.
+func TestSetupStopsWhenAutomaticSnapshotFails(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "sasmita.db")
+	if err := os.WriteFile(filepath.Join(dir, backup.AutoDirName), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SASMITA_DB_PATH", dbPath)
+	t.Setenv("SASMITA_OPENAI_BASE_URL", "")
+	var shell shellService
+	err := setup(&shell)
+	if err == nil || !strings.Contains(err.Error(), "automatic backup") {
+		t.Fatalf("setup error = %v, want a plain automatic-backup failure", err)
+	}
+	probe, openErr := sqlite.Open(dbPath)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	defer probe.Close()
+	var tables int
+	if err := probe.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='projects'`).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if tables != 0 {
+		t.Fatal("setup applied a migration after the failed automatic backup")
+	}
+}
+
+func shellAutomaticSnapshots(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, backup.AutoDirName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.Type().IsRegular() && strings.HasPrefix(name, backup.AutoPrefix) && strings.HasSuffix(name, backup.AutoSuffix) {
+			found = append(found, filepath.Join(dir, backup.AutoDirName, name))
+		}
+	}
+	return found
+}
+
+func shellArchiveManifest(t *testing.T, archive string) backup.Manifest {
+	t.Helper()
+	file, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	gz, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			t.Fatal("archive has no manifest")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Name != backup.ManifestName {
+			continue
+		}
+		raw, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest backup.Manifest
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		return manifest
 	}
 }
