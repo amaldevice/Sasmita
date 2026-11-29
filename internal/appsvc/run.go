@@ -184,8 +184,7 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	if modeID == "" {
 		modeID = defaultMode
 	}
-	activeMode, err := s.selectMode(ctx, modeID)
-	if err != nil {
+	if _, err := s.selectMode(ctx, modeID); err != nil {
 		return nil, err
 	}
 	now := s.cfg.Now()
