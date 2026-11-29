@@ -27,22 +27,22 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// memorySecrets is a local swappable secret port: the test proves that only an
+// mcpMemorySecrets is a local swappable secret port: the test proves that only an
 // opaque reference reaches SQLite, never the value held here.
-type memorySecrets struct{ values map[string]string }
+type mcpMemorySecrets struct{ values map[string]string }
 
-func (m *memorySecrets) Put(_ context.Context, ref, value string) error {
+func (m *mcpMemorySecrets) Put(_ context.Context, ref, value string) error {
 	m.values[ref] = value
 	return nil
 }
-func (m *memorySecrets) Get(_ context.Context, ref string) (string, error) {
+func (m *mcpMemorySecrets) Get(_ context.Context, ref string) (string, error) {
 	value, ok := m.values[ref]
 	if !ok {
 		return "", secrets.ErrNotFound
 	}
 	return value, nil
 }
-func (m *memorySecrets) Delete(_ context.Context, ref string) error {
+func (m *mcpMemorySecrets) Delete(_ context.Context, ref string) error {
 	delete(m.values, ref)
 	return nil
 }
@@ -72,7 +72,11 @@ func TestMain(m *testing.M) {
 		return
 	case "hang":
 		publishPID()
-		select {} // never answers initialize
+		// Block on a timer, not on a channel: Go's deadlock detector would
+		// otherwise kill the child at once and turn a hang into an EOF.
+		for {
+			time.Sleep(time.Hour)
+		}
 	default:
 		log.Fatalf("unknown fake MCP server mode %q", os.Getenv(mcpFakeServerEnv))
 	}
@@ -194,7 +198,7 @@ func assertNoSecretInSQLite(t *testing.T, db *sql.DB, secret string) {
 	}
 }
 
-func newMCPHarness(t *testing.T) (*mcpmgr.Manager, *sql.DB, *memorySecrets, string) {
+func newMCPHarness(t *testing.T) (*mcpmgr.Manager, *sql.DB, *mcpMemorySecrets, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "sasmita.db")
 	db, err := sqlite.Open(path)
@@ -205,7 +209,7 @@ func newMCPHarness(t *testing.T) (*mcpmgr.Manager, *sql.DB, *memorySecrets, stri
 	if err := migrations.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	keyStore := &memorySecrets{values: map[string]string{}}
+	keyStore := &mcpMemorySecrets{values: map[string]string{}}
 	mgr := mcpmgr.NewManager(mcpmgr.ManagerConfig{
 		Store:         repositories.New(db),
 		Secrets:       keyStore,

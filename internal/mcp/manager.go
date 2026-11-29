@@ -35,6 +35,11 @@ const (
 	maxOutputBytes      = 64 * 1024
 )
 
+// errStartupTimeout distinguishes a handshake that exceeded the startup
+// budget from a process that failed to launch. The SDK can surface the forced
+// termination as EOF, so the context deadline is the reliable signal.
+var errStartupTimeout = errors.New("MCP startup timeout")
+
 // ManagerConfig injects the storage and secret ports. No credential is held
 // by the manager between calls: it reads the Keychain when it connects.
 type ManagerConfig struct {
@@ -408,6 +413,9 @@ func (m *Manager) connect(ctx context.Context, server *domain.MCPServer, secret 
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
+		if errors.Is(startCtx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %v", errStartupTimeout, err)
+		}
 		return nil, err
 	}
 	return &connection{
@@ -487,7 +495,7 @@ func (m *Manager) reapIdle() {
 
 func connectError(name string, err error) string {
 	message := strings.TrimSpace(err.Error())
-	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(message, "deadline exceeded") || strings.Contains(message, "timed out") {
+	if errors.Is(err, errStartupTimeout) || errors.Is(err, context.DeadlineExceeded) || strings.Contains(message, "deadline exceeded") || strings.Contains(message, "timed out") {
 		return fmt.Sprintf("%s did not respond within the startup timeout. Check the command and try again.", name)
 	}
 	if len(message) > 240 {

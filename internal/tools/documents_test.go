@@ -113,7 +113,7 @@ const docxFixtureBody = `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w
 
 func executeDocument(t *testing.T, path string, part int) (documentResult, bool) {
 	t.Helper()
-	r := New(Config{ArtifactsDir: t.TempDir()})
+	r := New(Config{ArtifactsDir: t.TempDir(), AttachedFiles: []string{filepath.Dir(path)}})
 	args, err := json.Marshal(map[string]any{"path": path, "part": part})
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestReadDocumentTreatsInjectedTextAsData(t *testing.T) {
 	if !strings.Contains(out.Text, injection) {
 		t.Fatalf("injected text was not preserved verbatim as data: %q", out.Text)
 	}
-	res, err := New(Config{ArtifactsDir: t.TempDir()}).Execute(context.Background(), model.ToolCall{
+	res, err := New(Config{ArtifactsDir: t.TempDir(), AttachedFiles: []string{filepath.Dir(path)}}).Execute(context.Background(), model.ToolCall{
 		Name: "read_document", Input: json.RawMessage(fmt.Sprintf(`{"path":%q}`, path)),
 	})
 	if err != nil {

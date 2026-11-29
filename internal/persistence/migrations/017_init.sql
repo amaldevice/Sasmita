@@ -16,8 +16,8 @@ CREATE TABLE mcp_servers (
     idle_timeout_ms INTEGER NOT NULL DEFAULT 60000,
     concurrency INTEGER NOT NULL DEFAULT 2,
     permission_profile TEXT NOT NULL DEFAULT 'read_only',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Descriptions are untrusted data from the server. They are cached verbatim
