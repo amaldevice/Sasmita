@@ -113,6 +113,10 @@ func NewService(paths Paths) *Service {
 	}
 }
 
+// SetMigrator overrides the forward-migration seam, e.g. to stand in for a
+// later migration in a backup/restore seam test.
+func (s *Service) SetMigrator(m Migrator) { s.Migrator = m }
+
 func (s *Service) migrator() Migrator {
 	if s.Migrator != nil {
 		return s.Migrator
@@ -343,19 +347,36 @@ func (s *Service) Usage() (Usage, error) {
 func countRows(db *sql.DB) (Counts, error) {
 	var counts Counts
 	for _, row := range []struct {
-		query string
+		table string
 		dest  *int
 	}{
-		{`SELECT COUNT(*) FROM conversations`, &counts.Conversations},
-		{`SELECT COUNT(*) FROM approvals`, &counts.Approvals},
-		{`SELECT COUNT(*) FROM artifacts`, &counts.Artifacts},
-		{`SELECT COUNT(*) FROM media_items`, &counts.Media},
+		{"conversations", &counts.Conversations},
+		{"approvals", &counts.Approvals},
+		{"artifacts", &counts.Artifacts},
+		{"media_items", &counts.Media},
 	} {
-		if err := db.QueryRow(row.query).Scan(row.dest); err != nil {
+		exists, err := tableExists(db, row.table)
+		if err != nil {
+			return Counts{}, err
+		}
+		if !exists {
+			// A pre-migration snapshot and an older backup may not have every
+			// table yet; a missing table counts as zero rows.
+			continue
+		}
+		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + row.table).Scan(row.dest); err != nil {
 			return Counts{}, err
 		}
 	}
 	return counts, nil
+}
+
+func tableExists(db *sql.DB, name string) (bool, error) {
+	var found int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&found); err != nil {
+		return false, err
+	}
+	return found > 0, nil
 }
 
 func copyTree(dstRoot, srcRoot string) error {
