@@ -39,8 +39,8 @@ type DispatcherConfig struct {
 // Dispatcher validates every call in Go, bounds concurrency per tool and
 // attaches an egress label. It never holds a tool's result bytes.
 type Dispatcher struct {
-	exec    Executor
-	cfg     DispatcherConfig
+	exec Executor
+	cfg  DispatcherConfig
 	mu   sync.Mutex
 	sems map[string]chan struct{}
 }
@@ -88,8 +88,15 @@ func (d *Dispatcher) Egress(name string) string {
 	if label, ok := d.cfg.Egress[name]; ok && label != "" {
 		return label
 	}
-	if spec, ok := d.exec.Spec(name); ok && (spec.Risk == tools.RiskWrite) {
-		return EgressLocal
+	if spec, ok := d.exec.Spec(name); ok {
+		// A registered tool (for example an MCP server) carries its own label;
+		// built-ins fall back to the risk-based default.
+		if spec.Egress != "" {
+			return spec.Egress
+		}
+		if spec.Risk == tools.RiskWrite {
+			return EgressLocal
+		}
 	}
 	return EgressNone
 }
