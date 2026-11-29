@@ -38,7 +38,7 @@ Fields:
 |---|---|
 | `name` | Display name; defaults to the provider ID. |
 | `kind` | `openai-compatible` (default) or `anthropic-compatible`. |
-| `baseUrl` | Endpoint root, with or without `/v1`. Both resolve to the same `/chat/completions`, `/messages`, and `/models` paths. |
+| `baseUrl` | Endpoint root. A URL that already contains a version segment (`/v1`, `/v4`, `/v1beta/openai`) is used as is; a bare host or prefix gets `/v1`. So `https://api.openai.com`, `https://openrouter.ai/api/v1`, `https://generativelanguage.googleapis.com/v1beta/openai` and `https://api.z.ai/api/paas/v4` all resolve to their `/chat/completions` and `/models` routes. |
 | `secretRef` | Keychain account name. Only this reference is stored in SQLite. |
 | `apiKeyEnv` | Optional environment variable whose value is copied into the Keychain at startup. Useful when launching from a terminal. |
 | `models` | Model IDs and optional capabilities. Missing capabilities stay unknown. |
