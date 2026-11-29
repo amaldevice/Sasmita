@@ -2,7 +2,66 @@ import type { UsageData } from './usage';
 
 export type Role = 'system' | 'user' | 'assistant';
 
-export type ShellView = 'chat' | 'baca' | 'search' | 'projects' | 'artifacts' | 'settings';
+export type ShellView = 'chat' | 'baca' | 'search' | 'projects' | 'artifacts' | 'report' | 'settings';
+
+/** Long-form report vocabulary (TAD §12, ticket #86). */
+export type SectionState = 'queued' | 'drafting' | 'done' | 'approved';
+
+export type GenerationStatus =
+  | 'awaiting_outline'
+  | 'drafting'
+  | 'paused'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
+
+export interface OutlineItem {
+  id: string;
+  title: string;
+  requirements?: string;
+}
+
+export interface ReportSection {
+  id: string;
+  taskId: string;
+  outlineId: string;
+  position: number;
+  title: string;
+  requirements: string;
+  state: SectionState;
+  content: string;
+  artifactId?: string;
+  version: number;
+}
+
+export interface GenerationTask {
+  id: string;
+  conversationId: string;
+  title: string;
+  modelRef: string;
+  providerId?: string;
+  status: GenerationStatus;
+  outline: OutlineItem[];
+  outlineApproved: boolean;
+  sections: ReportSection[];
+  budgetTokens: number;
+  usedTokens: number;
+  continuitySummary?: string;
+  references?: string[];
+  artifactIds?: string[];
+  currentRunId?: string;
+}
+
+export interface StartGenerationRequest {
+  conversationId: string;
+  title: string;
+  prompt?: string;
+  outline: OutlineItem[];
+  budgetTokens: number;
+  modelRef?: string;
+  modeId?: string;
+  providerId?: string;
+}
 
 export interface Conversation {
   id: string;
