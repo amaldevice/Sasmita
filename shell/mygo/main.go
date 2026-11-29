@@ -16,6 +16,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/configfile"
 	"github.com/amaldevice/sasmita/internal/desktop"
 	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/mcp"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/model/adapters"
 	"github.com/amaldevice/sasmita/internal/model/adapters/openai"
@@ -29,6 +30,7 @@ import (
 type shellService struct {
 	bindings *desktop.Service
 	app      *appsvc.Service
+	mcp      *mcp.Manager
 	live     liveReporter
 	notifier desktopNotifier
 }
@@ -294,9 +296,20 @@ func setup(shell *shellService) error {
 	app.SetProviderResolver(providerService.AdapterFor)
 	bindings := desktop.NewServiceWithProviders(app, providerService)
 	bindings.SetUIDataDir(artifactsDir)
+	// MCP servers are opt-in and only spawn a process once a tool is used.
+	mcpManager := mcp.NewManager(mcp.ManagerConfig{Store: store, Secrets: keyStore})
+	bindings.SetMCP(mcpManager)
 	shell.bindings = bindings
 	shell.app = app
+	shell.mcp = mcpManager
 	return nil
+}
+
+// shutdownMCP terminates every local MCP process on app exit.
+func shutdownMCP(shell *shellService) {
+	if shell.mcp != nil {
+		_ = shell.mcp.Close()
+	}
 }
 
 func main() {
@@ -325,6 +338,8 @@ func main() {
 		startWatchdog(context.Background(), win.Page(), shell.app, &shell.live)
 	})
 	if err := mygo.App.Run(); err != nil {
+		shutdownMCP(shell)
 		log.Fatal(err)
 	}
+	shutdownMCP(shell)
 }
