@@ -91,5 +91,8 @@ func (k Keychain) Delete(ctx context.Context, ref string) error {
 	_, err := k.runner().Run(ctx, []string{
 		"delete-generic-password", "-a", ref, "-s", k.service(),
 	}, "")
+	if err != nil && strings.Contains(err.Error(), "could not be found") {
+		return ErrNotFound
+	}
 	return err
 }

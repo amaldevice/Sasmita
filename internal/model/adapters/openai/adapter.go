@@ -21,7 +21,11 @@ type Adapter struct {
 	BaseURL    string
 	APIKey     string
 	ProviderID string
-	Client     *http.Client
+	// Auth picks the key header (model.Auth*); empty means Authorization: Bearer.
+	// Headers are extra, non-secret request headers from the profile.
+	Auth    string
+	Headers map[string]string
+	Client  *http.Client
 }
 
 type streamOptions struct {
@@ -270,9 +274,7 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		return err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	if a.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+a.APIKey)
-	}
+	model.SetCredentials(httpReq.Header, a.Headers, a.Auth, model.AuthBearer, a.APIKey)
 	client := a.Client
 	if client == nil {
 		client = http.DefaultClient

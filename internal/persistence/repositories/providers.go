@@ -3,61 +3,70 @@ package repositories
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 
 	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/model"
 )
+
+const profileColumns = `id, provider_id, display_name, base_url, secret_ref, auth, headers_json, created_at, updated_at`
 
 func (s *Store) CreateProviderProfile(ctx context.Context, p *domain.ProviderProfile) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO provider_profiles(id, provider_id, display_name, base_url, secret_ref, created_at, updated_at)
-		 VALUES(?,?,?,?,?,?,?)`,
-		p.ID, string(p.Kind), p.DisplayName, p.BaseURL, p.SecretRef, stamp(p.CreatedAt), stamp(p.UpdatedAt))
+		`INSERT INTO provider_profiles(`+profileColumns+`)
+		 VALUES(?,?,?,?,?,?,?,?,?)`,
+		p.ID, string(p.Kind), p.DisplayName, p.BaseURL, p.SecretRef, string(p.Auth), encodeHeaders(p.Headers),
+		stamp(p.CreatedAt), stamp(p.UpdatedAt))
 	return err
 }
 
-func (s *Store) GetProviderProfile(ctx context.Context, id string) (*domain.ProviderProfile, error) {
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanProfile(row rowScanner) (*domain.ProviderProfile, error) {
 	var p domain.ProviderProfile
-	var kind, created, updated string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, provider_id, display_name, base_url, secret_ref, created_at, updated_at
-		 FROM provider_profiles WHERE id = ?`, id,
-	).Scan(&p.ID, &kind, &p.DisplayName, &p.BaseURL, &p.SecretRef, &created, &updated)
+	var kind, auth, headers, created, updated string
+	if err := row.Scan(&p.ID, &kind, &p.DisplayName, &p.BaseURL, &p.SecretRef, &auth, &headers, &created, &updated); err != nil {
+		return nil, err
+	}
+	p.Kind, p.Auth, p.Headers = domain.ProviderKind(kind), domain.AuthScheme(auth), decodeHeaders(headers)
+	p.CreatedAt, p.UpdatedAt = parseStamp(created), parseStamp(updated)
+	return &p, nil
+}
+
+func (s *Store) GetProviderProfile(ctx context.Context, id string) (*domain.ProviderProfile, error) {
+	p, err := scanProfile(s.db.QueryRowContext(ctx,
+		`SELECT `+profileColumns+` FROM provider_profiles WHERE id = ?`, id))
 	if err == sql.ErrNoRows {
 		return nil, domain.ErrNotFound
 	}
-	if err != nil {
-		return nil, err
-	}
-	p.Kind, p.CreatedAt, p.UpdatedAt = domain.ProviderKind(kind), parseStamp(created), parseStamp(updated)
-	return &p, nil
+	return p, err
 }
 
 func (s *Store) ListProviderProfiles(ctx context.Context) ([]domain.ProviderProfile, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, provider_id, display_name, base_url, secret_ref, created_at, updated_at
-		 FROM provider_profiles ORDER BY rowid ASC`)
+		`SELECT `+profileColumns+` FROM provider_profiles ORDER BY rowid ASC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []domain.ProviderProfile
 	for rows.Next() {
-		var p domain.ProviderProfile
-		var kind, created, updated string
-		if err := rows.Scan(&p.ID, &kind, &p.DisplayName, &p.BaseURL, &p.SecretRef, &created, &updated); err != nil {
+		p, err := scanProfile(rows)
+		if err != nil {
 			return nil, err
 		}
-		p.Kind, p.CreatedAt, p.UpdatedAt = domain.ProviderKind(kind), parseStamp(created), parseStamp(updated)
-		out = append(out, p)
+		out = append(out, *p)
 	}
 	return out, rows.Err()
 }
 
 func (s *Store) UpdateProviderProfile(ctx context.Context, p *domain.ProviderProfile) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE provider_profiles SET provider_id = ?, display_name = ?, base_url = ?, secret_ref = ?, updated_at = ?
+		`UPDATE provider_profiles SET provider_id = ?, display_name = ?, base_url = ?, secret_ref = ?,
+		 auth = ?, headers_json = ?, updated_at = ?
 		 WHERE id = ?`,
-		string(p.Kind), p.DisplayName, p.BaseURL, p.SecretRef, stamp(p.UpdatedAt), p.ID)
+		string(p.Kind), p.DisplayName, p.BaseURL, p.SecretRef, string(p.Auth), encodeHeaders(p.Headers),
+		stamp(p.UpdatedAt), p.ID)
 	if err != nil {
 		return err
 	}
@@ -84,4 +93,21 @@ func (s *Store) DeleteProviderProfile(ctx context.Context, id string) error {
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+func encodeHeaders(headers map[string]string) string {
+	if len(headers) == 0 {
+		return "{}"
+	}
+	raw, _ := model.MarshalDeterministic(headers)
+	return string(raw)
+}
+
+func decodeHeaders(raw string) map[string]string {
+	var headers map[string]string
+	_ = json.Unmarshal([]byte(raw), &headers)
+	if len(headers) == 0 {
+		return nil
+	}
+	return headers
 }

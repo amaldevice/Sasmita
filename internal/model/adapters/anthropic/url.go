@@ -1,13 +1,9 @@
 package anthropic
 
-import "strings"
+import "github.com/amaldevice/sasmita/internal/model"
 
-// endpointURL joins a configured base URL with an Anthropic-compatible path.
-// A base URL may include /v1 or omit it; both forms must resolve identically.
+// endpointURL joins a configured base URL with an Anthropic-compatible path; see
+// model.EndpointURL for how versioned and bare base URLs resolve.
 func endpointURL(base, suffix string) string {
-	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
-	if strings.HasSuffix(trimmed, "/v1") {
-		return trimmed + suffix
-	}
-	return trimmed + "/v1" + suffix
+	return model.EndpointURL(base, suffix)
 }

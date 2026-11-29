@@ -38,12 +38,50 @@ Fields:
 |---|---|
 | `name` | Display name; defaults to the provider ID. |
 | `kind` | `openai-compatible` (default) or `anthropic-compatible`. |
-| `baseUrl` | Endpoint root, with or without `/v1`. Both resolve to the same `/chat/completions`, `/messages`, and `/models` paths. |
+| `baseUrl` | Endpoint root. A URL that already contains a version segment (`/v1`, `/v4`, `/v1beta/openai`) is used as is; a bare host or prefix gets `/v1`. So `https://api.openai.com`, `https://openrouter.ai/api/v1`, `https://generativelanguage.googleapis.com/v1beta/openai` and `https://api.z.ai/api/paas/v4` all resolve to their `/chat/completions` and `/models` routes. |
 | `secretRef` | Keychain account name. Only this reference is stored in SQLite. |
 | `apiKeyEnv` | Optional environment variable whose value is copied into the Keychain at startup. Useful when launching from a terminal. |
 | `models` | Model IDs and optional capabilities. Missing capabilities stay unknown. |
+| `auth` | Optional header for the key: `bearer` (`Authorization: Bearer`, the OpenAI-compatible default), `x-api-key` (the Anthropic-compatible default), or `api-key` (Azure OpenAI). |
+| `headers` | Optional extra, non-secret request headers, at most 16. Credential and transport headers (`Authorization`, `x-api-key`, `api-key`, `Cookie`, `Content-Type`, `Host`, …) are rejected because headers are stored in SQLite, not the Keychain. |
 
 A raw `apiKey` field in the file is rejected.
+
+A local server (Ollama, llama.cpp, LM Studio) needs no key. Leave the key empty in Settings, or omit `apiKeyEnv` and skip the Keychain step below: a profile with no Keychain item sends no credential header.
+
+### More provider examples
+
+```json
+{
+  "providers": {
+    "openrouter": {
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "apiKeyEnv": "OPENROUTER_API_KEY",
+      "headers": { "HTTP-Referer": "https://sasmita.app", "X-Title": "Sasmita" }
+    },
+    "gemini": {
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "apiKeyEnv": "GEMINI_API_KEY"
+    },
+    "azure": {
+      "baseUrl": "https://YOUR-RESOURCE.openai.azure.com/openai/v1",
+      "auth": "api-key",
+      "apiKeyEnv": "AZURE_OPENAI_API_KEY"
+    },
+    "kimi": {
+      "kind": "anthropic-compatible",
+      "baseUrl": "https://api.moonshot.ai/anthropic",
+      "apiKeyEnv": "MOONSHOT_API_KEY"
+    },
+    "ollama": {
+      "baseUrl": "http://localhost:11434/v1",
+      "models": [{ "id": "qwen3:8b" }]
+    }
+  }
+}
+```
+
+Azure works through its v1 API path (`/openai/v1`); the older deployment paths with an `api-version` query are not supported.
 
 ## Putting a key in the Keychain
 

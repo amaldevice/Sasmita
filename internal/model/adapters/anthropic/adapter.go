@@ -32,7 +32,11 @@ type Adapter struct {
 	BaseURL    string
 	APIKey     string
 	ProviderID string
-	Client     *http.Client
+	// Auth picks the key header (model.Auth*); empty means x-api-key.
+	// Headers are extra, non-secret request headers from the profile.
+	Auth    string
+	Headers map[string]string
+	Client  *http.Client
 	// MaxAttempts bounds retries; zero means 3. Sleep is injectable so tests
 	// can assert Retry-After handling without actually waiting.
 	MaxAttempts int
@@ -311,9 +315,7 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Anthropic-Version", apiVersion)
-	if a.APIKey != "" {
-		httpReq.Header.Set("X-Api-Key", a.APIKey)
-	}
+	model.SetCredentials(httpReq.Header, a.Headers, a.Auth, model.AuthXAPIKey, a.APIKey)
 	resp, err := a.do(ctx, httpReq)
 	if err != nil {
 		return err

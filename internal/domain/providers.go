@@ -1,6 +1,11 @@
 package domain
 
-import "time"
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
 
 // ProviderKind selects the wire format an adapter speaks. Each profile carries
 // its own base URL; credentials live in the OS keychain (TAD §13.3, §15.6).
@@ -15,6 +20,58 @@ func (k ProviderKind) Valid() bool {
 	return k == ProviderOpenAICompatible || k == ProviderAnthropicCompatible
 }
 
+// AuthScheme names the header that carries a profile's API key. Empty means
+// the kind's default: Bearer for OpenAI-compatible, x-api-key for
+// Anthropic-compatible. Values match model.Auth*.
+type AuthScheme string
+
+const (
+	AuthDefault AuthScheme = ""
+	AuthBearer  AuthScheme = "bearer"
+	AuthXAPIKey AuthScheme = "x-api-key"
+	AuthAPIKey  AuthScheme = "api-key"
+)
+
+func (a AuthScheme) Valid() bool {
+	switch a {
+	case AuthDefault, AuthBearer, AuthXAPIKey, AuthAPIKey:
+		return true
+	}
+	return false
+}
+
+// MaxProviderHeaders bounds how many extra headers a profile may carry.
+const MaxProviderHeaders = 16
+
+var headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+
+// reservedHeaders are set by Sasmita itself. Credential headers are refused
+// because extra headers are stored in plain SQLite; a key belongs in the
+// Keychain and reaches the wire through AuthScheme.
+var reservedHeaders = map[string]bool{
+	"authorization": true, "proxy-authorization": true, "x-api-key": true, "api-key": true,
+	"cookie": true, "content-type": true, "content-length": true, "host": true,
+}
+
+// ValidateProviderHeaders checks a profile's extra, non-secret request headers.
+func ValidateProviderHeaders(headers map[string]string) error {
+	if len(headers) > MaxProviderHeaders {
+		return fmt.Errorf("%w: at most %d extra headers", ErrInvalidArgument, MaxProviderHeaders)
+	}
+	for name, value := range headers {
+		if !headerName.MatchString(name) {
+			return fmt.Errorf("%w: header name %q is not valid", ErrInvalidArgument, name)
+		}
+		if reservedHeaders[strings.ToLower(name)] {
+			return fmt.Errorf("%w: header %s is set by Sasmita; put API keys in the key field", ErrInvalidArgument, name)
+		}
+		if strings.ContainsAny(value, "\r\n") || len(value) > 1024 {
+			return fmt.Errorf("%w: header %s has an invalid value", ErrInvalidArgument, name)
+		}
+	}
+	return nil
+}
+
 // ProviderProfile is safe to persist and display: SecretRef is an opaque
 // keychain reference, never a raw API key.
 type ProviderProfile struct {
@@ -23,27 +80,36 @@ type ProviderProfile struct {
 	DisplayName string
 	BaseURL     string
 	SecretRef   string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Auth and Headers shape the request; neither holds a credential.
+	Auth      AuthScheme
+	Headers   map[string]string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // AddProviderProfileRequest is the typed command for adding a profile. The key
-// is accepted here only to be handed straight to the secret store.
+// is accepted here only to be handed straight to the secret store; it may be
+// empty for a local server.
 type AddProviderProfileRequest struct {
-	Kind        ProviderKind `json:"kind"`
-	DisplayName string       `json:"displayName"`
-	BaseURL     string       `json:"baseUrl"`
-	APIKey      string       `json:"apiKey"`
+	Kind        ProviderKind      `json:"kind"`
+	DisplayName string            `json:"displayName"`
+	BaseURL     string            `json:"baseUrl"`
+	APIKey      string            `json:"apiKey"`
+	Auth        AuthScheme        `json:"auth"`
+	Headers     map[string]string `json:"headers"`
 }
 
 // UpdateProviderProfileRequest carries an empty APIKey when the credential is
-// unchanged.
+// unchanged. A nil Auth or Headers keeps the stored value; an empty map clears
+// the headers.
 type UpdateProviderProfileRequest struct {
-	ID          string       `json:"id"`
-	Kind        ProviderKind `json:"kind"`
-	DisplayName string       `json:"displayName"`
-	BaseURL     string       `json:"baseUrl"`
-	APIKey      string       `json:"apiKey"`
+	ID          string            `json:"id"`
+	Kind        ProviderKind      `json:"kind"`
+	DisplayName string            `json:"displayName"`
+	BaseURL     string            `json:"baseUrl"`
+	APIKey      string            `json:"apiKey"`
+	Auth        *AuthScheme       `json:"auth"`
+	Headers     map[string]string `json:"headers"`
 }
 
 // ConnectionResult is a plain-language outcome for Test connection.

@@ -19,9 +19,7 @@ func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+a.APIKey)
-	}
+	model.SetCredentials(httpReq.Header, a.Headers, a.Auth, model.AuthBearer, a.APIKey)
 	client := a.Client
 	if client == nil {
 		client = http.DefaultClient
