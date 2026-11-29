@@ -25,7 +25,12 @@ type ApprovalRequest struct {
 	ProjectID      string
 	Arguments      json.RawMessage
 	ScopeRoots     []string
-	OnPending      func(*domain.Approval) error
+	// Tool source metadata (empty for built-ins, "mcp" for MCP tools).
+	Source            string
+	Egress            string
+	PermissionProfile string
+	Risk              string
+	OnPending         func(*domain.Approval) error
 }
 
 type ApprovalResult struct {

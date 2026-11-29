@@ -277,7 +277,6 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 	if err != nil {
 		return nil, err
 	}
-	source := renderReport(task)
 	exportID := ""
 	for _, ref := range task.ArtifactIDs {
 		if strings.HasPrefix(ref, reportExportMarker) {
@@ -285,6 +284,17 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 			break
 		}
 	}
+	// Each export carries its own sequence marker so a second export of an
+	// unchanged report is still a distinct immutable version.
+	exportNumber := 1
+	if exportID != "" {
+		if current, err := editor.Open(ctx, exportID); err == nil {
+			if latest, err := current.Latest(); err == nil {
+				exportNumber = latest.Number + 1
+			}
+		}
+	}
+	source := renderReport(task, exportNumber)
 	var artifact artifacts.Artifact
 	if exportID == "" {
 		artifact, err = editor.Create(ctx, artifacts.CreateInput{
@@ -318,9 +328,10 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 
 // renderReport is a plain, escaped HTML document. It records each section's
 // version number so a reader can tell which immutable version was exported.
-func renderReport(task *domain.GenerationTask) string {
+func renderReport(task *domain.GenerationTask, exportNumber int) string {
 	var out strings.Builder
-	out.WriteString("<!doctype html><html><head><meta charset=\"utf-8\"><title>")
+	out.WriteString("<!doctype html><html><head><meta charset=\"utf-8\">")
+	fmt.Fprintf(&out, "<meta name=\"sasmita-export\" content=\"%d\"><title>", exportNumber)
 	out.WriteString(html.EscapeString(task.Title))
 	out.WriteString("</title></head><body><h1>")
 	out.WriteString(html.EscapeString(task.Title))

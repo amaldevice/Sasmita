@@ -147,9 +147,10 @@ func TestSeam1ProviderSwitchWithImageInHistory(t *testing.T) {
 	}))
 	defer anthropicServer.Close()
 
+	ids := newIDGenerator()
 	from := appsvc.New(store, appsvc.Config{
 		Provider: openai.Adapter{BaseURL: openAIServer.URL, ProviderID: "openai"},
-		Media:    mediaStore, DefaultModel: "gpt-test", CoalesceSize: 8, NewID: newIDGenerator(),
+		Media:    mediaStore, DefaultModel: "gpt-test", CoalesceSize: 8, NewID: ids,
 	})
 	h1, err := from.StartRun(ctx, domain.StartRunRequest{
 		ConversationID: conv.ID, Text: "what is this?", ModelRef: "gpt-test",
@@ -169,7 +170,7 @@ func TestSeam1ProviderSwitchWithImageInHistory(t *testing.T) {
 
 	to := appsvc.New(store, appsvc.Config{
 		Provider: anthropic.Adapter{BaseURL: anthropicServer.URL, ProviderID: "anthropic"},
-		Media:    mediaStore, DefaultModel: "claude-test", CoalesceSize: 8, NewID: newIDGenerator(),
+		Media:    mediaStore, DefaultModel: "claude-test", CoalesceSize: 8, NewID: ids,
 	})
 	h2, err := to.StartRun(ctx, domain.StartRunRequest{
 		ConversationID: conv.ID, Text: "describe it again", ModelRef: "claude-test", ModeID: "chat",
@@ -192,7 +193,7 @@ func TestSeam1ProviderSwitchWithImageInHistory(t *testing.T) {
 	textOnly := &textOnlyProvider{}
 	plain := appsvc.New(store, appsvc.Config{
 		Provider: answerProvider{answer: "unused"}, Media: mediaStore,
-		DefaultModel: "gpt-test", CoalesceSize: 8, NewID: newIDGenerator(),
+		DefaultModel: "gpt-test", CoalesceSize: 8, NewID: ids,
 	})
 	plain.SetProviderResolver(func(context.Context, string) (model.ModelProvider, error) {
 		return textOnly, nil
