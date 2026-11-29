@@ -66,6 +66,25 @@ func TestLoadDefaultsAndModels(t *testing.T) {
 	}
 }
 
+func TestLimitedSupportConfigMarksModel(t *testing.T) {
+	path := writeConfig(t, `{
+	  "providers": {
+	    "p1": {
+	      "baseUrl": "https://x.test/v1",
+	      "models": [{"id": "gpt-lite", "limitedSupport": true}]
+	    }
+	  }
+	}`)
+	file, err := configfile.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := file.Models()["p1"]
+	if len(models) != 1 || models[0].ID != "gpt-lite" || !models[0].LimitedSupport {
+		t.Fatalf("models = %+v, want the configured limited-support flag", models)
+	}
+}
+
 func TestLoadRejectsRawAPIKey(t *testing.T) {
 	path := writeConfig(t, `{"providers":{"x":{"baseUrl":"https://x.test/v1","apiKey":"secret"}}}`)
 	if _, err := configfile.Load(path); err == nil {

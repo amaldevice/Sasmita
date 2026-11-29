@@ -16,6 +16,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/configfile"
 	"github.com/amaldevice/sasmita/internal/desktop"
 	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/mcp"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/model/adapters"
 	"github.com/amaldevice/sasmita/internal/model/adapters/openai"
@@ -29,8 +30,10 @@ import (
 type shellService struct {
 	bindings *desktop.Service
 	app      *appsvc.Service
+	mcp      *mcp.Manager
 	live     liveReporter
 	notifier desktopNotifier
+	tray     *shellTray
 }
 
 func (s *shellService) CreateConversation(ctx context.Context, projectID, title, modeID string) (desktop.ConversationDTO, error) {
@@ -126,8 +129,12 @@ func (s *shellService) ListProjects(ctx context.Context) ([]desktop.ProjectDTO, 
 // NotifyApproval is the one-way binding used by the renderer's focus-gated
 // hook. The Go side checks frontmost state again, so a stale renderer cannot
 // produce a notification while Sasmita is in the foreground.
-func (s *shellService) NotifyApproval(_ context.Context, title, body string) error {
-	return notifyApproval(s.notifier, title, body)
+func (s *shellService) NotifyApproval(ctx context.Context, title, body string) error {
+	err := notifyApproval(s.notifier, title, body)
+	if s.tray != nil {
+		s.tray.Refresh(ctx)
+	}
+	return err
 }
 
 // CompactConversation is the user-requested compaction command; canonical
@@ -285,6 +292,17 @@ func setup(shell *shellService) error {
 			log.Printf("config seed: %v", err)
 		}
 	}
+	// Models marked limited support by the S3 gate (via config) lose the
+	// meta-tools and visual-first instructions on every run.
+	limitedModels := make(map[string]bool)
+	for _, infos := range configuredModels {
+		for _, info := range infos {
+			if info.LimitedSupport {
+				limitedModels[info.ID] = true
+			}
+		}
+	}
+	app.SetLimitedSupportModels(limitedModels)
 	providerService := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{
 		Secrets: keyStore,
 		Models:  configuredModels,
@@ -294,9 +312,20 @@ func setup(shell *shellService) error {
 	app.SetProviderResolver(providerService.AdapterFor)
 	bindings := desktop.NewServiceWithProviders(app, providerService)
 	bindings.SetUIDataDir(artifactsDir)
+	// MCP servers are opt-in and only spawn a process once a tool is used.
+	mcpManager := mcp.NewManager(mcp.ManagerConfig{Store: store, Secrets: keyStore})
+	bindings.SetMCP(mcpManager)
 	shell.bindings = bindings
 	shell.app = app
+	shell.mcp = mcpManager
 	return nil
+}
+
+// shutdownMCP terminates every local MCP process on app exit.
+func shutdownMCP(shell *shellService) {
+	if shell.mcp != nil {
+		_ = shell.mcp.Close()
+	}
 }
 
 func main() {
@@ -311,6 +340,9 @@ func main() {
 			Title: "Sasmita", URL: "/",
 			Width: 1280, Height: 860, MinWidth: 900, MinHeight: 620,
 		})
+		if err := installShellMenu(shell, win); err != nil {
+			log.Printf("Sasmita menu/tray setup failed: %v", err)
+		}
 		shell.notifier = mygoNotifier{window: win}
 		// MyGo v0.10 treats custom schemes as trusted in the main frame.
 		// NavigateEvent has no frame flag; iframe loads of artifact:// are not
@@ -325,6 +357,8 @@ func main() {
 		startWatchdog(context.Background(), win.Page(), shell.app, &shell.live)
 	})
 	if err := mygo.App.Run(); err != nil {
+		shutdownMCP(shell)
 		log.Fatal(err)
 	}
+	shutdownMCP(shell)
 }

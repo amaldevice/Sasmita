@@ -25,6 +25,16 @@ func TestDefaultMatrixEvaluatesToolArgumentsScopeAndMode(t *testing.T) {
 			want: policy.Deny,
 		},
 		{
+			name: "reading a document needs no approval",
+			req:  policy.Request{ToolID: "read_document", Arguments: []byte(`{"path":"laporan.pdf"}`), Mode: policy.ModeChat, Scope: policy.Scope{Roots: []string{root}}},
+			want: policy.Allow,
+		},
+		{
+			name: "reading a document outside workspace is denied",
+			req:  policy.Request{ToolID: "read_document", Arguments: []byte(`{"path":"../secrets.pdf"}`), Mode: policy.ModeChat, Scope: policy.Scope{Roots: []string{root}}},
+			want: policy.Deny,
+		},
+		{
 			name: "secret store is never readable",
 			req:  policy.Request{ToolID: "read_secret_store", Arguments: []byte(`{}`), Mode: policy.ModeCoding, Scope: policy.Scope{Roots: []string{root}}},
 			want: policy.Deny,

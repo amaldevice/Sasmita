@@ -21,11 +21,12 @@ import (
 // port and tool dispatcher. Eino owns the run lifecycle; our adapters own the
 // wire bytes (ADR-0002), so schema.Message never becomes a request body.
 type loopAgent struct {
-	engine  *engine
-	req     Request
-	emit    func(domain.AgentSignal)
-	working []domain.Message
-	builder ctxlayout.Builder
+	engine         *engine
+	req            Request
+	emit           func(domain.AgentSignal)
+	working        []domain.Message
+	builder        ctxlayout.Builder
+	limitedSupport bool
 }
 
 func (l *loopAgent) Name(context.Context) string { return "sasmita.agent" }
@@ -124,6 +125,17 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 	for _, call := range calls {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// A call can still arrive from stored history even though the limited
+		// model was never offered the meta-tools. Refuse it before policy and
+		// execution so the gated feature stays off (S3 fallback).
+		if l.limitedSupport && (call.Name == "find_tools" || call.Name == "call_tool") {
+			reason := call.Name + " is not available for this model (limited support)"
+			activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: reason}
+			emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
+			assistantBlocks = append(assistantBlocks, toolUseBlock(call, rawByID[call.ID]))
+			resultBlocks = append(resultBlocks, toolResultBlock(call.ID, "error: "+reason))
+			continue
 		}
 		// A meta-tool call is resolved to the real tool before policy, approval
 		// and execution. The assistant block stays the envelope the model sent.
