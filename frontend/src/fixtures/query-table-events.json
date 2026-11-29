@@ -1,0 +1,102 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-11-26T11:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-11-26T11:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "tool.proposed",
+    "timestamp": "2026-11-26T11:00:00.500Z",
+    "payload": {
+      "version": 1,
+      "callId": "call-qt-1",
+      "name": "query_table",
+      "risk": "read_only",
+      "input": { "path": "sales.csv", "sql": "SELECT month, SUM(total) AS total FROM sales GROUP BY month ORDER BY month", "limit": 100, "offset": 0 },
+      "executed": false,
+      "status": "proposed"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "tool.executed",
+    "timestamp": "2026-11-26T11:00:01.200Z",
+    "payload": {
+      "version": 1,
+      "callId": "call-qt-1",
+      "name": "query_table",
+      "executed": true,
+      "summary": "3 baris, total 3",
+      "durationMs": 700,
+      "status": "executed"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "ui.block",
+    "timestamp": "2026-11-26T11:00:01.400Z",
+    "payload": {
+      "version": 1,
+      "schemaVersion": "sasmita.ui/v1",
+      "blockId": "uib_sales",
+      "spec": {
+        "schemaVersion": "sasmita.ui/v1",
+        "blockId": "uib_sales",
+        "kind": "static",
+        "title": "Total per bulan",
+        "summary": "Dihitung dari sales.csv dengan satu SELECT.",
+        "state": {},
+        "data": {},
+        "components": [
+          {
+            "id": "totals",
+            "type": "table",
+            "label": "Total per bulan",
+            "values": [
+              { "month": "Jan", "total": 120 },
+              { "month": "Feb", "total": 300 },
+              { "month": "Mar", "total": 75 }
+            ]
+          },
+          {
+            "id": "totals-chart",
+            "type": "chart",
+            "label": "Total per bulan",
+            "values": [
+              { "label": "Jan", "value": 120 },
+              { "label": "Feb", "value": 300 },
+              { "label": "Mar", "value": 75 }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 6,
+    "type": "model.text_delta",
+    "timestamp": "2026-11-26T11:00:01.800Z",
+    "payload": { "version": 1, "text": "Februari tertinggi." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 7,
+    "type": "run.completed",
+    "timestamp": "2026-11-26T11:00:02.000Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

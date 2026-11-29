@@ -49,7 +49,10 @@ type Config struct {
 	WorkspaceRoots []string
 	AttachedFiles  []string
 	ToolOutputCap  int
-	Agent          agent.Engine
+	// Tables is the per-run in-memory database store used by query_table. A nil
+	// value gets a fresh store; callers can supply one to share explicitly.
+	Tables *tools.TableStore
+	Agent  agent.Engine
 	// Policy and Approvals wire the TAD §15.3 engine into the agent tool loop.
 	// A nil Policy gets the default matrix; nil Approvals gets a SQLite-backed
 	// coordinator sharing the store passed to New.
@@ -88,6 +91,7 @@ type Service struct {
 	providerFor  func(context.Context, string) (model.ModelProvider, error)
 	genui        *genui.Store
 	discovery    *discovery.Service
+	tables       *tools.TableStore
 
 	limitedMu      sync.RWMutex
 	limitedSupport map[string]bool
@@ -121,6 +125,9 @@ func (s *Service) isLimitedSupport(modelRef string) bool {
 }
 
 func New(store *repositories.Store, cfg Config) *Service {
+	if cfg.Tables == nil {
+		cfg.Tables = tools.NewTableStore()
+	}
 	if cfg.CoalesceSize <= 0 {
 		cfg.CoalesceSize = 32
 	}
@@ -151,8 +158,10 @@ func New(store *repositories.Store, cfg Config) *Service {
 			gen = genui.NewStore()
 			registry.Register(genui.NewRenderTool(gen))
 			registry.Register(genui.NewSkillTool())
-			// Meta-tools join the frozen list before it is captured. No
-			// discovery-only tools are enabled in v1 (query_table is Phase 4).
+			// Meta-tools join the frozen list before it is captured.
+			// query_table is discovery-only: it stays out of the provider
+			// tool list and is gated by Mode in discovery and policy.
+			tools.RegisterQueryTable(registry, cfg.Tables)
 			disc = discovery.New(registry, discovery.DispatcherConfig{})
 			cfg.Tools = registry.Definitions()
 		}
@@ -198,6 +207,7 @@ func New(store *repositories.Store, cfg Config) *Service {
 		providerKind:   kind,
 		genui:          gen,
 		discovery:      disc,
+		tables:         cfg.Tables,
 		limitedSupport: limited,
 	}
 }

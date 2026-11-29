@@ -40,8 +40,8 @@ type Mode struct {
 	Phase             int      `json:"phase"`
 }
 
-// The Modes whose tools do not exist until later phases are listed but not
-// selectable: Analis Data (Phase 4) and Coding (Phase 5).
+// Analis Data ships with query_table in Phase 4. Coding stays listed but not
+// selectable until its shell exists (Phase 5).
 var builtins = []Mode{
 	{
 		ID: ModeChat, Name: "Chat",
@@ -65,12 +65,12 @@ var builtins = []Mode{
 	},
 	{
 		ID: ModeAnalisData, Name: "Analis Data",
-		Instructions: "Analyse tabular data with bounded queries and report the method used.",
-		// query_table belongs to Phase 4 and is out of scope for v1: this Mode
-		// stays listed as "coming later" with no enabled tools.
-		ToolsetIDs: []string{}, SkillIDs: []string{},
+		Instructions: "Load attached CSV, TSV or JSON data with query_table and answer with one read-only SELECT; show the method used. No Python and no shell.",
+		// query_table, read_document (#73), the calculator and the visual
+		// tools are available in Phase 4.
+		ToolsetIDs: []string{"query_table", "read_document", "calculator", "render_ui", "load_skill"}, SkillIDs: []string{},
 		Workspace: "attached", PermissionProfile: "data-worker", ContextPolicy: "full-history",
-		Available: false, Phase: 4,
+		Available: true, Phase: 4,
 	},
 	{
 		ID: ModeCoding, Name: "Coding",

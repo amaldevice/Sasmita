@@ -1,6 +1,7 @@
 import { bind, Channel, isMyGo } from 'mygo-runtime';
 import approvalReplay from '../fixtures/approval-events.json';
 import artifactReviseReplay from '../fixtures/artifact-revise.json';
+import queryReplay from '../fixtures/query-table-events.json';
 import replay from '../fixtures/run-events.json';
 import toolReplay from '../fixtures/tool-events.json';
 import uiDataFixture from '../fixtures/ui-data.json';
@@ -510,13 +511,15 @@ export class FakeIPC implements IPC {
         ? visualReplay
         : params.get('approval') === '1'
           ? approvalReplay
-          : params.get('tools') === '1'
-            ? toolReplay
-            : params.get('ui') === 'fallback'
-              ? uiFallbackReplay
-              : params.get('ui') === '1'
-                ? uiReplay
-                : replay) as RunEvent[];
+          : params.get('query') === '1'
+            ? queryReplay
+            : params.get('tools') === '1'
+              ? toolReplay
+              : params.get('ui') === 'fallback'
+                ? uiFallbackReplay
+                : params.get('ui') === '1'
+                  ? uiReplay
+                  : replay) as RunEvent[];
     void (async () => {
       for (const recorded of stream) {
         if (controller.cancelled) break;
