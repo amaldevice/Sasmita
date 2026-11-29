@@ -42,10 +42,10 @@ func (s *Service) now() string {
 
 // CreateInput is the argument shape of create_artifact.
 type CreateInput struct {
-	Source    string    `json:"source"`
+	Source     string     `json:"source"`
 	SourceKind SourceKind `json:"sourceKind"`
-	Manifest  Manifest  `json:"manifest"`
-	ProjectID string    `json:"projectId,omitempty"`
+	Manifest   Manifest   `json:"manifest"`
+	ProjectID  string     `json:"projectId,omitempty"`
 }
 
 // RewriteInput is the argument shape of rewrite_artifact.
@@ -95,7 +95,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Artifact, error) 
 // Edit applies each exact-match replacement to the latest source in order and
 // stores the result as a new immutable version. An edit with zero matches or
 // more than one match rejects the whole call; no partial version is written.
-func (s *Service) Edit(ctx context.Context, id string, edits []Edit) (Artifact, error) {
+func (s *Service) Edit(ctx context.Context, id string, edits []Edit) (out Artifact, err error) {
 	if len(edits) == 0 {
 		return Artifact{}, &EditError{Index: 0, Reason: "no edits supplied"}
 	}
@@ -104,10 +104,12 @@ func (s *Service) Edit(ctx context.Context, id string, edits []Edit) (Artifact, 
 	if err != nil {
 		return Artifact{}, err
 	}
+	number := len(a.Versions) + 1
 	latest, err := a.Latest()
 	if err != nil {
 		return Artifact{}, err
 	}
+	defer s.recordAttempt(store, id, number, &out, &err)
 	source := latest.Source
 	for i, edit := range edits {
 		if edit.Old == "" {
@@ -137,12 +139,13 @@ func (s *Service) Edit(ctx context.Context, id string, edits []Edit) (Artifact, 
 }
 
 // Rewrite replaces the whole source with a new immutable version.
-func (s *Service) Rewrite(ctx context.Context, id string, in RewriteInput) (Artifact, error) {
+func (s *Service) Rewrite(ctx context.Context, id string, in RewriteInput) (out Artifact, err error) {
 	store := s.store()
 	a, err := store.Load(id)
 	if err != nil {
 		return Artifact{}, err
 	}
+	defer s.recordAttempt(store, id, len(a.Versions)+1, &out, &err)
 	manifest := in.Manifest
 	if len(manifest.DataRefs) == 0 {
 		manifest = a.Manifest
@@ -167,6 +170,21 @@ func (s *Service) Rewrite(ctx context.Context, id string, in RewriteInput) (Arti
 		return Artifact{}, err
 	}
 	return store.Load(id)
+}
+
+// recordAttempt appends one revise attempt, valid or rejected, to the artifact
+// history. It never writes version bytes, so the latest valid version stays
+// current and the artifact handler keeps serving only valid bytes (#84).
+func (s *Service) recordAttempt(store *Store, id string, number int, out *Artifact, err *error) {
+	attempt := RevisionAttempt{Number: number, Outcome: AttemptValid, CreatedAt: s.now()}
+	if *err != nil {
+		attempt.Outcome = AttemptRejected
+		attempt.Reason = (*err).Error()
+	}
+	if recErr := store.RecordAttempt(id, attempt); recErr != nil && *err == nil {
+		*err = recErr
+		*out = Artifact{}
+	}
 }
 
 func (s *Service) List(ctx context.Context) ([]Artifact, error) {

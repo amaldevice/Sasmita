@@ -112,7 +112,7 @@
     background: var(--surface);
   }
   .data-head { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 0; font-family: var(--serif); font-size: 20px; font-weight: 500; }
+  h2 { margin: 0; font-family: var(--serif); font-size: 20px; }
   .usage { margin: 12px 0 0; }
   .usage-row { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--line); }
   .usage-row dt, .usage-row dd { margin: 0; }
@@ -120,6 +120,6 @@
   .note { margin: 10px 0 14px; opacity: 0.7; font-size: 13px; }
   .data-actions { display: flex; gap: 10px; }
   .status { margin: 12px 0 0; color: var(--violet); }
-  .error { margin: 12px 0 0; color: #b42318; }
+  .error { margin: 12px 0 0; color: var(--danger); }
   button:disabled { opacity: 0.5; cursor: default; }
 </style>

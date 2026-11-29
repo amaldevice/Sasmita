@@ -284,7 +284,7 @@ func (m *Manager) List(ctx context.Context) ([]domain.MCPServerView, error) {
 // RegisterTools exposes cached MCP tools through tools.Registry as
 // discovery-only tools. It never changes the frozen provider tool list
 // (ADR-0003). Every registered tool carries its source, egress label and the
-// server's permission profile so the policy broker gates it like a built-in.
+// server's capability profile so the policy broker gates it like a built-in.
 func (m *Manager) RegisterTools(registry *tools.Registry) error {
 	servers, err := m.cfg.Store.ListMCPServers(context.Background())
 	if err != nil {

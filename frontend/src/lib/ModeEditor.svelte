@@ -235,7 +235,7 @@
   }
   input:disabled, textarea:disabled, select:disabled { color: var(--faint); }
   label small, .hint { color: var(--faint); font-size: 12px; }
-  .error { color: #b4483b; font-size: 13px; }
+  .error { color: var(--danger); font-size: 13px; }
   .suggestions { margin-bottom: 12px; font-size: 13px; color: var(--mute); }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .chips button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--text); }

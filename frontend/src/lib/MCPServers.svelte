@@ -205,7 +205,7 @@
   .settings { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
   header { display: flex; align-items: baseline; justify-content: space-between; }
   h2 { font-size: 20px; font-weight: 600; }
-  h3 { margin: 18px 0 8px; color: var(--mute); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+  h3 { margin: 18px 0 8px; color: var(--mute); font-size: 12px; }
   .columns { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(260px, 1fr); gap: 24px; }
   label { display: block; margin-top: 10px; color: var(--mute); font-size: 12px; }
   input, textarea {
