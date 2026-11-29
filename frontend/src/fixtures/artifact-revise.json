@@ -1,0 +1,79 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-11-29T10:00:00Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-11-29T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "tool.proposed",
+    "timestamp": "2026-11-29T10:00:00.020Z",
+    "payload": { "version": 1, "callId": "tu-1", "name": "rewrite_artifact", "risk": "write", "executed": false, "status": "proposed" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "tool.failed",
+    "timestamp": "2026-11-29T10:00:00.030Z",
+    "payload": { "version": 1, "callId": "tu-1", "name": "rewrite_artifact", "executed": false, "status": "failed", "error": "rewrite_artifact: artifact source is empty (attempt 1 of 3)" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "tool.proposed",
+    "timestamp": "2026-11-29T10:00:00.040Z",
+    "payload": { "version": 1, "callId": "tu-2", "name": "rewrite_artifact", "risk": "write", "executed": false, "status": "proposed" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 6,
+    "type": "tool.failed",
+    "timestamp": "2026-11-29T10:00:00.050Z",
+    "payload": { "version": 1, "callId": "tu-2", "name": "rewrite_artifact", "executed": false, "status": "failed", "error": "rewrite_artifact: artifact source is empty (attempt 2 of 3)" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 7,
+    "type": "tool.proposed",
+    "timestamp": "2026-11-29T10:00:00.060Z",
+    "payload": { "version": 1, "callId": "tu-3", "name": "rewrite_artifact", "risk": "write", "executed": false, "status": "proposed" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 8,
+    "type": "tool.failed",
+    "timestamp": "2026-11-29T10:00:00.070Z",
+    "payload": { "version": 1, "callId": "tu-3", "name": "rewrite_artifact", "executed": false, "status": "failed", "error": "rewrite_artifact: artifact source is empty (attempt 3 of 3)" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 9,
+    "type": "artifact.rejected",
+    "timestamp": "2026-11-29T10:00:00.080Z",
+    "payload": { "version": 1, "artifactRef": "artifact://abc123", "reason": "artifact source is empty", "attempts": 3 }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 10,
+    "type": "model.text_delta",
+    "timestamp": "2026-11-29T10:00:00.090Z",
+    "payload": { "version": 1, "text": "I could not fix the visual." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 11,
+    "type": "run.completed",
+    "timestamp": "2026-11-29T10:00:00.100Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

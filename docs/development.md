@@ -63,8 +63,8 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 
 ### AI-powered artifacts
 
-- **Requirement:** a bounded write → validate → reject with reason → revise loop for model-written artifacts, preserving previous versions.
-- **Current:** artifact create/edit/rewrite exists; the generative revision loop does not.
+- **Requirement:** a bounded write → validate → reject with reason → revise loop for model-written artifacts, preserving previous versions ([ticket #84](https://github.com/amaldevice/Sasmita/issues/84), part of [#63](https://github.com/amaldevice/Sasmita/issues/63)).
+- **Current:** create/edit/rewrite store immutable versions. A rejected source comes back to the model as a tool result carrying the plain-language reason and an attempt hint, at most three attempts per artifact per run. Accepted revisions append new versions; a rejection never overwrites the last valid one. When the limit is reached an `artifact.rejected` RunEvent shows the reason beside the artifact (`ToolActivity.Error` also carries it), without rewriting canonical history. Seam 1: `tests/integration/artifact_revise_seam1_test.go`; seam 2: `frontend/tests/artifact-revise.spec.ts`. Attempt counts are scoped to a run and are not persisted across a resumed run; no schema migration was added.
 - **Done when:** an invalid model-written artifact is rejected with a reason and revised within a bounded attempt limit, with earlier versions intact.
 
 ### Vector retrieval and memory

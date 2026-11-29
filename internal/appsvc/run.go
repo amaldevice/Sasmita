@@ -393,6 +393,8 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 			s.emitToolSignal(persistCtx, stream, run.ID, sig)
 		case domain.AgentToolPair:
 			s.appendToolPair(persistCtx, run, sig.Tool)
+		case domain.AgentArtifactRejected:
+			s.emitArtifactRejected(persistCtx, stream, run.ID, sig.ArtifactRejection)
 		case domain.AgentUIBlock:
 			s.emitUIBlock(persistCtx, stream, run.ID, sig.UI)
 			if sig.UI != nil && len(sig.UI.Spec) > 0 {
@@ -525,6 +527,18 @@ func (s *Service) emitApprovalRequired(ctx context.Context, stream *eventStream,
 		return
 	}
 	_ = s.emitRaw(ctx, stream, runID, domain.EventApprovalRequired, raw, true)
+}
+
+// emitArtifactRejected surfaces the final validation reason next to the
+// artifact. It appends a RunEvent only; canonical history is left untouched.
+func (s *Service) emitArtifactRejected(ctx context.Context, stream *eventStream, runID string, rejection *domain.ArtifactRejectionSignal) {
+	if rejection == nil {
+		return
+	}
+	_ = s.emit(ctx, stream, runID, domain.EventArtifactRejected, domain.ArtifactRejectionPayload{
+		Envelope: envelope(), ArtifactRef: rejection.Ref,
+		Reason: rejection.Reason, Attempts: rejection.Attempts,
+	})
 }
 
 // emitToolSignal turns a domain-level tool step into a versioned RunEvent.
