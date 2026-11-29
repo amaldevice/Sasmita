@@ -39,6 +39,15 @@
         <div><div class="k">Bahasa</div><div class="h">Bahasa antarmuka. Jawaban mengikuti bahasa pertanyaan.</div></div>
         <select bind:value={lang} aria-label="Bahasa"><option value="id">Bahasa Indonesia</option><option value="en">English</option></select>
       </div>
+      {#if proto.variant === 'D'}
+        <div class="row">
+          <div><div class="k">Tampilkan visual</div><div class="h">Diagram, grafik, dan artifact. Tetap bisa dipindah per jawaban.</div></div>
+          <div class="seg" role="radiogroup" aria-label="Tampilkan visual">
+            <button role="radio" aria-checked={proto.visualPref === 'inline'} onclick={() => (proto.visualPref = 'inline')}>Di percakapan</button>
+            <button role="radio" aria-checked={proto.visualPref === 'canvas'} onclick={() => (proto.visualPref = 'canvas')}><Icon name="canvas" size={15} />Di kanvas</button>
+          </div>
+        </div>
+      {/if}
       <div class="row">
         <div><div class="k">Selalu tampilkan penggunaan</div><div class="h">Waktu, token, dan cache di bawah setiap jawaban.</div></div>
         <button class="switch" role="switch" aria-checked={usage} aria-label="Selalu tampilkan penggunaan" onclick={() => (usage = !usage)}><span></span></button>
@@ -97,7 +106,7 @@
   .h { font-size: 13px; color: var(--mute); display: flex; align-items: center; gap: 7px; }
   .okdot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
   .seg { display: flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--ground); border: 1px solid var(--line); }
-  .seg button { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; font-size: 13.5px; color: var(--mute); }
+  .seg button { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; font-size: 13.5px; color: var(--mute); white-space: nowrap; }
   .seg button[aria-checked='true'] { background: var(--raise); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.2); }
   select { height: 34px; padding: 0 10px; border-radius: 10px; background: var(--ground); border: 1px solid var(--line); color: var(--text); font-size: 13.5px; }
   .btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-strong); font-size: 13.5px; white-space: nowrap; }

@@ -4,11 +4,17 @@ Question: what should the Sasmita chat workspace look like in the brand board's 
 (aubergine night, cream ink, violet + gold, serif display)? Reference bar: ChatGPT, Claude,
 Gemini, Grok (icons, background, motion), kept lean.
 
-Run: `npm run proto`, then open http://127.0.0.1:5199/?variant=A
+Run: `npm run proto`, then open http://127.0.0.1:5199/ (defaults to variant D)
 
-- `?variant=` `A` Kanvas (icon rail + thread + canvas panel), `B` Fokus (no sidebar, ⌘K, aurora home), `C` Klasik (ChatGPT/Claude standard).
+- `?variant=` `A` Kanvas (icon rail + thread + canvas panel), `B` Fokus (no sidebar, ⌘K, aurora home), `C` Klasik (ChatGPT/Claude standard), `D` Gabungan (C's sidebar that collapses into A's rail with ⌘\, plus A's canvas).
 - `?screen=` `home`, `thinking`, `answer`, `approval`, `settings`. `?theme=` `dark` or `light`.
+- `?convo=` `nn` (diagram) or `sales` (chart + table). `?visual=canvas` makes D open visuals in the canvas by default (also in Pengaturan > Tampilkan visual).
 - Hover the `PROTO` tab bottom-right to switch; `←` / `→` cycle variants.
+
+Feedback round 1: user liked A's rail (collapsed state) and C (expanded), and wants A's canvas
+option for artifacts, visuals and charts. D is that combination: visuals stay in the thread by
+default with "Buka di kanvas" on hover; opening the canvas tucks the sidebar into the rail and
+closing it restores the sidebar; the canvas has a full-screen mode (Esc exits).
 
 Shared across variants: tokens (`src/tokens.css`), icon set, mark, answer content, approval card,
 settings dialog. Each variant owns its shell, navigation, home and composer placement.

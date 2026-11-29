@@ -3,18 +3,19 @@
   import Spark from './Spark.svelte';
   import { answer } from './data';
 
+  let { steps = answer.activity, seconds = answer.seconds }: { steps?: { tool: string | null; text: string }[]; seconds?: number } = $props();
   let open = $state(false);
 </script>
 
 <div class="activity">
   <button class="line" aria-expanded={open} onclick={() => (open = !open)}>
     <Spark size={13} />
-    <span>Bekerja {answer.seconds} dtk</span>
+    <span>Bekerja {seconds} dtk</span>
     <span class="chev" class:open><Icon name="right" size={14} /></span>
   </button>
   {#if open}
     <ol class="steps">
-      {#each answer.activity as step, i (i)}
+      {#each steps as step, i (i)}
         <li style:animation-delay="{i * 50}ms">
           <span class="dot"></span>
           <span>{step.text}</span>

@@ -2,23 +2,37 @@
   import Activity from './Activity.svelte';
   import Icon from './Icon.svelte';
   import NNFlow from './NNFlow.svelte';
-  import { answer } from './data';
+  import SalesChart from './SalesChart.svelte';
+  import { convos } from './data';
+  import { proto } from './proto.svelte';
 
-  // visual: 'inline' draws the diagram in the thread; 'card' points at the canvas panel.
-  let { visual = 'inline', onopen }: { visual?: 'inline' | 'card'; onopen?: () => void } = $props();
+  // visual: 'inline' draws the visual in the thread; 'card' points at the canvas panel.
+  // oncanvas: when given, the inline visual offers "Buka di kanvas".
+  let {
+    visual = 'inline',
+    onopen,
+    oncanvas,
+  }: { visual?: 'inline' | 'card'; onopen?: () => void; oncanvas?: () => void } = $props();
   let copied = $state(false);
+  const answer = $derived(convos[proto.convo]);
+  const isChart = $derived(proto.convo === 'sales');
 </script>
 
 <article class="answer" data-testid="assistant-answer">
-  <Activity />
+  <Activity steps={answer.activity} seconds={answer.seconds} />
 
   <div class="block" style:--d="0ms">
     {#if visual === 'inline'}
-      <NNFlow />
+      <div class="vis">
+        {#if isChart}<SalesChart />{:else}<NNFlow />{/if}
+        {#if oncanvas}
+          <button class="to-canvas" onclick={oncanvas} title="Buka di kanvas"><Icon name="expand" size={14} />Buka di kanvas</button>
+        {/if}
+      </div>
     {:else}
       <button class="art-card" onclick={onopen}>
-        <span class="art-ico"><Icon name="shapes" size={18} /></span>
-        <span class="art-txt"><span class="art-t">{answer.title}</span><span class="art-s">Diagram interaktif, terbuka di kanvas</span></span>
+        <span class="art-ico"><Icon name={isChart ? 'chart' : 'shapes'} size={18} /></span>
+        <span class="art-txt"><span class="art-t">{answer.title}</span><span class="art-s">{answer.kind}, terbuka di kanvas</span></span>
         <Icon name="expand" size={16} />
       </button>
     {/if}
@@ -37,7 +51,7 @@
   <div class="sources block" style:--d="500ms">
     {#each answer.sources as s (s.host)}
       <a class="src" href="#{s.host}" title={s.host}>
-        <span class="fav">{s.host[0].toUpperCase()}</span>
+        <span class="fav">{#if s.host === 'file'}<Icon name="file" size={12} />{:else}{s.host[0].toUpperCase()}{/if}</span>
         <span>{s.name}</span>
       </a>
     {/each}
@@ -67,6 +81,18 @@
   ol { padding-left: 22px; display: grid; gap: 6px; }
   li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
   strong { color: var(--text); font-weight: 600; }
+
+  .vis { position: relative; }
+  .to-canvas {
+    position: absolute; bottom: 10px; right: 10px;
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 11px; border-radius: 999px;
+    background: var(--ground); border: 1px solid var(--line); color: var(--mute); font-size: 12.5px;
+    opacity: 0; transform: translateY(-2px);
+    transition: opacity 160ms var(--ease), transform 160ms var(--ease), color 120ms var(--ease);
+  }
+  .vis:hover .to-canvas, .to-canvas:focus-visible { opacity: 1; transform: none; }
+  .to-canvas:hover { color: var(--text); border-color: var(--line-strong); }
 
   .art-card {
     width: 100%; display: flex; align-items: center; gap: 14px; text-align: left;

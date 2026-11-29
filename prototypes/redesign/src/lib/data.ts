@@ -53,6 +53,40 @@ export const answer = {
 
 export const followUp = 'Simpan diagram ini ke folder proyek';
 
+// Second scenario: a chart from a workbook. Figures are synthetic sample data.
+export const sales = {
+  question: 'Ringkas tren penjualan Q3 dari workbook ini',
+  title: 'Tren penjualan Q3',
+  kind: 'Grafik',
+  summary: 'Penjualan Q3 Rp1,65 miliar, naik 16% dari Q2. Agustus jadi bulan tertinggi tahun ini.',
+  intro:
+    'Saya membaca sheet "Penjualan" di penjualan-2026.xlsx (9 bulan, 3 wilayah) dan menjumlahkan per bulan. Angka di bawah sudah dalam juta rupiah.',
+  steps: [
+    ['Juli', 'lonjakan pertama, naik 15% dari Juni setelah promo pertengahan tahun.'],
+    ['Agustus', 'puncak Rp566 juta; wilayah Jawa Timur menyumbang hampir separuhnya.'],
+    ['September', 'turun tipis 3%, tetapi masih di atas semua bulan sebelum Q3.'],
+  ],
+  outro: 'Kalau pola ini bertahan, Q4 perlu sekitar Rp1,7 miliar untuk menjaga tren naik. Mau saya buatkan proyeksi per wilayah?',
+  sources: [{ name: 'penjualan-2026.xlsx', host: 'file' }],
+  activity: [
+    { tool: 'read_workbook', text: 'Membaca penjualan-2026.xlsx' },
+    { tool: 'run_query', text: 'Menjumlahkan per bulan' },
+    { tool: 'render_ui', text: 'Menggambar grafik' },
+  ],
+  seconds: 7,
+  usage: { time: '6,8 dtk', input: '3.912', output: '402', cache: '41%' },
+  months: [
+    ['Jan', 412], ['Feb', 398], ['Mar', 455], ['Apr', 470], ['Mei', 488],
+    ['Jun', 462], ['Jul', 531], ['Agu', 566], ['Sep', 548],
+  ] as [string, number][],
+};
+
+export const convos = {
+  nn: { ...answer, question, kind: 'Diagram' },
+  sales,
+};
+export type ConvoId = keyof typeof convos;
+
 export const approval = {
   action: 'Menyimpan file baru',
   resource: '~/Dokumen/Belajar ML/alur-training.svg',

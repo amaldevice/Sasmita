@@ -4,18 +4,22 @@
   import Spark from './Spark.svelte';
   import Thinking from './Thinking.svelte';
   import { proto } from './proto.svelte';
-  import { question, followUp } from './data';
+  import { convos, followUp } from './data';
 
-  let { visual = 'inline', onopen }: { visual?: 'inline' | 'card'; onopen?: () => void } = $props();
+  let {
+    visual = 'inline',
+    onopen,
+    oncanvas,
+  }: { visual?: 'inline' | 'card'; onopen?: () => void; oncanvas?: () => void } = $props();
   const s = $derived(proto.screen === 'settings' ? proto.behind : proto.screen);
 </script>
 
 <div class="thread" data-testid="thread">
-  <div class="user"><p>{question}</p></div>
+  <div class="user"><p>{convos[proto.convo].question}</p></div>
   {#if s === 'thinking'}
     <Thinking />
   {:else}
-    <Answer {visual} {onopen} />
+    <Answer {visual} {onopen} {oncanvas} />
   {/if}
   {#if s === 'approval'}
     <div class="user"><p>{followUp}</p></div>

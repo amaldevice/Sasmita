@@ -7,12 +7,15 @@
   import VariantA from './variants/VariantA.svelte';
   import VariantB from './variants/VariantB.svelte';
   import VariantC from './variants/VariantC.svelte';
+  import VariantD from './variants/VariantD.svelte';
 </script>
 
 {#if proto.variant === 'B'}
   <VariantB />
 {:else if proto.variant === 'C'}
   <VariantC />
+{:else if proto.variant === 'D'}
+  <VariantD />
 {:else}
   <VariantA />
 {/if}

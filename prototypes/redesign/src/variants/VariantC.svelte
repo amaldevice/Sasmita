@@ -136,7 +136,7 @@
   .st { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12px; }
   .okdot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 
-  .main { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; isolation: isolate; }
+  .main { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: clip; isolation: isolate; }
   .glow { position: absolute; z-index: -1; left: 50%; top: -38vh; width: 90vw; height: 70vh; translate: -50% 0; background: radial-gradient(50% 50% at 50% 50%, var(--glow-a), transparent); opacity: 0.7; pointer-events: none; transition: opacity 500ms var(--ease); animation: fade 900ms var(--ease) both; }
   .glow.quiet { opacity: 0.18; }
   .top { height: 56px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 12px 0 14px; }
