@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { i18n } from './i18n.svelte';
   import { createMCPIPC } from './mcp';
   import {
@@ -25,8 +25,8 @@
     onClose: () => void;
   } = $props();
 
-  let all = $state<Mode[]>([...initialModes]);
-  let selectedId = $state(initialModes[0]?.id ?? '');
+  let all = $state<Mode[]>(untrack(() => [...initialModes]));
+  let selectedId = $state(untrack(() => initialModes[0]?.id ?? ''));
   let draft = $state<ModeInput>(emptyModeInput());
   let toolsText = $state('');
   let suggestions = $state<string[]>([...BUILT_IN_TOOL_IDS]);
@@ -165,7 +165,7 @@
     </div>
 
     <div>
-      <h3>{modeLabel(selected, i18n.locale)}</h3>
+      <h3>{modeLabel(selected ?? undefined, i18n.locale)}</h3>
       {#if readOnly}<p class="hint" data-testid="mode-readonly-notice">{i18n.t('modeReadOnly')}</p>{/if}
       {#if error}<p class="error" role="alert" data-testid="mode-error">{error}</p>{/if}
       <label>
