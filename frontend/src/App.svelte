@@ -77,8 +77,6 @@
     return stale;
   });
   let activeReport = $derived(generationTasks.length > 0 ? generationTasks[generationTasks.length - 1] : null);
-  // Before sending, name the remote provider beside attached media (TAD §15).
-  let egressLabel = $derived(egressProviderLabel(profiles.find((item) => item.id === providerId)));
 
   let showConnections = $state(false);
   let showMCP = $state(false);
@@ -99,6 +97,8 @@
   let modes = $state<Mode[]>([]);
   let models = $state<ModelInfo[]>([]);
   let profiles = $state<ProviderProfile[]>([]);
+  // Before sending, name the remote provider beside attached media (TAD §15).
+  let egressLabel = $derived(egressProviderLabel(profiles.find((item) => item.id === providerId)));
   let artifacts = $state<ArtifactRecord[]>([]);
   let modeId = $state('chat');
   let modelId = $state('');
