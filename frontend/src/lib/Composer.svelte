@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ModelInfo } from './connections';
+  import Icon from './Icon.svelte';
   import { i18n } from './i18n.svelte';
   import ModeSwitch from './ModeSwitch.svelte';
   import type { Mode, SwitchEstimate } from './modes';
@@ -18,6 +19,8 @@
     attachments = [],
     onattach = () => {},
     onremoveattachment = () => {},
+    working = false,
+    oncancel = () => {},
   }: {
     value: string;
     onsubmit: (text: string) => void;
@@ -30,7 +33,12 @@
     attachments?: string[];
     onattach?: () => void | Promise<void>;
     onremoveattachment?: (path: string) => void;
+    /** A run is streaming: the rim light travels and Send becomes Stop. */
+    working?: boolean;
+    oncancel?: () => void;
   } = $props();
+
+  const ready = $derived(value.trim().length > 0);
 
   function basename(path: string): string {
     return path.split(/[\\/]/).pop() ?? path;
@@ -38,75 +46,156 @@
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
+    if (working) {
+      oncancel();
+      return;
+    }
     const text = value.trim();
     if (!text) return;
     onsubmit(text);
     value = '';
   }
+
+  // Enter sends, Shift+Enter adds a line; IME composition is left alone.
+  function onkeydown(event: KeyboardEvent) {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    if (working) return;
+    (event.currentTarget as HTMLTextAreaElement).form?.requestSubmit();
+  }
+
+  function autosize(node: HTMLTextAreaElement) {
+    const fit = () => {
+      node.style.height = 'auto';
+      node.style.height = `${Math.min(node.scrollHeight, 220)}px`;
+    };
+    fit();
+    node.addEventListener('input', fit);
+    return () => node.removeEventListener('input', fit);
+  }
 </script>
 
-<form class="composer" onsubmit={submit}>
-  <div class="composer-body">
+<form class={['composer', { working }]} onsubmit={submit}>
+  {#if attachments.length > 0}
+    <div class="attachments" data-testid="attachment-list">
+      {#each attachments as path (path)}
+        <span class="file" data-testid="attachment-chip" title={path}>
+          <span class="file-icon"><Icon name="file" size={15} /></span>
+          <span class="file-name">{basename(path)}</span>
+          <button
+            type="button"
+            class="file-remove"
+            aria-label={`${i18n.t('remove')} ${basename(path)}`}
+            onclick={() => onremoveattachment(path)}
+          ><Icon name="close" size={13} /></button>
+        </span>
+      {/each}
+    </div>
+  {/if}
+  <textarea
+    data-testid="composer-input"
+    bind:value
+    rows="1"
+    placeholder={i18n.t('askAnything')}
+    aria-label={i18n.t('message')}
+    {onkeydown}
+    {@attach autosize}
+  ></textarea>
+  <div class="bar">
+    <button
+      data-testid="attach-button"
+      type="button"
+      class="attach"
+      aria-label={i18n.t('attach')}
+      title={i18n.t('attach')}
+      onclick={() => void onattach()}
+    ><Icon name="clip" size={17} /></button>
     <ModeSwitch {modes} {models} {modeId} {modelId} {estimate} {onselect} />
-    <textarea
-      data-testid="composer-input"
-      bind:value
-      rows="2"
-      placeholder={i18n.t('askAnything')}
-      aria-label={i18n.t('message')}
-    ></textarea>
-  </div>
-  <div class="composer-actions">
-    <button data-testid="attach-button" type="button" onclick={() => void onattach()}>{i18n.t('attach')}</button>
-    <button data-testid="send-button" type="submit">{i18n.t('send')}</button>
+    <span class="grow"></span>
+    <button
+      data-testid="send-button"
+      type="submit"
+      class={['send', { ready: ready || working }]}
+      aria-label={working ? i18n.t('stopRun') : i18n.t('send')}
+      title={working ? i18n.t('stopRun') : `${i18n.t('send')} (Enter)`}
+    ><Icon name={working ? 'stop' : 'up'} size={18} /></button>
   </div>
 </form>
-{#if attachments.length > 0}
-  <div class="attachments" data-testid="attachment-list">
-    {#each attachments as path (path)}
-      <button data-testid="attachment-chip" title={path} onclick={() => onremoveattachment(path)}>{basename(path)} ×</button>
-    {/each}
-  </div>
-{/if}
 
 <style>
   .composer {
-    display: flex;
-    align-items: flex-end;
-    gap: 10px;
-    padding: 12px;
-    border: 1px solid var(--line);
-    border-radius: 16px;
+    position: relative;
     background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-composer);
+    box-shadow: var(--shadow);
+    transition: border-color 200ms var(--ease-out);
   }
-  .composer-body { flex: 1; min-width: 0; }
+  .composer:focus-within { border-color: var(--line-strong); }
+
+  /* Signature: while Sasmita works, a violet-to-gold edge of light travels the rim. */
+  .composer::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1px;
+    background: conic-gradient(from var(--arc), transparent 0 62%, var(--violet) 80%, var(--gold) 92%, transparent 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 300ms var(--ease-out);
+    pointer-events: none;
+  }
+  .composer.working::before { opacity: 1; animation: sweep 2.4s linear infinite; }
+
   textarea {
     display: block;
     width: 100%;
     resize: none;
     border: 0;
+    outline: 0;
     background: transparent;
     color: var(--text);
     font: inherit;
-    line-height: 1.6;
-    outline: none;
+    font-size: 15.5px;
+    line-height: 1.5;
+    padding: 16px 20px 6px;
   }
-  button {
-    padding: 8px 16px;
-    border-radius: 6px;
-    background: var(--text);
-    color: var(--ground);
-    font-weight: 600;
+  textarea::placeholder { color: var(--faint); }
+
+  .bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px 10px; }
+  .grow { flex: 1; }
+
+  .attach {
+    width: 34px; height: 34px; flex: none; display: grid; place-items: center;
+    border: 1px solid var(--line-strong); border-radius: 50%; color: var(--mute);
+    transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
   }
-  button:hover { background: var(--accent); }
-  .composer-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
-  .composer-actions button[data-testid='attach-button'] {
-    padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px;
-    background: var(--surface); color: var(--mute); font-weight: 400;
+  .attach :global(svg) { transition: transform 220ms var(--ease-out); }
+  .attach:hover:not(:disabled) { background: var(--raise); color: var(--text); }
+  .attach:hover :global(svg) { transform: rotate(-12deg); }
+  .attach:active { transform: scale(0.94); }
+
+  .send {
+    width: 36px; height: 36px; flex: none; display: grid; place-items: center;
+    border-radius: 50%; background: var(--raise); color: var(--faint);
+    transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out), transform 120ms var(--ease-out);
   }
-  .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 24px -12px; }
-  .attachments button {
-    padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px;
-    background: var(--raise); color: var(--mute); font-size: 12px;
+  .send.ready { background: var(--ink-btn); color: var(--ink-btn-text); }
+  .send.ready:hover:not(:disabled) { background: var(--ink-btn); }
+  .send.ready:active { transform: scale(0.94); }
+
+  .attachments { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 12px 0; }
+  .file {
+    display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px;
+    border-radius: 12px; background: var(--raise); border: 1px solid var(--line); font-size: 13.5px;
+    animation: pop 180ms var(--ease-out);
   }
+  .file-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--violet-wash); color: var(--accent); }
+  .file-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-remove { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); }
+  .file-remove:hover:not(:disabled) { background: var(--line); color: var(--text); }
 </style>

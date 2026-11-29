@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ModelInfo } from './connections';
+  import Icon from './Icon.svelte';
   import { i18n } from './i18n.svelte';
   import { modeLabel, type Mode, type SwitchEstimate } from './modes';
 
@@ -71,6 +72,7 @@
       onclick={() => toggle('mode')}
     >
       <span class="key">{i18n.t('mode')}</span>{modeLabel(activeMode, i18n.locale)}
+      <Icon name="down" size={14} />
     </button>
     {#if open === 'mode'}
       <div class="menu" role="listbox" aria-label={i18n.t('mode')} data-testid="mode-menu">
@@ -104,6 +106,7 @@
       onclick={() => toggle('model')}
     >
       <span class="key">{i18n.t('model')}</span>{modelId || '—'}
+      <Icon name="down" size={14} />
     </button>
     {#if open === 'model'}
       <div class="menu" role="listbox" aria-label={i18n.t('model')} data-testid="model-menu">
@@ -140,35 +143,39 @@
 </div>
 
 <style>
-  .chips { position: relative; display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-  .chip-wrap { position: relative; }
+  .chips { position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .chip-wrap { position: relative; min-width: 0; }
   .chip {
-    display: inline-flex; align-items: baseline; gap: 7px; padding: 6px 10px;
-    border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
-    color: var(--text); font-size: 13px;
+    display: inline-flex; align-items: center; gap: 6px; height: 32px; max-width: 260px;
+    padding: 0 12px; border-radius: 999px; color: var(--mute); font-size: 13.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
   }
-  .chip:hover, .chip[aria-expanded='true'] { background: var(--raise); }
-  .key { color: var(--mute); }
+  .chip:hover:not(:disabled), .chip[aria-expanded='true'] { background: var(--raise); color: var(--text); }
+  .key { color: var(--faint); }
   .menu {
-    position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 3; min-width: 200px;
-    padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+    position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 20; min-width: 220px; max-height: 320px; overflow: auto;
+    padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface);
+    box-shadow: var(--shadow); transform-origin: bottom left; animation: pop 160ms var(--ease-out);
   }
   .menu button {
     display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 8px 10px; border-radius: 6px; color: var(--text); text-align: left;
+    padding: 8px 10px; border-radius: 8px; color: var(--text); font-size: 14px; text-align: left;
   }
-  .menu button:hover:not(:disabled), .menu button.active { background: var(--raise); }
-  .menu button:disabled { color: var(--mute); cursor: not-allowed; }
-  .menu small { color: var(--mute); font-size: 11px; }
+  .menu button:hover:not(:disabled) { background: var(--raise); }
+  .menu button.active { color: var(--accent); }
+  .menu button:disabled { color: var(--faint); cursor: not-allowed; }
+  .menu small { color: var(--faint); font-size: 12px; }
   .popover {
-    position: absolute; bottom: calc(100% + 6px); left: 50%; z-index: 4;
-    transform: translateX(-50%); width: max-content; max-width: 320px;
-    padding: 12px 14px; border: 1px solid var(--attn); border-radius: 10px;
-    background: var(--surface); color: var(--text);
+    position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 21;
+    width: max-content; max-width: 340px;
+    padding: 12px 14px; border: 1px solid color-mix(in oklab, var(--gold) 55%, var(--line)); border-radius: var(--r-card);
+    background: linear-gradient(var(--gold-wash), var(--gold-wash)), var(--surface); color: var(--text);
+    box-shadow: var(--shadow); animation: pop 160ms var(--ease-out);
   }
-  .popover p { margin: 0 0 10px; font-size: 13px; }
+  .popover p { margin: 0 0 10px; font-size: 13.5px; }
   .popover-actions { display: flex; justify-content: flex-end; gap: 8px; }
-  .popover-actions button { padding: 6px 10px; border-radius: 6px; background: var(--raise); color: var(--text); }
-  .popover-actions .primary { background: var(--text); color: var(--ground); font-weight: 600; }
+  .popover-actions button { height: 32px; padding: 0 12px; border-radius: var(--r-control); border-color: var(--line-strong); color: var(--text); font-size: 13.5px; }
+  .popover-actions .primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
+  .popover-actions .primary:hover:not(:disabled) { background: var(--ink-btn); }
 </style>

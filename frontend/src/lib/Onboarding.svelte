@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Mark from './Mark.svelte';
   import { onMount } from 'svelte';
   import { createConnectionIPC, type ConnectionIPC, type ConnectionResult, type ProviderKind } from './connections';
   import { i18n } from './i18n.svelte';
@@ -82,6 +83,7 @@
 <div class="backdrop" data-testid="onboarding" role="dialog" aria-modal="true" aria-label={copy.dialogLabel}>
   <section class="card">
     {#if step === 'welcome'}
+      <span class="mark"><Mark size={40} /></span>
       <h1 data-testid="welcome-title">{copy.welcomeTitle}</h1>
       <p class="lead" data-testid="welcome-body">{copy.welcomeBody}</p>
 
@@ -162,24 +164,19 @@
     background: var(--ground);
   }
   .card {
-    width: min(560px, 100%);
+    width: min(580px, 100%);
     max-height: calc(100vh - 48px);
     overflow-y: auto;
-    padding: 32px;
+    padding: 36px;
     border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--bg);
+    border-radius: 18px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    animation: rise 500ms var(--ease-out) both;
   }
-  h1 { margin: 0; font-size: 28px; line-height: 1.3; font-weight: 600; }
-  h2 {
-    margin: 24px 0 8px;
-    color: var(--mute);
-    font-family: var(--mono);
-    font-size: 12px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-  }
+  .mark { display: block; margin-bottom: 18px; }
+  h1 { margin: 0; font: 400 34px/1.15 var(--serif); letter-spacing: -0.01em; }
+  h2 { margin: 24px 0 8px; color: var(--mute); font-size: 13px; font-weight: 500; }
   .lead { margin: 12px 0 0; max-width: 62ch; color: var(--mute); }
   .note { margin: 10px 0 0; color: var(--mute); font-size: 13px; }
   .endpoints { display: grid; gap: 8px; }
@@ -192,27 +189,28 @@
     background: var(--surface);
     text-align: left;
   }
-  .endpoint:hover { border-color: var(--flow); background: var(--raise); }
+  .endpoint:hover:not(:disabled) { border-color: var(--line-strong); background: var(--raise); }
   .endpoint-name { font-weight: 600; }
   .endpoint-url { color: var(--mute); font-size: 12px; }
   .endpoint-note { color: var(--mute); font-size: 12px; }
   .actions { display: flex; align-items: center; gap: 8px; margin-top: 24px; }
-  button.primary { padding: 9px 16px; border-radius: 6px; background: var(--text); color: var(--bg); }
-  button.primary:hover { opacity: 0.88; }
+  button.primary { height: 38px; padding: 0 16px; border-radius: var(--r-control); background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
+  button.primary:hover:not(:disabled) { background: var(--ink-btn); opacity: 0.9; }
   button.primary:disabled { opacity: 0.5; cursor: default; }
-  button.quiet { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--mute); font-family: var(--mono); font-size: 12px; }
-  button.quiet:hover { background: var(--raise); color: var(--text); }
+  button.quiet { height: 38px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); color: var(--mute); font-size: 14px; }
+  button.quiet:hover:not(:disabled) { color: var(--text); }
   form { display: grid; gap: 4px; margin-top: 20px; }
   label { margin-top: 10px; color: var(--mute); font-size: 12px; }
   input, select {
     width: 100%;
-    padding: 9px 11px;
+    height: 38px;
+    padding: 0 12px;
     border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--surface);
+    border-radius: var(--r-control);
+    background: var(--ground);
     color: var(--text);
     font: inherit;
   }
-  .error, .bad { color: var(--attn); }
+  .error, .bad { color: var(--danger); }
   .ok { color: var(--ok); }
 </style>

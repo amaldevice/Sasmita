@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 /**
- * DESIGN.md: "Judul jawaban 30px/700 (mode Chat), 36–50px (mode Baca)".
- * The title is a real heading with ID/EN copy, not an eyebrow label.
+ * DESIGN.md: answer titles are set in the display serif, 30px in Chat and
+ * 36–50px in Baca. The title is a real heading with ID/EN copy, not an eyebrow.
  */
 test('answer title uses the Chat and Baca type scale', async ({ page }) => {
   await page.goto('/?fake=1&step=1');
@@ -14,7 +14,7 @@ test('answer title uses the Chat and Baca type scale', async ({ page }) => {
   await expect(title).toBeVisible();
   await expect(title).toHaveText('Jawaban');
   expect(await title.evaluate((el) => getComputedStyle(el).fontSize)).toBe('30px');
-  expect(await title.evaluate((el) => getComputedStyle(el).fontWeight)).toBe('700');
+  expect(await title.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/Gilda Display/);
 
   await page.getByTestId('view-baca').click();
   const bacaSize = parseFloat(await title.evaluate((el) => getComputedStyle(el).fontSize));

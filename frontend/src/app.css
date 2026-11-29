@@ -1,38 +1,102 @@
-/* Design tokens from DESIGN.md. Dark is the default; light reuses the same
-   token names with the light column's values. */
+/* Design tokens from DESIGN.md: the brand board's world (aubergine night, cream
+   ink, violet and gold). Dark is the default; light reuses the same token names.
+   Every neutral is tinted from the brand violet: one grey family. */
+@font-face {
+  font-family: 'Gilda Display';
+  src: url('/fonts/GildaDisplay-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
+@property --arc {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
 :root,
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --ground: #141414;
-  --bg: #1c1c1c;
-  --side: #1c1c1c;
-  --surface: #242424;
-  --raise: #2b2b2b;
-  --line: #333331;
-  --text: #ededeb;
-  --mute: #9a9994;
-  --accent: #7aa7ff;
-  --flow: #7aa7ff;
-  --attn: #f08a4b;
-  --ok: #4ade80;
-  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ground: #0e0a14;
+  --bg: #0e0a14;
+  --side: #130f1b;
+  --surface: #1a1524;
+  --raise: #251e31;
+  --line: #2c243a;
+  --line-strong: #3b3149;
+  --text: #f4ece1;
+  --mute: #a99eb6;
+  --faint: #8e849c;
+  /* Violet: data, visuals, active controls. Never the primary button. */
+  --accent: #b39bff;
+  --flow: #b39bff;
+  --violet: #8b5cf6;
+  --violet-wash: rgb(139 92 246 / 0.14);
+  /* Gold: what waits for the user (approval), and Sasmita's own signal. */
+  --attn: #f6c177;
+  --gold: #f6c177;
+  --gold-wash: rgb(246 193 119 / 0.12);
+  --ok: #7bd8a4;
+  --danger: #ff8f8f;
+  --ink-btn: #f4ece1;
+  --ink-btn-text: #160f20;
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -12px rgb(0 0 0 / 0.6);
+  --glow-a: rgb(75 45 155 / 0.55);
+  --glow-gold: rgb(246 193 119 / 0.5);
+  --dot: rgb(244 236 225 / 0.2);
+  /* The sidebar keeps its aubergine colour in both themes' dark variant. */
+  --side-ink: #ece2f0;
+  --side-mute: rgb(236 226 240 / 0.66);
+  --side-faint: rgb(236 226 240 / 0.5);
+  --side-hover: rgb(255 255 255 / 0.07);
+  --side-on: rgb(255 255 255 / 0.11);
+  --side-line: rgb(255 255 255 / 0.07);
+  --side-ground: linear-gradient(180deg, #1d1233 0%, #140d23 100%);
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --ground: #edece8;
-  --bg: #fbfbfa;
-  --side: #fbfbfa;
-  --surface: #ffffff;
-  --raise: #f1f0ec;
-  --line: #e3e1db;
-  --text: #1b1b1a;
-  --mute: #67665f;
-  --accent: #2457d6;
-  --flow: #2457d6;
-  --attn: #c2410c;
-  --ok: #15803d;
+  --ground: #f8f3ec;
+  --bg: #f8f3ec;
+  --side: #f1eae2;
+  --surface: #fffdfa;
+  --raise: #eee6ea;
+  --line: #e5dcdc;
+  --line-strong: #d6cad0;
+  --text: #1c1426;
+  --mute: #665c72;
+  --faint: #736980;
+  --accent: #6a3fd9;
+  --flow: #6a3fd9;
+  --violet: #7c4dea;
+  --violet-wash: rgb(124 77 234 / 0.1);
+  --attn: #8f5a0e;
+  --gold: #d9963a;
+  --gold-wash: rgb(217 150 58 / 0.14);
+  --ok: #1f7a4b;
+  --danger: #b42318;
+  --ink-btn: #1c1426;
+  --ink-btn-text: #fbf6ef;
+  --shadow: 0 1px 2px rgb(40 20 60 / 0.06), 0 12px 32px -14px rgb(40 20 60 / 0.22);
+  --glow-a: rgb(139 92 246 / 0.22);
+  --glow-gold: rgb(217 150 58 / 0.55);
+  --dot: rgb(75 45 155 / 0.24);
+  --side-ink: #241a33;
+  --side-mute: #5e5470;
+  --side-faint: #6f6582;
+  --side-hover: rgb(75 45 155 / 0.07);
+  --side-on: rgb(75 45 155 / 0.11);
+  --side-line: rgb(75 45 155 / 0.1);
+  --side-ground: linear-gradient(180deg, #efe7f1 0%, #ebe2ee 100%);
+}
+
+:root {
+  --serif: 'Gilda Display', 'New York', ui-serif, Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --r-control: 10px;
+  --r-card: 14px;
+  --r-composer: 24px;
 }
 
 * { box-sizing: border-box; }
@@ -40,7 +104,7 @@ html, body, #app { height: 100%; margin: 0; }
 body {
   background: var(--ground);
   color: var(--text);
-  font: 16.5px/1.6 -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  font: 15px/1.6 var(--sans);
   -webkit-font-smoothing: antialiased;
 }
 /* WebKit gives every button an opaque native bevel unless it is reset. The
@@ -52,17 +116,31 @@ button {
   color: var(--text);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
 }
 button:hover:not(:disabled) { background: var(--raise); }
-button:disabled { color: var(--mute); cursor: default; }
+button:disabled { color: var(--faint); cursor: default; }
 select { font: inherit; }
-input, textarea { color-scheme: inherit; }
+input, textarea { color-scheme: inherit; caret-color: var(--gold); }
+::selection { background: var(--violet-wash); color: var(--text); }
 .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 p, li { text-wrap: pretty; }
+h1, h2, h3 { text-wrap: balance; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); filter: blur(3px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes twinkle {
+  0%, 100% { transform: scale(0.82) rotate(0deg); opacity: 0.75; }
+  50% { transform: scale(1.08) rotate(45deg); opacity: 1; }
+}
+@keyframes sweep { to { --arc: 360deg; } }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@keyframes pop { from { opacity: 0; transform: scale(0.96) translateY(4px); } }
 
 /* Reduced motion jumps straight to the end state; no tweening at all. */
 @media (prefers-reduced-motion: reduce) {

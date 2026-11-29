@@ -18,6 +18,7 @@ npm packages installed by `npm ci`.
 | `typescript` | ^5.6.0 | Apache-2.0 |
 | `@types/node` | ^26.6.11 | MIT |
 | `@playwright/test` | ^1.56.0 | Apache-2.0 |
+| Gilda Display font (`frontend/public/fonts`) | Google Fonts | SIL Open Font License 1.1 (text in `frontend/public/fonts/OFL-GildaDisplay.txt`) |
 
 Indirect Go and npm dependencies retain their own licenses as recorded in
 `go.sum` and `package-lock.json`. This file is informational and does not

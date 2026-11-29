@@ -36,7 +36,7 @@ test('theme switches dark/light tokens and persists across reload', async ({ pag
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   const lightBackground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(lightBackground).not.toBe(darkBackground);
-  expect(lightBackground).toBe('rgb(237, 236, 232)'); // DESIGN.md --ground, light
+  expect(lightBackground).toBe('rgb(248, 243, 236)'); // DESIGN.md --ground, light
 
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
@@ -45,11 +45,14 @@ test('theme switches dark/light tokens and persists across reload', async ({ pag
 test('language switches every shell string and persists across reload', async ({ page }) => {
   await expect(page.getByTestId('nav-search')).toHaveText('Cari');
   await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', 'Tanya sesuatu…');
+  // Conversation actions live behind one menu in the header.
+  await page.getByTestId('conversation-menu').click();
   await expect(page.getByTestId('rename-button')).toHaveText('Ubah nama');
 
   await page.getByTestId('toggle-language').click();
   await expect(page.getByTestId('nav-search')).toHaveText('Search');
   await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', 'Ask anything…');
+  await page.getByTestId('conversation-menu').click();
   await expect(page.getByTestId('rename-button')).toHaveText('Rename');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 
@@ -79,6 +82,7 @@ test('search finds conversations by title and by message text', async ({ page })
   // Titles are indexed too: a rename must immediately change search hits.
   await page.getByTestId('search-result').first().click();
   await expect(page.getByTestId('thread')).toBeVisible();
+  await page.getByTestId('conversation-menu').click();
   await page.getByTestId('rename-button').click();
   await page.getByTestId('rename-input').fill('Context title check');
   await page.getByTestId('rename-save').click();
@@ -89,6 +93,7 @@ test('search finds conversations by title and by message text', async ({ page })
 });
 
 test('rename and move a conversation; no folder without a project', async ({ page }) => {
+  await page.getByTestId('conversation-menu').click();
   await expect(page.getByTestId('open-folder')).toBeVisible();
 
   await page.getByTestId('rename-button').click();
@@ -97,9 +102,12 @@ test('rename and move a conversation; no folder without a project', async ({ pag
   await expect(page.getByTestId('recent-conversation').first()).toHaveText('Renamed chat');
   await expect(page.getByRole('heading', { name: 'Renamed chat' })).toBeVisible();
 
+  await page.getByTestId('conversation-menu').click();
   await page.getByTestId('move-button').click();
   await page.getByTestId('move-select').selectOption('');
   await page.getByTestId('move-save').click();
+  await page.getByTestId('conversation-menu').click();
+  await expect(page.getByTestId('rename-button')).toBeVisible();
   await expect(page.getByTestId('open-folder')).toHaveCount(0);
 });
 
