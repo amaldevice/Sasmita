@@ -145,10 +145,10 @@ export interface PasteMediaRequest {
   data: string;
 }
 
-/** Typed attach result: an opaque media ID for images, a path for documents. */
+/** Typed attach result: an opaque media ID for media, a path for documents. */
 export interface Attachment {
   id: string;
-  kind: 'image' | 'document';
+  kind: 'image' | 'audio' | 'video' | 'document';
   mime: string;
   name: string;
   size: number;

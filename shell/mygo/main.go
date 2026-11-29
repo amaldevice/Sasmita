@@ -312,6 +312,15 @@ func setup(shell *shellService) error {
 		}
 	}
 	app.SetLimitedSupportModels(limitedModels)
+	// Configured modality capabilities win over provider metadata in the send
+	// gate. Live values are added later when ListModels is called in Settings.
+	configuredCaps := make(map[string]model.ModelCapabilities)
+	for _, infos := range configuredModels {
+		for _, info := range infos {
+			configuredCaps[info.ID] = info.Capabilities
+		}
+	}
+	app.SetConfiguredModelCapabilities(configuredCaps)
 	providerService := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{
 		Secrets: keyStore,
 		Models:  configuredModels,

@@ -10,6 +10,7 @@ import uiReplay from '../fixtures/ui-blocks.json';
 import visualReplay from '../fixtures/visual-first.json';
 import { shellService } from '../mygo';
 import { isActiveStatus, latestSeq } from './activity';
+import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
@@ -343,6 +344,12 @@ const fakeImage: Attachment = {
   id: 'media-image-1', kind: 'image', mime: 'image/png', name: 'whiteboard.png',
   size: 1024, width: 640, height: 480, previewUrl: FAKE_PREVIEW,
 };
+const fakeAudio: Attachment = {
+  id: 'media-audio-1', kind: 'audio', mime: 'audio/mpeg', name: 'voice-note.mp3', size: 2048,
+};
+const fakeVideo: Attachment = {
+  id: 'media-video-1', kind: 'video', mime: 'video/mp4', name: 'screen-recording.mp4', size: 4096,
+};
 
 function seedState(): StoredState {
   const now = new Date().toISOString();
@@ -370,6 +377,33 @@ function seedState(): StoredState {
     mediaIdsByRun: {},
     mediaById: {},
   };
+}
+
+/** Mirrors the Go send gate for seam 2. Missing metadata stays unknown. */
+function fakeSendGate(req: StartRunRequest, media: Attachment[]): void {
+  let stored: { models?: Record<string, ModelInfo[]> } = {};
+  try {
+    const raw = localStorage.getItem(CONNECTIONS_STORAGE_KEY);
+    if (raw) stored = JSON.parse(raw) as typeof stored;
+  } catch {
+    return;
+  }
+  const list = stored.models?.[req.providerId ?? ''] ?? [];
+  const model = list.find((info) => info.id === (req.modelRef || list[0]?.id));
+  if (!model) return;
+  const refused: Modality[] = [];
+  const seen = new Set<Modality>();
+  for (const item of media) {
+    if (item.kind === 'document') continue;
+    const modality = item.kind;
+    if (!seen.has(modality) && capabilityOf(model, modality) === 'unsupported') {
+      seen.add(modality);
+      refused.push(modality);
+    }
+  }
+  if (refused.length > 0) {
+    throw new Error(`media_unsupported model=${model.id} modalities=${refused.join(',')}`);
+  }
 }
 
 /**
@@ -507,6 +541,16 @@ export class FakeIPC implements IPC {
       this.state.mediaById[fakeImage.id] = fakeImage;
       this.save();
       return [fakeImage];
+    }
+    if (params.get('audio') === '1') {
+      this.state.mediaById[fakeAudio.id] = fakeAudio;
+      this.save();
+      return [fakeAudio];
+    }
+    if (params.get('video') === '1') {
+      this.state.mediaById[fakeVideo.id] = fakeVideo;
+      this.save();
+      return [fakeVideo];
     }
     return [{
       id: 'note.txt', kind: 'document', mime: 'text/plain', name: 'note.txt',
@@ -654,6 +698,7 @@ export class FakeIPC implements IPC {
 
     const mediaIds = [...(req.mediaIds ?? [])];
     const media = mediaIds.map((id) => this.state.mediaById[id]).filter((a): a is Attachment => !!a);
+    fakeSendGate(req, media); // before any run or message is stored
     detail.messages = [
       ...detail.messages,
       {
