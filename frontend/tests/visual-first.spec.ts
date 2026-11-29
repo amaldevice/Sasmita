@@ -86,6 +86,8 @@ test('artifact opens beside chat, goes full screen, and exits with Escape', asyn
 
   const panel = page.getByTestId('artifact-panel');
   await expect(panel).toHaveAttribute('data-state', 'side');
+  // The canvas tucks the sidebar into the rail while it is open.
+  await expect(page.getByTestId('sidebar')).toHaveAttribute('data-state', 'rail');
   await expect(panel.getByTestId('artifact-iframe')).toBeVisible();
 
   await page.getByTestId('artifact-fullscreen').click();
@@ -95,4 +97,5 @@ test('artifact opens beside chat, goes full screen, and exits with Escape', asyn
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   await expect(spot).toBeVisible();
+  await expect(page.getByTestId('sidebar')).toHaveAttribute('data-state', 'expanded');
 });

@@ -1,61 +1,70 @@
 # Design
 
-Hasil ticket #12 (map #1). Sumber: prototype di branch `prototype/ui-design` (`prototypes/ui`), referensi Claude, ChatGPT, Parallel Chat API, Cohere, OpenAI Playground.
+Source: the brand identity board and prototype variant D on branch `prototype/brand-redesign` (`npm run proto` there), approved in review and built into `frontend/src`. Reference quality bar: ChatGPT, Claude, Gemini and Grok desktop (icons, background, motion), kept lean.
 
 ## World
 
-**Standar kategori, dieksekusi rapi.** Aplikasi chat AI desktop yang familier (Claude/ChatGPT), dengan panel terpisah di atas latar (Cohere/Parallel) dan data dalam monospace (Playground). Kekhasan Sasmita datang dari jawaban visual-first, bukan dari kostum.
+**Aubergine night, cream ink, violet and gold.** A familiar chat workspace (labelled sidebar, thread, composer at the bottom, canvas beside the thread) whose identity comes from the brand board: the gold-to-violet S mark, a display serif for headings, a coloured sidebar, and light that answers the pointer on the home screen. Sasmita's own signal is the four-point star from the logo.
 
-## Tema
+## Theme
 
-- Default **gelap**. Terang tersedia. Token sama, nilai beda.
-- Warna punya tugas, bukan dekorasi.
+- Default **dark**. Light is available with the same token names. Every neutral is tinted from the brand violet: one grey family.
+- Colour has jobs, not decoration.
 
-| Token | Gelap | Terang | Tugas |
+| Token | Dark | Light | Job |
 |---|---|---|---|
-| `--ground` | #141414 | #EDECE8 | Latar di belakang panel |
-| `--bg` / `--side` | #1C1C1C | #FBFBFA | Panel sidebar, chat, panel artifact |
-| `--surface` | #242424 | #FFFFFF | Composer, kartu, menu |
-| `--raise` | #2B2B2B | #F1F0EC | Hover, item aktif, bubble user |
-| `--line` | #333331 | #E3E1DB | Border 1px |
-| `--text` | #EDEDEB | #1B1B1A | Teks utama, tombol primer (ink) |
-| `--mute` | #9A9994 | #67665F | Teks sekunder, label |
-| `--accent` / `--flow` | #7AA7FF | #2457D6 | Data, visual, kontrol aktif (bukan tombol primer) |
-| `--attn` | #F08A4B | #C2410C | Hal yang menunggu pengguna (approval, peringatan) |
-| `--ok` | #4ADE80 | #15803D | Selesai, artifact berjalan, cache hit |
+| `--ground` / `--bg` | #0E0A14 | #F8F3EC | Main area, thread |
+| `--side-ground` | #1D1233 → #140D23 | #EFE7F1 → #EBE2EE | Sidebar and rail (gradient) |
+| `--side` | #130F1B | #F1EAE2 | Canvas panel |
+| `--surface` | #1A1524 | #FFFDFA | Composer, cards, menus |
+| `--raise` | #251E31 | #EEE6EA | Hover, selected segment, user bubble |
+| `--line` / `--line-strong` | #2C243A / #3B3149 | #E5DCDC / #D6CAD0 | 1px borders |
+| `--text` | #F4ECE1 | #1C1426 | Body text; primary buttons use it as fill (`--ink-btn`) |
+| `--mute` / `--faint` | #A99EB6 / #8E849C | #665C72 / #736980 | Secondary text, hints |
+| `--accent` / `--flow` | #B39BFF | #6A3FD9 | Data, visuals, active controls. Never the primary button |
+| `--violet` | #8B5CF6 | #7C4DEA | Chart series, switch on, brand lines |
+| `--attn` / `--gold` | #F6C177 | #8F5A0E / #D9963A | What waits for the user (approval, pending badge), the star |
+| `--ok` | #7BD8A4 | #1F7A4B | Done, artifact running, finished elsewhere |
+| `--danger` | #FF8F8F | #B42318 | Errors only |
 
-## Tipografi
+## Type
 
-- UI dan teks: font sistem macOS (SF Pro Text / Display). Satu ukuran badan 16,5px, line-height 1,6, maks ~70ch.
-- Monospace (SF Mono) **hanya** untuk data dan ukuran: baris usage, nama tool, label section kecil berhuruf kapital ("TERBARU"). Tidak untuk tombol.
-- Judul jawaban 30px/700 (mode Chat), 36–50px (mode Baca). Hierarki lewat ukuran dan ketebalan.
+- **Display:** Gilda Display (SIL OFL 1.1, self-hosted in `frontend/public/fonts`), regular weight only. Used for the wordmark, empty-state heading (44px), answer titles (30px Chat, 42px Baca), and view titles (34px). Hierarchy in serif comes from size, never weight.
+- **UI and body:** system sans (SF Pro). Body 16px/1.7 in answers, 15px elsewhere, measure ~68ch.
+- **Mono** (SF Mono) only for data and measurements: usage line, tool names, numbers in tables, model context sizes.
+- No eyebrow labels and no uppercase section labels; section labels are sentence case ("Terbaru").
 
-## Bentuk dan layout
+## Shape and layout
 
-- Panel terpisah: gap 8px, radius 12px, border 1px. Radius kontrol 6px, kartu/menu 10px, composer 16px. Tidak ada pill di mana-mana.
-- Sidebar 272px, bisa diciutkan ke rail 64px (tombol di header, ⌘\). Default terbuka. Mode Baca otomatis memakai rail.
-- Kolom chat maks 760px; mode Baca 1040px.
-- Artifact: bar kecil (status berjalan, Format, Buka di samping). Panel samping bisa layar penuh (Esc keluar).
-- Format visual + teks: **1 kolom** (default mode Chat), **2 kolom bawah** (default mode Baca), **Kiri dan kanan**.
+- Radius scale: controls 8–10px, cards and menus 14px, composer 24px, pills (chips, user bubble 18px) fully round. Icon buttons 34px.
+- No floating panels: the sidebar sits flush left, the thread fills the rest, the canvas joins as a third column.
+- Sidebar 272px; collapses to a 64px rail with the button in its header or ⌘\. Icons sit in a fixed 48px column so only labels fade. In the rail the mark is the expand button. Baca uses the rail automatically.
+- Reading column 720px (Chat) and 1040px (Baca); the composer docks to the same width.
+- Header: title and Mode on the left; Chat/Baca switch, answer format (three icon buttons), provider, theme, language, and one ⋯ menu (rename, move, open folder) on the right.
+- Canvas: opening an artifact beside the chat tucks the sidebar into the rail and restores it on close. Full screen covers everything right of the rail; Esc steps back.
+- Answer formats: **1 column** (Chat default), **2 below** (Baca default), **side by side**.
 
-## Komponen kunci
+## Key components
 
-- Activity: satu baris terlipat ("Bekerja 5 dtk ›"), dibuka jadi timeline dengan chip nama tool.
-- Visual: label langsung di diagram (tanpa legenda kotak warna), ringkasan satu kalimat (tanpa baris angka besar), langkah bernomor hanya bila urutan bermakna.
-- Usage (opsional, setting "selalu tampilkan"): monospace, `waktu ↑ input ↓ output % cache`.
-- Empty state: judul + kalimat + 4 kartu saran 2×2.
-- Approval: kartu inline bergaris `--attn` yang berdenyut sampai ditangani (berhenti dengan `prefers-reduced-motion`); memuat aksi, sumber daya, dan dampak dalam bahasa sederhana, dengan tombol "Izinkan sekali", "Selalu izinkan di proyek ini", dan "Tolak". Badge sidebar memakai `--attn` untuk run yang menunggu, `--ok` untuk yang selesai di percakapan lain.
+- **Composer:** card with the textarea on top and a bar below: outlined paperclip button, Mode and Model chips (pills with a chevron), round Send button that fills with ink when there is text. Enter sends, Shift+Enter adds a line. Attachments show as file chips with a remove button.
+- **User message:** right-aligned bubble on `--raise`. **Answer:** no card; serif title, body text, usage on hover.
+- **Activity:** one line with the star ("Bekerja 5 dtk ›"); the star twinkles while working; opens into a timeline with mono tool chips and green or dashed markers.
+- **Visual skeleton:** star plus "Menyiapkan visual…", then shimmer blocks shaped like the coming visual.
+- **Empty state:** mark plus serif heading, one sentence, four suggestion cards in a 2×2 grid, each with an icon from its visual hint.
+- **Approval:** inline card with a gold border and gold wash that breathes until handled; shield icon, action, tool, resource and impact in plain language; buttons "Izinkan sekali" (ink), "Selalu izinkan di proyek ini" (outlined), "Tolak" (ghost). Sidebar badge: gold when a run waits, green when work finished elsewhere.
+- **Settings:** serif title, rows with a label and one control: segmented choices, a switch, or a button that names its action ("Ringkas sekarang", "Kelola").
 
-## Gerak
+## Motion
 
-- Satu momen utama: jawaban tiba bertahap (activity → skeleton → visual menggambar diri → teks mengalir).
-- Lainnya hanya umpan balik: 120–300ms, `cubic-bezier(0.16, 1, 0.3, 1)`. Loop (status berjalan, menunggu approval) berhenti bila off-screen.
-- `prefers-reduced-motion`: langsung ke keadaan akhir.
+- **Signature:** on the home screen a violet bloom trails the pointer, a gold light follows closer, a dot field lights up under it, and two brand lines (a violet arc and a gold horizon) brighten where the light passes. A sheen runs along the lines once on open. CSS and SVG only, no WebGL (the one WebGL slot belongs to artifacts); the rAF loop stops once the light settles. Home only: text being read never moves for style.
+- **While working:** a violet-to-gold edge of light travels the composer rim; Send becomes Stop.
+- **Feedback:** 120–360ms, `cubic-bezier(0.23, 1, 0.32, 1)`; blocks rise in with a small blur; menus pop from their trigger; press scales to 0.94–0.97.
+- `prefers-reduced-motion`: every animation and transition jumps to its end state, and the pointer light stays still.
 
-## Dilarang (anti-slop)
+## Avoid
 
-Baris angka besar + label kecil, legenda kotak warna, satu kata diberi aksen/garis bawah, pill di semua kontrol, string meta dengan titik tengah, eyebrow di atas judul, font default AI (Inter, Plus Jakarta Sans) dan krem + serif, gradien teks, glass dekoratif, glyph/emoji sebagai ikon.
+Big number with small label rows, colour-swatch legends, a single accented word, gradient text, decorative glass, emoji or glyphs as icons, mono as a "technical" costume, uppercase eyebrow labels, cards nested in cards, a second accent hue outside violet and gold.
 
-## Bahasa
+## Language
 
-UI dua bahasa (ID/EN). Angka mengikuti locale (0,11 / 0.11). Copy harus tahan teks yang lebih panjang.
+UI in Indonesian and English. Numbers follow the locale (0,11 / 0.11). Copy must survive longer English or Indonesian strings.

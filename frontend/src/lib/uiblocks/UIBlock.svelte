@@ -160,5 +160,5 @@
   input[type='checkbox'] { accent-color: var(--accent); }
   .visuals { display: flex; flex-direction: column; gap: 14px; }
   .note, .hint { margin: 10px 0 0; color: var(--mute); font-size: 12px; }
-  .fallback { color: var(--attn); }
+  .fallback { color: var(--danger); }
 </style>

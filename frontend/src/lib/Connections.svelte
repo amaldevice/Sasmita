@@ -206,7 +206,7 @@
   .model { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
   .model .num { display: inline-block; margin-right: 12px; color: var(--mute); font-size: 12px; }
   .result-ok { color: var(--ok); }
-  .result-bad { color: var(--attn); }
-  .form-error { margin-top: 8px; color: var(--attn); }
+  .result-bad { color: var(--danger); }
+  .form-error { margin-top: 8px; color: var(--danger); }
   .hint { margin: 4px 0 0; color: var(--mute); font-size: 12px; }
 </style>

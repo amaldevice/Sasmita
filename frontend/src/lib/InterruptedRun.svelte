@@ -20,18 +20,12 @@
 
 <style>
   .interrupted {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    margin: 0 0 20px;
-    padding: 12px 16px;
-    border: 1px solid var(--attn);
-    border-radius: 10px;
-    background: var(--raise);
-    font-size: 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    max-width: 720px; margin: 0 auto 22px; padding: 12px 16px;
+    border: 1px solid color-mix(in oklab, var(--gold) 45%, var(--line)); border-radius: var(--r-card);
+    background: var(--surface); font-size: 14px;
   }
-  span { display: block; margin-top: 4px; color: var(--mute); }
-  button { padding: 7px 14px; border: 1px solid var(--flow); border-radius: 6px; color: var(--text); }
-  button:hover { background: var(--surface); }
+  span { display: block; margin-top: 2px; color: var(--mute); }
+  button { height: 34px; padding: 0 14px; flex: none; border-radius: var(--r-control); background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
+  button:hover:not(:disabled) { background: var(--ink-btn); }
 </style>
