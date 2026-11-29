@@ -42,6 +42,6 @@ test('export is reachable in English and uses the translated menu copy', async (
   await page.getByTestId('toggle-language').click();
   await page.getByTestId('conversation-menu').click();
   await expect(page.getByTestId('export-conversation')).toHaveText('Export conversation');
-  await exportFromMenu(page);
+  await page.getByTestId('export-conversation').click();
   await expect(page.getByTestId('export-status')).toContainText('Conversation exported to');
 });

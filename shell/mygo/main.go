@@ -244,7 +244,9 @@ func setup(shell *shellService) error {
 		Artifacts: filepath.Join(filepath.Dir(dbPath), "artifacts"),
 		Media:     filepath.Join(filepath.Dir(dbPath), "media"),
 	})
-	db, err := data.Open()
+	// If this build has pending migrations, protect the current data first.
+	// A failed snapshot stops startup before any migration (#78).
+	db, err := data.OpenWithAutoSnapshot()
 	if err != nil {
 		return err
 	}

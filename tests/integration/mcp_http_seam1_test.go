@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
-	mcpmgr "github.com/amaldevice/sasmita/internal/mcp"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/tools"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"

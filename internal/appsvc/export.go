@@ -201,7 +201,7 @@ func (s *Service) copyMedia(ctx context.Context, ids map[string]bool, destDir st
 	}
 	sort.Strings(ordered)
 	for _, id := range ordered {
-		item, err := s.cfg.Media.Get(ctx, id)
+		_, err := s.cfg.Media.Get(ctx, id)
 		if err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
 				continue

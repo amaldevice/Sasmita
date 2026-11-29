@@ -100,9 +100,10 @@ func (s *Store) ListMCPServers(ctx context.Context) ([]domain.MCPServer, error) 
 
 func (s *Store) UpdateMCPServer(ctx context.Context, server *domain.MCPServer) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE mcp_servers SET enabled = ?, command = ?, args_json = ?, env_names_json = ?,
+		`UPDATE mcp_servers SET name = ?, transport = ?, secret_ref = ?, enabled = ?, command = ?, args_json = ?, env_names_json = ?,
 		 header_names_json = ?, startup_timeout_ms = ?, call_timeout_ms = ?, idle_timeout_ms = ?,
 		 concurrency = ?, permission_profile = ?, updated_at = ? WHERE id = ?`,
+		server.Name, string(server.Transport), server.SecretRef,
 		boolInt(server.Enabled), mcpEndpoint(server), encodeJSON(server.Args),
 		encodeJSON(server.EnvNames), encodeJSON(server.HeaderNames),
 		int(server.StartupTimeout/time.Millisecond), int(server.CallTimeout/time.Millisecond),

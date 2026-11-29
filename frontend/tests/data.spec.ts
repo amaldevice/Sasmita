@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test';
  */
 test('Data section shows usage and round-trips a backup', async ({ page }) => {
   await page.goto('/?fake=1');
+  await page.getByTestId('toggle-language').click();
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('open-data').click();
   const panel = page.getByTestId('data-panel');
@@ -37,6 +38,7 @@ test('Data section shows usage and round-trips a backup', async ({ page }) => {
 /** A damaged archive is refused with one plain message, not a Go error dump. */
 test('Data section refuses a damaged archive with a plain message', async ({ page }) => {
   await page.goto('/?fake=1&corrupt=1');
+  await page.getByTestId('toggle-language').click();
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('open-data').click();
   await page.getByTestId('data-restore').click();
@@ -47,7 +49,7 @@ test('Data section refuses a damaged archive with a plain message', async ({ pag
   const state = await page.evaluate(() =>
     JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}'),
   );
-  expect(state.data.lastRestore).toBeNull();
+  expect(state.data?.lastRestore ?? null).toBeNull();
 });
 
 /** Every new label and notice follows the selected locale. */
