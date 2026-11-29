@@ -15,6 +15,12 @@ Current state of Sasmita against [TAD v0.3](../SASMITA_TAD_v0.3.0.md), as of `v0
 
 Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outside this gap.
 
+### Modality capabilities and the send gate (#68, part of [#63](https://github.com/amaldevice/Sasmita/issues/63))
+
+- **Requirement:** `ModelCapabilities` distinguishes supported, unsupported and unknown for images (`Vision`), audio and video without guessing from a model name (TAD §9.1). Provider metadata (for example OpenRouter input modalities) and the JSON config (`supportsVision`, `supportsAudio`, `supportsVideo`, configured values winning) feed the profile. `StartRun` refuses media the selected model cannot read with a typed error before any provider request or stored run; the composer turns it into plain ID/EN copy with a one-click switch to capable models, while unknown support sends with a non-blocking notice. The Anthropic-compatible adapter reports audio and video unsupported.
+- **Current:** [#68](https://github.com/amaldevice/Sasmita/issues/68) adds `AudioInput`/`VideoInput` across `model.ModelCapabilities`, config, adapters, DTOs and the frontend. The send gate lives in `appsvc.start`, after media resolution and before `StartRunTx`, returning `domain.ErrUnsupportedMedia`; the composer keeps the attachment and offers `models` whose capabilities cover every refused modality. Settings lists image/audio/video support per model. The existing `LimitedSupport` flag from #88 and imported-media code from #66 are unchanged. Go seam 1: `tests/integration/send_gate_seam1_test.go`; seam 2: `frontend/tests/send-gate.spec.ts`.
+- **Done when:** supported media sends, unsupported media is refused with a working switch action and no stored run or provider request, unknown media sends with a notice, and Settings plus both locales show all three capability states.
+
 ### Analis Data (`query_table` + Pyodide)
 
 - **Requirement:** `query_table` is the first path for CSV/JSON/tabular data, returning schema, row count, aggregates, and a small sample with paging (TAD §11.6). Python is a fallback in a hidden `Untrusted` window: WebContent process + WASM, `connect-src 'none'`, files copied as bytes, no host filesystem per run, and code visible in an expandable panel (TAD §5, §20). Gate: cold start ≤3 s, idle shutdown after 10 min, timeout 60 s, input 200 MB, ~0.4–0.55 GB while pandas is loaded, no `fetch`, OOM isolation.

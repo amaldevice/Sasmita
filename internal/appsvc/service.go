@@ -99,6 +99,13 @@ type Service struct {
 
 	limitedMu      sync.RWMutex
 	limitedSupport map[string]bool
+
+	// Capabilities declared in the JSON config win over provider metadata.
+	// discovered holds values read from ListModels at settings time so the
+	// send gate can use live metadata without making a request during a run.
+	capabilityMu   sync.RWMutex
+	configuredCaps map[string]model.ModelCapabilities
+	discoveredCaps map[string]model.ModelCapabilities
 }
 
 // SetProviderResolver wires profile-based adapter resolution. The shell that
@@ -126,6 +133,46 @@ func (s *Service) isLimitedSupport(modelRef string) bool {
 	s.limitedMu.RLock()
 	defer s.limitedMu.RUnlock()
 	return s.limitedSupport[modelRef]
+}
+
+// SetConfiguredModelCapabilities seeds capabilities from the JSON config.
+// Configured values are authoritative for the send gate and in the model list.
+func (s *Service) SetConfiguredModelCapabilities(caps map[string]model.ModelCapabilities) {
+	copied := copyCapabilities(caps)
+	s.capabilityMu.Lock()
+	s.configuredCaps = copied
+	s.capabilityMu.Unlock()
+}
+
+// SetDiscoveredModelCapabilities records capabilities read from provider
+// metadata. It never overrides a configured model.
+func (s *Service) SetDiscoveredModelCapabilities(caps map[string]model.ModelCapabilities) {
+	copied := copyCapabilities(caps)
+	s.capabilityMu.Lock()
+	for id := range s.configuredCaps {
+		delete(copied, id)
+	}
+	s.discoveredCaps = copied
+	s.capabilityMu.Unlock()
+}
+
+func copyCapabilities(caps map[string]model.ModelCapabilities) map[string]model.ModelCapabilities {
+	out := make(map[string]model.ModelCapabilities, len(caps))
+	for id, cap := range caps {
+		out[id] = cap
+	}
+	return out
+}
+
+// capabilitiesFor returns the capability profile the send gate uses. A model
+// with no recorded capabilities has every modality unknown, which proceeds.
+func (s *Service) capabilitiesFor(modelRef string) model.ModelCapabilities {
+	s.capabilityMu.RLock()
+	defer s.capabilityMu.RUnlock()
+	if caps, ok := s.configuredCaps[modelRef]; ok {
+		return caps
+	}
+	return s.discoveredCaps[modelRef]
 }
 
 func New(store *repositories.Store, cfg Config) *Service {

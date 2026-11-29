@@ -11,7 +11,13 @@
   import CursorField from './lib/CursorField.svelte';
   import Connections from './lib/Connections.svelte';
   import Diagnostics from './lib/Diagnostics.svelte';
-  import { createConnectionIPC, type ModelInfo, type ProviderProfile } from './lib/connections';
+  import {
+    capabilityOf,
+    createConnectionIPC,
+    type ModelInfo,
+    type Modality,
+    type ProviderProfile,
+  } from './lib/connections';
   import EmptyState from './lib/EmptyState.svelte';
   import InterruptedRun from './lib/InterruptedRun.svelte';
   import Icon from './lib/Icon.svelte';
@@ -101,6 +107,9 @@
   let modelId = $state('');
   let providerId = $state('');
   let sendNotice = $state('');
+  // A typed send-gate refusal keeps the modalities and the models that can
+  // accept them so the composer can offer a one-click switch.
+  let sendRefusal = $state<{ modalities: Modality[]; candidates: string[] } | null>(null);
   // Reading layout is view-local: Chat opens one column, Baca two columns below.
   let format = $state<AnswerFormat>(DEFAULT_FORMATS.chat);
   let panelArtifact = $state<ArtifactRecord | null>(null);
@@ -374,6 +383,38 @@
     return i18n.t('imageUnsupported');
   }
 
+  function refusalCopy(modality: string): string {
+    if (modality === 'image') return i18n.t('mediaUnsupportedImage');
+    if (modality === 'video') return i18n.t('mediaUnsupportedVideo');
+    return i18n.t('mediaUnsupportedAudio');
+  }
+
+  // The Go send gate returns a stable code; all user-facing copy lives here.
+  function handleSendError(cause: unknown) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (!message.includes('media_unsupported')) {
+      sendNotice = message;
+      return;
+    }
+    const raw = message.match(/modalities=([a-z,]+)/)?.[1] ?? '';
+    const modalities = raw
+      .split(',')
+      .filter((m): m is Modality => m === 'image' || m === 'audio' || m === 'video');
+    const selected = models.find((model) => model.id === (modelId || 'gpt-test'));
+    const candidates = models
+      .filter((model) => model.id !== selected?.id)
+      .filter((model) => modalities.every((m) => capabilityOf(model, m) === 'supported'))
+      .map((model) => model.id);
+    sendRefusal = { modalities, candidates };
+    sendNotice = [...modalities.map(refusalCopy), i18n.t('chooseAnotherModel')].join(' ');
+  }
+
+  function switchModelTo(id: string) {
+    selectChoice('model', id);
+    sendRefusal = null;
+    sendNotice = '';
+  }
+
   async function attachFiles() {
     if (!ipc) return;
     try {
@@ -381,6 +422,7 @@
       const known = new Set(attachments.map((item) => item.id));
       attachments = [...attachments, ...picked.filter((item) => !known.has(item.id))];
       sendNotice = '';
+      sendRefusal = null;
     } catch (cause) {
       sendNotice = attachErrorNotice(cause);
     }
@@ -394,6 +436,7 @@
   async function selectProfile(id: string) {
     providerId = id;
     sendNotice = '';
+    sendRefusal = null;
     models = [];
     if (!id || !connectionIPC) return;
     models = await connectionIPC.listModels(id);
@@ -407,9 +450,19 @@
       return;
     }
     sendNotice = '';
-    const mediaIds = attachments.filter((item) => item.kind === 'image').map((item) => item.id);
+    sendRefusal = null;
+    const refs = modelId || 'gpt-test';
+    const model = models.find((item) => item.id === refs);
+    const media = attachments.filter(
+      (item): item is Attachment & { kind: Modality } => item.kind !== 'document',
+    );
+    const mediaIds = media.map((item) => item.id);
     const paths = attachments.filter((item) => item.kind === 'document').map((item) => item.path ?? item.id);
-    const media = attachments.filter((item) => item.kind === 'image');
+    // Unknown support is not a refusal: the run proceeds with a gentle notice.
+    if (media.some((item) => capabilityOf(model, item.kind) === 'unknown')) {
+      sendNotice = i18n.t('mediaUnknownNotice');
+    }
+    const before = detail.messages.length;
     const userMessage = {
       id: `local-${Date.now()}`,
       conversationId: selectedId,
@@ -420,15 +473,23 @@
     };
     detail.messages = [...detail.messages, userMessage];
     run.begin();
-    const handle = await ipc.startRun(
-      {
-        conversationId: selectedId, text, modelRef: modelId || 'gpt-test', modeId, providerId,
-        attachments: paths, mediaIds,
-      },
-      applyEvent,
-    );
-    attachments = [];
-    run.setRunId(handle.runId);
+    try {
+      const handle = await ipc.startRun(
+        {
+          conversationId: selectedId, text, modelRef: refs, modeId, providerId,
+          attachments: paths, mediaIds,
+        },
+        applyEvent,
+      );
+      attachments = [];
+      run.setRunId(handle.runId);
+    } catch (cause) {
+      // A refused send leaves no run and no optimistic user turn behind; the
+      // attachments stay so a one-click switch can retry immediately.
+      detail.messages = detail.messages.slice(0, before);
+      run.streaming = false;
+      handleSendError(cause);
+    }
   }
 
   function getUIData(ref: string, limit: number) {
@@ -710,7 +771,7 @@
               <article class="message user" data-testid="user-message" role="group" aria-label={i18n.t('you')}>
                 {#if message.media && message.media.length > 0}
                   <div class="bubble-media" data-testid="bubble-media">
-                    {#each message.media as image (image.id)}
+                    {#each message.media.filter((item) => item.kind === 'image') as image (image.id)}
                       <img
                         data-testid="bubble-image"
                         src={image.previewUrl ?? ''}
@@ -784,8 +845,26 @@
       </div>
 
       <div class="dock" data-view={readingView}>
-        {#if sendNotice}
+        {#if sendNotice && !sendRefusal}
           <p class="notice" data-testid="send-notice" role="status">{sendNotice}</p>
+        {/if}
+        {#if sendRefusal}
+          <div class="send-refusal" data-testid="send-refusal" role="alert">
+            <p>{sendNotice}</p>
+            {#if sendRefusal.candidates.length > 0}
+              <div class="switch-actions">
+                {#each sendRefusal.candidates as candidate (candidate)}
+                  <button
+                    type="button"
+                    data-testid={`switch-model-${candidate}`}
+                    onclick={() => switchModelTo(candidate)}
+                  >{i18n.t('switchModelAction')} · {candidate}</button>
+                {/each}
+              </div>
+            {:else}
+              <p>{i18n.t('noCapableModel')}</p>
+            {/if}
+          </div>
         {/if}
         <Composer
           bind:value={draft}
@@ -1031,6 +1110,12 @@
   .dock { flex: none; width: min(720px, 100% - 48px); margin: 0 auto; padding-bottom: 18px; }
   .dock[data-view='baca'] { width: min(1040px, 100% - 48px); }
   .notice { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
+  .send-refusal { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--r-card); background: var(--surface); font-size: 13.5px; }
+  .send-refusal p { margin: 0 0 8px; }
+  .send-refusal p:last-child { margin-bottom: 0; }
+  .switch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .switch-actions button { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--text); font-size: 13px; }
+  .switch-actions button:hover { background: var(--raise); }
 
   .answer-group { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 8px; }
   .answer-group[data-format='sideBySide'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }

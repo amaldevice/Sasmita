@@ -129,6 +129,37 @@ func (s *Service) providerForRun(ctx context.Context, providerID string) (model.
 	return provider, kind, nil
 }
 
+// gateMedia checks every media part against the selected model before a run is
+// stored or a provider is called. An unsupported modality refuses the send with
+// a typed error; unknown support proceeds and the UI shows a non-blocking
+// notice (ticket #68).
+func (s *Service) gateMedia(modelRef string, parts []domain.ContentPart) error {
+	caps := s.capabilitiesFor(modelRef)
+	var modalities []string
+	seen := make(map[string]bool)
+	for _, part := range parts {
+		var state model.CapabilityState
+		switch part.Type {
+		case "image":
+			state = caps.Vision
+		case "audio":
+			state = caps.AudioInput
+		case "video":
+			state = caps.VideoInput
+		default:
+			continue
+		}
+		if state == model.CapabilityUnsupported && !seen[part.Type] {
+			seen[part.Type] = true
+			modalities = append(modalities, part.Type)
+		}
+	}
+	if len(modalities) == 0 {
+		return nil
+	}
+	return &domain.UnsupportedMediaError{ModelRef: modelRef, Modalities: modalities}
+}
+
 func (s *Service) start(ctx context.Context, req domain.StartRunRequest, originalRunID string) (*RunHandle, error) {
 	if strings.TrimSpace(req.Text) == "" {
 		return nil, domain.ErrInvalidArgument
@@ -178,6 +209,11 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 			return nil, domain.ErrInvalidArgument
 		}
 		content = append(content, item.ContentPart())
+	}
+	// The send gate runs after media resolution but before anything is stored
+	// and before the first provider request (ticket #68).
+	if err := s.gateMedia(modelRef, content); err != nil {
+		return nil, err
 	}
 	// Dynamic information is a tail context note on the new user turn, never
 	// part of the static system instruction (ADR-0001). It carries only deltas
