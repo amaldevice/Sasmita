@@ -24,6 +24,9 @@ type ProviderServiceConfig struct {
 	NewAdapter AdapterFactory
 	Now        func() time.Time
 	NewID      func() string
+	// Models is an optional seed keyed by profile ID. Configured models come
+	// first in list order and override provider-reported entries with the same ID.
+	Models map[string][]model.ModelInfo
 }
 
 // ProviderService owns the provider-profile use cases from TAD §14.1. It never
@@ -157,7 +160,25 @@ func (s *ProviderService) ListModels(ctx context.Context, profileID string) ([]m
 	if !ok {
 		return nil, fmt.Errorf("provider %s cannot list models", p.Kind)
 	}
-	return lister.ListModels(ctx)
+	live, liveErr := lister.ListModels(ctx)
+	configured := s.cfg.Models[profileID]
+	if len(configured) == 0 {
+		return live, liveErr
+	}
+	if liveErr != nil {
+		return append([]model.ModelInfo(nil), configured...), nil
+	}
+	seen := make(map[string]bool, len(configured))
+	out := append([]model.ModelInfo(nil), configured...)
+	for _, info := range configured {
+		seen[info.ID] = true
+	}
+	for _, info := range live {
+		if !seen[info.ID] {
+			out = append(out, info)
+		}
+	}
+	return out, nil
 }
 
 func (s *ProviderService) probe(ctx context.Context, p *domain.ProviderProfile) error {

@@ -16,6 +16,7 @@ This is the inventory of Sasmita's current early-preview build. It describes shi
 
 - Modes available now: Chat, Riset, Penulisan. Analis Data and Coding are listed as coming later and cannot be selected.
 - Multiple provider profiles: OpenAI-compatible, Anthropic-compatible, and local endpoints. Each stores a base URL and a Keychain-backed secret reference.
+- An optional JSON config file seeds provider profiles and model lists at startup; keys stay in the Keychain via `secretRef` or `apiKeyEnv`, never in the file.
 - Test connection returns plain-language results; model capability (tools, vision, context size) is shown as known or unknown.
 - Mode and model chips in the composer. Switching past roughly 4,000 tokens warns about the re-read cost; switching providers preserves canonical history while dropping provider-specific content blocks.
 - First run offers detection of local Ollama and llama.cpp endpoints and a **Use an API** path. Detected endpoints are never presented as already tested, and four example prompts seed an empty chat.
