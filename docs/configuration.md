@@ -83,6 +83,46 @@ A local server (Ollama, llama.cpp, LM Studio) needs no key. Leave the key empty 
 
 Azure works through its v1 API path (`/openai/v1`); the older deployment paths with an `api-version` query are not supported.
 
+## MCP servers
+
+The optional `mcpServers` section seeds MCP servers at startup. It follows the same no-raw-secret rule as providers: a seeded server starts **disabled**, is never overwritten once you have edited or enabled it in Settings, and only opaque Keychain references and env/header **names** reach SQLite.
+
+```json
+{
+  "mcpServers": {
+    "remote": {
+      "name": "Remote tools",
+      "transport": "http",
+      "url": "https://mcp.example.com/mcp",
+      "tokenEnv": "REMOTE_MCP_TOKEN",
+      "headerName": "Authorization",
+      "headers": { "X-Title": "Sasmita" }
+    },
+    "local": {
+      "name": "Local tools",
+      "transport": "stdio",
+      "command": "/usr/bin/local-mcp",
+      "args": ["--stdio"],
+      "envNames": ["LOCAL_MCP_TOKEN"]
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Display name; defaults to the server ID. |
+| `transport` | `stdio` (default when a `command` is given) or `http` (Streamable HTTP; inferred when only a `url` is given). |
+| `url` | Streamable HTTP endpoint; required for `http`, and exclusive with `command`. |
+| `command`, `args` | STDIO executable and arguments; exclusive with `url`. |
+| `secretRef` | Keychain account name; defaults to `sasmita-mcp-<id>`. Only this reference is stored in SQLite. |
+| `tokenEnv` | Environment variable whose value is copied into the Keychain. For `http` it becomes the credential in `headerName`; for `stdio` it becomes an env var of the same name. |
+| `headerName` | Header carrying the `tokenEnv` value; defaults to `Authorization`. |
+| `headers` | Optional extra, non-secret request headers. Credential and transport headers are rejected because secret values belong in the Keychain, not the config file or SQLite. |
+| `envNames` | STDIO environment variable **names** whose values are copied into the Keychain. |
+
+A raw `token`, `apiKey` or `secret` field in `mcpServers` is rejected, as is a credential value inside `headers`. A server with no credential needs no `tokenEnv`/`envNames`; it connects without an auth header. See [MCP in the development status](development.md#mcp) and the next-phase spec [#63](https://github.com/amaldevice/Sasmita/issues/63).
+
 ## Putting a key in the Keychain
 
 Use the same account as `secretRef`:
