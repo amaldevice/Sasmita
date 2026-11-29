@@ -74,7 +74,7 @@ func TestBackupSnapshotSurvivesLaterMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc.SetMigrator(later)
+	svc.Migrator = later
 	restored, err := svc.Restore(archive)
 	if err != nil {
 		t.Fatalf("restore: %v", err)
