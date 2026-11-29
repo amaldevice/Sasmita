@@ -38,7 +38,12 @@ type ApprovalRequest struct {
 	ProjectID      string
 	Arguments      json.RawMessage
 	ScopeRoots     []string
-	OnPending      func(*domain.Approval) error
+	// Tool source metadata (empty for built-ins, "mcp" for MCP tools).
+	Source            string
+	Egress            string
+	PermissionProfile string
+	Risk              string
+	OnPending         func(*domain.Approval) error
 }
 
 // ApprovalResult is what the agent loop needs: proceed, skip with a denial, or
@@ -89,6 +94,8 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	decision := c.engine.Evaluate(policy.Request{
 		ToolID: req.ToolID, Arguments: req.Arguments,
 		Mode: policy.Mode(req.Mode), Scope: policy.Scope{ProjectID: req.ProjectID, Roots: req.ScopeRoots},
+		Source: req.Source, Egress: req.Egress,
+		PermissionProfile: req.PermissionProfile, Risk: req.Risk,
 	}, grant)
 	switch decision.Outcome {
 	case policy.Allow:

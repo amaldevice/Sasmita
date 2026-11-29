@@ -24,14 +24,26 @@ const (
 	RiskWrite    Risk = "write"
 )
 
+// Source identifies where a tool came from. Built-ins leave it empty; MCP
+// tools carry SourceMCP so the policy broker can gate them by origin.
+const (
+	SourceBuiltin = "builtin"
+	SourceMCP     = "mcp"
+)
+
 // Spec is the provider-neutral registration record for one tool.
 type Spec struct {
-	Name           string
-	Description    string
-	InputSchema    json.RawMessage
-	Risk           Risk
-	Timeout        time.Duration
-	MaxOutputBytes int
+	Name        string
+	Description string
+	InputSchema json.RawMessage
+	Risk        Risk
+	Timeout     time.Duration
+	// Source, Egress and PermissionProfile are discovery/policy metadata. They
+	// never enter the frozen provider tool list (ADR-0003).
+	Source            string
+	Egress            string
+	PermissionProfile string
+	MaxOutputBytes    int
 }
 
 // Tool is implemented only by built-ins in this package.

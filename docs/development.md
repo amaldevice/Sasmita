@@ -42,8 +42,8 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 ### MCP
 
 - **Requirement:** official Go MCP SDK behind `ToolRegistry` and `MCPManager` (TAD §10.3). Add/edit/remove servers, enable/disable, and test connection. STDIO and Streamable HTTP transports. Discover tools only after explicit connection; bind each tool to a permission profile and output/time limits; terminate local processes on disable or exit; apply startup/call/idle timeouts, concurrency caps, and cancellation; treat descriptions and results as data; require explicit consent before sending private data; show connection status and actionable errors; keep secrets in the OS credential store with only references in SQLite. Tables: `mcp_servers`, `mcp_tool_cache`.
-- **Current:** no MCP tables in migrations and no SDK integration. `find_tools`, `call_tool`, the dispatcher, and the policy broker are already in place, so this is a plug-in rather than a rewrite.
-- **Done when:** the add → test → enable → disable → disconnect cycle passes for both transports against fake servers; secrets are absent from SQLite; server processes terminate on disable and exit; unknown servers stay disabled.
+- **Current:** [#80](https://github.com/amaldevice/Sasmita/issues/80) ships the official Go SDK behind `internal/mcp.Manager` with STDIO lifecycle, `mcp_servers`/`mcp_tool_cache` tables and Keychain-only secrets. [#81](https://github.com/amaldevice/Sasmita/issues/81) wires cached tools into `find_tools`/`call_tool` through `RegisterDiscovery`: each tool carries a `source`/`egress` label and its server's permission profile; the policy broker gates risky calls and network egress through the existing approval card; the dispatcher and registry bound concurrency, timeouts, cancellation and output. Tool descriptions and results stay DATA, never instructions. Enabling a server mid-conversation does not refresh the frozen index until a new service is built; Streamable HTTP, MCP Apps and secrets sent to remote servers remain open. Part of next-phase spec [#63](https://github.com/amaldevice/Sasmita/issues/63). Seam 1: `tests/integration/mcp_stdio_seam1_test.go` and `tests/integration/mcp_tools_seam1_test.go`.
+- **Done when:** the add → test → enable → disable → disconnect cycle passes for both transports against fake servers; secrets are absent from SQLite; server processes terminate on disable and exit; unknown servers stay disabled; discovered tools are findable and callable under policy with consent, bounded output and cancellation.
 
 ### Custom Modes and permission scopes
 
@@ -125,9 +125,9 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 | `find_tools`/`call_tool` ≥90%, visual-first ≥90% | Defined, not measured — live harness with the 20+20 fixed prompts and thresholds exists behind `//go:build live`; marking and feature-off wiring verified with fake providers. See [S3](benchmarks/s3-tool-visual.md) and #88 |
 | Pyodide cold start ≤3 s, idle shutdown, OOM isolation | Open — Phase 4 |
 | Seatbelt allow/deny cases | Open — Phase 5 |
-| MCP add/test/enable/disable/disconnect | Open — Phase 4 |
+| MCP add/test/enable/disable/disconnect | Partial — STDIO lifecycle, policy-gated discovery/calls, consent, caps and cancellation covered by #80/#81 seam 1; Streamable HTTP and mid-conversation enable refresh open |
 | Long-form pause/resume/sections | Partial — persisted sections, token budget, pause/resume including restart covered by #86 seam tests; regenerate/rewrite/continue and versioned export shipped in #87 with immutable versions and seam tests |
-| Prompt injection, output bombs, MCP responses, GenUI XSS, cross-origin MCP App injection | Open — TAD §20; path traversal, approval binding, cancellation, and restart are already covered |
+| Prompt injection, output bombs, MCP responses, GenUI XSS, cross-origin MCP App injection | Partial — TAD §20 MCP descriptions/results and output bombs covered by #81 seam 1; path traversal, approval binding, cancellation and restart covered; document injection, GenUI XSS and cross-origin MCP App injection remain open |
 
 ## Open decisions
 

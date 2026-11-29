@@ -41,6 +41,13 @@ type Request struct {
 	Arguments json.RawMessage
 	Mode      Mode
 	Scope     Scope
+	// Metadata from the registered tool spec. Empty for built-ins; MCP tools
+	// carry the server's profile and egress label so the same broker gates
+	// tools by origin instead of trusting a model-provided description.
+	Source            string
+	Egress            string
+	PermissionProfile string
+	Risk              string
 }
 
 type Outcome string
@@ -94,6 +101,46 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 	_ = json.Unmarshal(req.Arguments, &args)
 	d := func(outcome Outcome, reason, action, resource, impact string) Decision {
 		return Decision{Outcome: outcome, Reason: reason, Action: action, Resource: resource, Impact: impact}
+	}
+
+	// MCP servers are external components and are not trusted by default, even
+	// when they run locally (TAD §6). Their tools bind to the server's profile:
+	// a read-only local tool is bounded, a write-capable server needs approval,
+	// and data leaving the app needs explicit consent. Unknown profiles deny.
+	if req.Source == "mcp" {
+		profile := strings.TrimSpace(req.PermissionProfile)
+		if profile == "" {
+			profile = "read_only"
+		}
+		egress := strings.TrimSpace(req.Egress)
+		if egress == "" {
+			egress = "local" // STDIO child process
+		}
+		consent := func(reason string) Decision {
+			decision := d(Approval, reason, "Menjalankan tool MCP", req.ToolID,
+				"Data akan dikirim ke server; berikan persetujuan hanya jika itu yang diinginkan.")
+			if hasGrant {
+				decision.Outcome, decision.Reason = Allow, "project grant covers this MCP server"
+			}
+			return decision
+		}
+		switch profile {
+		case "read_only":
+			if req.Risk == "write" {
+				return d(Deny, "server profile does not allow writes", "Menjalankan tool MCP", req.ToolID,
+					"Ditolak: server ini hanya mengizinkan pembacaan.")
+			}
+			if egress == "network" {
+				return consent("private data would leave the app to an MCP server")
+			}
+			return d(Allow, "bounded read-only MCP tool", "Menjalankan tool MCP", req.ToolID,
+				"Hanya membaca melalui server lokal; hasil dibatasi dan dianggap sebagai data.")
+		case "write", "external_write":
+			return consent("MCP server can change data or send it outside")
+		default:
+			return d(Deny, "MCP server permission profile is not recognized", "Menjalankan tool MCP", req.ToolID,
+				"Ditolak: profil izin server tidak dikenal.")
+		}
 	}
 
 	switch req.ToolID {

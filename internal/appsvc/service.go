@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,6 +82,16 @@ type Config struct {
 	// LimitedSupportModels are model IDs that failed the S3 gate (from config
 	// or provider metadata). Such a run loses meta-tools and visual-first.
 	LimitedSupportModels map[string]bool
+	// MCPTools registers discovered MCP tools into the registry before the
+	// discovery index is frozen. The shell wires this from mcp.Manager; nil
+	// keeps the built-in tool list unchanged.
+	MCPTools MCPToolRegistrar
+}
+
+// MCPToolRegistrar is the narrow capability appsvc needs from the MCP manager.
+// Keeping it an interface avoids coupling the application service to the SDK.
+type MCPToolRegistrar interface {
+	RegisterTools(registry *tools.Registry) error
 }
 
 type Service struct {
@@ -166,6 +177,13 @@ func New(store *repositories.Store, cfg Config) *Service {
 			// query_table is discovery-only: it stays out of the provider
 			// tool list and is gated by Mode in discovery and policy.
 			tools.RegisterQueryTable(registry, cfg.Tables)
+			// MCP tools join the same index as built-ins. A broken server cache
+			// must not stop the app from serving the built-in tools.
+			if cfg.MCPTools != nil {
+				if err := cfg.MCPTools.RegisterTools(registry); err != nil {
+					log.Printf("MCP tool registration: %v", err)
+				}
+			}
 			disc = discovery.New(registry, discovery.DispatcherConfig{})
 			cfg.Tools = registry.Definitions()
 		}
