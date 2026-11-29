@@ -38,8 +38,8 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 ### Long-form generation
 
 - **Requirement:** a generation task has its own ID, plan, section states, token/cost budget, and artifact IDs (TAD §12). Each section is persisted when complete; active context holds the outline, local section requirements, a continuity summary, and selected references instead of every previous paragraph. Provide pause/resume, cancel, regenerate section, rewrite selection, continue, and export. Store versions rather than overwriting approved work; clamp budgets to provider capability and safety limits; continue from partial output only through a controlled flow.
-- **Current:** no generation task workflow. The DoD item "long-form job can pause, resume, and preserve completed sections" is unchecked.
-- **Done when:** a long report interrupted mid-run restores completed sections, resumes at the next queued section, and exports a versioned artifact without overwriting approved versions.
+- **Current:** [#86](https://github.com/amaldevice/Sasmita/issues/86) ships the core workflow: `generation_tasks` + `generation_sections` (migration 018), a `context.Summary`-shaped continuity summary and `modes.EstimateSwitch` preflight, a token budget clamped to a provider-advertised context window, pause/resume/cancel, and recovery of an interrupted report through `appsvc.RecoverStaleRuns`. The report view shows outline approval, per-section state and budget. See the next-phase spec [#63](https://github.com/amaldevice/Sasmita/issues/63).
+- **Done when:** a long report interrupted mid-run restores completed sections, resumes at the next queued section, and exports a versioned artifact without overwriting approved versions. The first two are covered by Go seam 1 (`tests/integration/longform_seam1_test.go`) and Playwright (`frontend/tests/report.spec.ts`); regenerate section, rewrite selection, versioned export and the cost budget remain in [#87](https://github.com/amaldevice/Sasmita/issues/87).
 
 ### Mode Coding and Seatbelt shell
 
@@ -108,7 +108,7 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 | Pyodide cold start ≤3 s, idle shutdown, OOM isolation | Open — Phase 4 |
 | Seatbelt allow/deny cases | Open — Phase 5 |
 | MCP add/test/enable/disable/disconnect | Open — Phase 4 |
-| Long-form pause/resume/sections | Open — Phase 5 |
+| Long-form pause/resume/sections | Partial — persisted sections, token budget, pause/resume including restart covered by #86 seam tests; regenerate/rewrite/export open in #87 |
 | Prompt injection, output bombs, MCP responses, GenUI XSS, cross-origin MCP App injection | Open — TAD §20; path traversal, approval binding, cancellation, and restart are already covered |
 
 ## Open decisions

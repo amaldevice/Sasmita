@@ -16,6 +16,7 @@
   import InterruptedRun from './lib/InterruptedRun.svelte';
   import Icon from './lib/Icon.svelte';
   import Onboarding from './lib/Onboarding.svelte';
+  import Report from './lib/Report.svelte';
   import Sidebar from './lib/Sidebar.svelte';
   import Spark from './lib/Spark.svelte';
   import { i18n } from './lib/i18n.svelte';
@@ -39,6 +40,7 @@
     ApprovalDecision,
     Conversation,
     ConversationDetail,
+    GenerationTask,
     Project,
     RunEvent,
     RunRecord,
@@ -57,6 +59,9 @@
   let attachments = $state<string[]>([]);
   let run = $state(new ChatRun());
   let runs = $state<RunRecord[]>([]);
+  let generationTasks = $state<GenerationTask[]>([]);
+  let reportError = $state('');
+  let reportBusy = $state(false);
   let badges = $state<Record<string, SidebarBadge>>({});
   const seenRuns = new Set<string>();
   let badgesSeeded = false;
@@ -68,6 +73,7 @@
     if (!stale || runs.some((record) => record.originalRunId === stale.runId)) return null;
     return stale;
   });
+  let activeReport = $derived(generationTasks.length > 0 ? generationTasks[generationTasks.length - 1] : null);
 
   let showConnections = $state(false);
   let collapsed = $state(false);
@@ -167,6 +173,7 @@
     detail = await safe(() => shell.getConversation(first.id), null);
     if (detail) moveProject = detail.conversation.projectId;
     await refreshRuns();
+    await refreshReports();
     // A run that was waiting when the app closed still needs its card.
     const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
     if (pending.length > 0) {
@@ -179,6 +186,11 @@
   async function refreshRuns() {
     if (!ipc || !selectedId) return;
     runs = await ipc.listRuns(selectedId);
+  }
+
+  async function refreshReports() {
+    if (!ipc || !selectedId) return;
+    generationTasks = await safe(() => ipc.listGenerationTasks(selectedId), []);
   }
 
   // Sidebar badges reflect work that happened in another conversation. The
@@ -276,6 +288,7 @@
     renaming = false;
     moving = false;
     await refreshRuns();
+    await refreshReports();
   }
 
   async function cancel() {
@@ -292,8 +305,10 @@
       notifyOnApproval(run.approval);
       void refreshBadges();
     }
+    if (event.type.startsWith('generation.')) void refreshReports();
     if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
       void refreshBadges();
+      void refreshReports();
     }
   }
 
@@ -394,6 +409,71 @@
     if (!ipc || !selectedId) return;
     const record = await ipc.compactConversation(selectedId);
     compactionSummary = record.summary;
+  }
+
+  type ReportCreateRequest = {
+    title: string;
+    prompt: string;
+    outline: { id: string; title: string; requirements: string }[];
+    budgetTokens: number;
+  };
+
+  async function createReport(req: ReportCreateRequest) {
+    if (!ipc || !selectedId) return;
+    reportError = '';
+    try {
+      await ipc.startGeneration({
+        conversationId: selectedId,
+        title: req.title,
+        prompt: req.prompt,
+        outline: req.outline,
+        budgetTokens: req.budgetTokens,
+        modelRef: modelId || 'gpt-test',
+        providerId: providerId,
+      });
+      await refreshReports();
+    } catch (cause) {
+      reportError = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+
+  // Streaming promises stay pending until a terminal event; section events
+  // arrive through applyEvent while the buttons remain usable.
+  function draftReport(action: 'approve' | 'resume') {
+    const task = activeReport;
+    if (!ipc || !task) return;
+    reportBusy = true;
+    reportError = '';
+    const pending = action === 'approve'
+      ? ipc.approveOutline(task.id, applyEvent)
+      : ipc.resumeGeneration(task.id, applyEvent);
+    void Promise.resolve(pending)
+      .catch((cause) => { reportError = cause instanceof Error ? cause.message : String(cause); })
+      .finally(() => { reportBusy = false; void refreshReports(); });
+  }
+
+  async function pauseReport() {
+    const task = activeReport;
+    if (!ipc || !task) return;
+    reportError = '';
+    try {
+      await ipc.pauseGeneration(task.id);
+      await refreshReports();
+    } catch (cause) {
+      reportError = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+
+  async function cancelReport() {
+    const task = activeReport;
+    if (!ipc || !task) return;
+    reportError = '';
+    try {
+      await ipc.cancelGeneration(task.id);
+      await refreshReports();
+    } catch (cause) {
+      reportError = cause instanceof Error ? cause.message : String(cause);
+    }
   }
 
   async function search() {
@@ -709,6 +789,17 @@
         />
         <ArtifactLifecycle />
       </section>
+    {:else if view === 'report'}
+      <Report
+        task={activeReport}
+        busy={reportBusy}
+        error={reportError}
+        onCreate={(req) => void createReport(req)}
+        onApprove={() => draftReport('approve')}
+        onPause={() => void pauseReport()}
+        onResume={() => draftReport('resume')}
+        onCancel={() => void cancelReport()}
+      />
     {:else}
       <section class="view" data-testid="settings-view">
         <h1>{i18n.t('settings')}</h1>

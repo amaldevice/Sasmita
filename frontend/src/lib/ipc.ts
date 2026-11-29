@@ -16,9 +16,11 @@ import type {
   CompactionRecord,
   Conversation,
   ConversationDetail,
+  GenerationTask,
   Project,
   Role,
   RunEvent,
+  StartGenerationRequest,
   SearchResult,
   RunHandle,
   RunRecord,
@@ -58,6 +60,14 @@ export interface IPC {
   getUIData(ref: string, limit: number): Promise<UIData>;
   /** Persist a committed, debounced view-local state patch as an append-only event. */
   saveUIState(runId: string, blockId: string, patch: Record<string, unknown>): Promise<void>;
+  /** Long-form report workflow (TAD §12, ticket #86). */
+  startGeneration(req: StartGenerationRequest): Promise<GenerationTask>;
+  approveOutline(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle>;
+  pauseGeneration(taskId: string): Promise<void>;
+  resumeGeneration(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle>;
+  cancelGeneration(taskId: string): Promise<void>;
+  getGenerationTask(taskId: string): Promise<GenerationTask>;
+  listGenerationTasks(conversationId: string): Promise<GenerationTask[]>;
 }
 
 // The generated client is refreshed by `mygo generate`; these two bindings use
@@ -70,6 +80,29 @@ const resolveApprovalBinding = bind<[string, string, string], void>(
 );
 const compactConversationBinding = bind<[string], CompactionRecord>(
   'shellService.CompactConversation', (conversationID: string) => [conversationID],
+);
+// Generated mygo.ts is refreshed by `mygo generate`; these long-form bindings
+// are declared locally for the same typed bridge (ticket #86).
+const startGenerationBinding = bind<[StartGenerationRequest], string>(
+  'shellService.StartGeneration', (req: StartGenerationRequest) => [req],
+);
+const approveOutlineBinding = bind<[string, Channel<RunEvent>], string>(
+  'shellService.ApproveOutline', (taskID: string, events: Channel<RunEvent>) => [taskID, events],
+);
+const pauseGenerationBinding = bind<[string], void>(
+  'shellService.PauseGeneration', (taskID: string) => [taskID],
+);
+const resumeGenerationBinding = bind<[string, Channel<RunEvent>], string>(
+  'shellService.ResumeGeneration', (taskID: string, events: Channel<RunEvent>) => [taskID, events],
+);
+const cancelGenerationBinding = bind<[string], void>(
+  'shellService.CancelGeneration', (taskID: string) => [taskID],
+);
+const getGenerationTaskBinding = bind<[string], GenerationTask>(
+  'shellService.GetGenerationTask', (taskID: string) => [taskID],
+);
+const listGenerationTasksBinding = bind<[string], GenerationTask[]>(
+  'shellService.ListGenerationTasks', (conversationID: string) => [conversationID],
 );
 
 /** Uses the TypeScript client generated from the Go bindings by `mygo generate`. */
@@ -167,6 +200,39 @@ export class MyGoIPC implements IPC {
   async saveUIState(runId: string, blockId: string, patch: Record<string, unknown>): Promise<void> {
     await shellService.saveUIState(runId, blockId, patch);
   }
+
+  async startGeneration(req: StartGenerationRequest): Promise<GenerationTask> {
+    const taskId = await startGenerationBinding(req);
+    return getGenerationTaskBinding(taskId);
+  }
+
+  async approveOutline(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const events = new Channel<RunEvent>((event) => onEvent(event));
+    const runId = await approveOutlineBinding(taskId, events);
+    return { runId };
+  }
+
+  async pauseGeneration(taskId: string): Promise<void> {
+    await pauseGenerationBinding(taskId);
+  }
+
+  async resumeGeneration(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const events = new Channel<RunEvent>((event) => onEvent(event));
+    const runId = await resumeGenerationBinding(taskId, events);
+    return { runId };
+  }
+
+  async cancelGeneration(taskId: string): Promise<void> {
+    await cancelGenerationBinding(taskId);
+  }
+
+  getGenerationTask(taskId: string): Promise<GenerationTask> {
+    return getGenerationTaskBinding(taskId);
+  }
+
+  listGenerationTasks(conversationId: string): Promise<GenerationTask[]> {
+    return listGenerationTasksBinding(conversationId);
+  }
 }
 
 const STORAGE_KEY = 'sasmita.fake.v1';
@@ -186,6 +252,7 @@ interface StoredState {
   projects: Project[];
   approvals: Record<string, StoredApproval>;
   attachmentsByRun: Record<string, string[]>;
+  generations: GenerationTask[];
 }
 
 function seedState(): StoredState {
@@ -209,6 +276,7 @@ function seedState(): StoredState {
     ],
     approvals: {},
     attachmentsByRun: {},
+    generations: [],
   };
 }
 
@@ -238,11 +306,24 @@ export class FakeIPC implements IPC {
             projects: parsed.projects ?? seedState().projects,
             approvals: parsed.approvals ?? {},
             attachmentsByRun: parsed.attachmentsByRun ?? {},
+            generations: parsed.generations ?? [],
           }
         : seedState();
     } catch {
       this.state = seedState();
     }
+    // A reload is an application restart: a drafting task is paused and its
+    // unfinished section returns to queued, mirroring RecoverStaleRuns.
+    let recovered = false;
+    for (const task of this.state.generations) {
+      if (task.status !== 'drafting') continue;
+      task.status = 'paused';
+      for (const section of task.sections) {
+        if (section.state === 'drafting') section.state = 'queued';
+      }
+      recovered = true;
+    }
+    if (recovered) this.save();
   }
 
   private save(): void {
@@ -490,6 +571,183 @@ export class FakeIPC implements IPC {
     this.save();
     this.replay(resumedId, original.conversationId, onEvent);
     return { runId: resumedId };
+  }
+
+  async startGeneration(req: StartGenerationRequest): Promise<GenerationTask> {
+    const now = new Date().toISOString();
+    const outline = req.outline.map((item, i) => ({
+      id: item.id || `o${i + 1}`, title: item.title, requirements: item.requirements ?? '',
+    }));
+    const task: GenerationTask = {
+      id: `gen-${Date.now()}`,
+      conversationId: req.conversationId,
+      title: req.title || 'Report',
+      modelRef: req.modelRef ?? '',
+      providerId: req.providerId,
+      status: 'awaiting_outline',
+      outline,
+      outlineApproved: false,
+      sections: outline.map((item, i) => ({
+        id: `gen-s${i + 1}`,
+        taskId: `gen-${Date.now()}`,
+        outlineId: item.id,
+        position: i + 1,
+        title: item.title,
+        requirements: item.requirements ?? '',
+        state: 'queued',
+        content: '',
+        version: 1,
+      })),
+      budgetTokens: Math.max(1, Math.min(req.budgetTokens || 32_000, 128_000)),
+      usedTokens: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    // Keep task IDs consistent between the task and its sections.
+    for (const section of task.sections) section.taskId = task.id;
+    this.state.generations.push(task);
+    this.save();
+    return structuredClone(task);
+  }
+
+  async approveOutline(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.status !== 'awaiting_outline') throw new Error(`task ${taskId} cannot be approved`);
+    task.outlineApproved = true;
+    task.status = 'drafting';
+    return this.draftSections(task, onEvent);
+  }
+
+  async pauseGeneration(taskId: string): Promise<void> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.currentRunId) await this.cancelRun(task.currentRunId);
+    task.status = 'paused';
+    for (const section of task.sections) {
+      if (section.state === 'drafting') section.state = 'queued';
+    }
+    this.save();
+  }
+
+  async resumeGeneration(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.status !== 'paused' && task.status !== 'drafting') {
+      throw new Error(`task ${taskId} cannot be resumed`);
+    }
+    for (const section of task.sections) {
+      if (section.state === 'drafting') section.state = 'queued';
+    }
+    task.status = 'drafting';
+    return this.draftSections(task, onEvent);
+  }
+
+  async cancelGeneration(taskId: string): Promise<void> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.currentRunId) await this.cancelRun(task.currentRunId);
+    task.status = 'cancelled';
+    this.save();
+  }
+
+  async getGenerationTask(taskId: string): Promise<GenerationTask> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    return structuredClone(task);
+  }
+
+  async listGenerationTasks(conversationId: string): Promise<GenerationTask[]> {
+    return this.state.generations
+      .filter((task) => task.conversationId === conversationId)
+      .map((task) => structuredClone(task));
+  }
+
+  private reportStepMs(): number {
+    const raw = Number(new URLSearchParams(location.search).get('reportstep'));
+    return raw > 0 ? raw : 300;
+  }
+
+  private emitReportEvent(
+    runId: string,
+    snapshot: RunSnapshot,
+    event: RunEvent,
+    onEvent: (event: RunEvent) => void,
+  ): void {
+    snapshot.events.push(event);
+    onEvent(event);
+  }
+
+  /** Drafts each remaining section, committing it before moving to the next. */
+  private draftSections(task: GenerationTask, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const runId = this.newRunId();
+    const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
+    this.state.snapshots[runId] = snapshot;
+    this.state.runs.push({ runId, conversationId: task.conversationId, status: 'running', answer: '' });
+    task.currentRunId = runId;
+    task.status = 'drafting';
+    this.save();
+    const controller = { cancelled: false };
+    this.controllers.set(runId, controller);
+    this.listeners.set(runId, onEvent);
+    void (async () => {
+      for (const section of task.sections) {
+        if (controller.cancelled || task.status === 'cancelled' || task.status === 'paused') break;
+        if (section.state === 'done' || section.state === 'approved') continue;
+        section.state = 'drafting';
+        this.save();
+        this.emitReportEvent(runId, snapshot, {
+          runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.section',
+          timestamp: new Date().toISOString(),
+          payload: {
+            version: 1, taskId: task.id, runId, sectionId: section.id,
+            position: section.position, title: section.title, state: 'drafting',
+          },
+        }, onEvent);
+        await new Promise((resolve) => setTimeout(resolve, this.reportStepMs()));
+        if (controller.cancelled) break;
+        section.state = 'done';
+        section.content = `Bagian ${section.position}: ${section.title}.`;
+        section.artifactId = `report-${task.id}-s${section.position}`;
+        task.usedTokens += 100;
+        task.continuitySummary = 'compaction summary\nplan:\n- (none)';
+        task.references = [...(task.references ?? []), `${section.position}. ${section.title} (${section.artifactId})`];
+        task.artifactIds = [...(task.artifactIds ?? []), section.artifactId];
+        this.save();
+        this.emitReportEvent(runId, snapshot, {
+          runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.section',
+          timestamp: new Date().toISOString(),
+          payload: {
+            version: 1, taskId: task.id, runId, sectionId: section.id,
+            position: section.position, title: section.title, state: 'done',
+            content: section.content, artifactId: section.artifactId,
+          },
+        }, onEvent);
+        this.emitReportEvent(runId, snapshot, {
+          runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.budget',
+          timestamp: new Date().toISOString(),
+          payload: {
+            version: 1, taskId: task.id, budgetTokens: task.budgetTokens,
+            usedTokens: task.usedTokens, estimated: true,
+          },
+        }, onEvent);
+        await new Promise((resolve) => setTimeout(resolve, this.reportStepMs()));
+      }
+      if (!controller.cancelled) {
+        task.status = task.status === 'cancelled' ? 'cancelled' : 'completed';
+        snapshot.status = task.status;
+        const record = this.state.runs.find((item) => item.runId === runId);
+        if (record) record.status = snapshot.status;
+        this.emitReportEvent(runId, snapshot, {
+          runId, seq: latestSeq(snapshot.events) + 1, type: 'run.completed',
+          timestamp: new Date().toISOString(), payload: { version: 1, status: 'completed' },
+        }, onEvent);
+        this.controllers.delete(runId);
+        this.listeners.delete(runId);
+        this.save();
+      }
+    })();
+    return { runId };
   }
 
   private replay(runId: string, conversationId: string, onEvent: (event: RunEvent) => void): void {

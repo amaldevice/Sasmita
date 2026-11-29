@@ -25,6 +25,10 @@ const (
 	EventModelUsage           = "model.usage"
 	EventContextCompacted     = "context.compacted"
 	EventContextBudgetWarning = "context.budget_warning"
+	// Long-form generation events (ticket #86). They travel on the run's
+	// versioned event stream so the report view updates as sections complete.
+	EventGenerationSection = "generation.section"
+	EventGenerationBudget  = "generation.budget"
 )
 
 // CompactionPayload carries the structured summary and its kept/omitted message
@@ -38,7 +42,8 @@ type CompactionPayload struct {
 // backpressure: terminal states and approval transitions (TAD §14.3).
 func IsImportantEvent(eventType string) bool {
 	switch eventType {
-	case EventRunCompleted, EventRunFailed, EventRunCancelled, EventApprovalRequired:
+	case EventRunCompleted, EventRunFailed, EventRunCancelled, EventApprovalRequired,
+		EventGenerationSection, EventGenerationBudget:
 		return true
 	default:
 		return false
@@ -97,6 +102,32 @@ type ApprovalPayload struct {
 	Arguments  json.RawMessage `json:"arguments,omitempty"`
 	ArgsHash   string          `json:"argsHash,omitempty"`
 	PolicyHash string          `json:"policyHash,omitempty"`
+}
+
+// GenerationSectionPayload is one observable section transition in a report.
+// Content is included only on completion so a reload can render the section
+// without a second read; earlier sections are never re-sent on later turns.
+type GenerationSectionPayload struct {
+	Envelope
+	TaskID     string       `json:"taskId"`
+	RunID      string       `json:"runId"`
+	SectionID  string       `json:"sectionId"`
+	Position   int          `json:"position"`
+	Title      string       `json:"title"`
+	State      SectionState `json:"state"`
+	Content    string       `json:"content,omitempty"`
+	ArtifactID string       `json:"artifactId,omitempty"`
+}
+
+// GenerationBudgetPayload reports the enforced budget after each section.
+// Estimated is always true: these are preflight estimates, never provider usage.
+type GenerationBudgetPayload struct {
+	Envelope
+	TaskID       string `json:"taskId"`
+	BudgetTokens int64  `json:"budgetTokens"`
+	UsedTokens   int64  `json:"usedTokens"`
+	Estimated    bool   `json:"estimated"`
+	Exhausted    bool   `json:"exhausted,omitempty"`
 }
 
 // RunSnapshot is the reconnect recovery payload (TAD §14.3).
