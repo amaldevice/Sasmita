@@ -100,7 +100,7 @@ func TestRegistryCapsOutputIntoArtifact(t *testing.T) {
 
 func TestBuiltinRegistrationIncludesRiskTimeoutAndCaps(t *testing.T) {
 	r := New(Config{ArtifactsDir: t.TempDir()})
-	want := []string{"calculator", "read_project_file", "search", "write_artifact"}
+	want := []string{"calculator", "read_document", "read_project_file", "search", "write_artifact"}
 	defs := r.Definitions()
 	if len(defs) != len(want) {
 		t.Fatalf("definitions = %+v", defs)
