@@ -21,7 +21,36 @@ const (
 	RuntimeVersion = "artifact-runtime/1"
 	// Scheme is the custom MyGo scheme artifacts are served from.
 	Scheme = "artifact"
+	// MaxReviseAttempts bounds how many times one artifact may be revised in a
+	// single run before the reason is surfaced to the user (#84).
+	MaxReviseAttempts = 3
+
+	// AttemptValid and AttemptRejected mark every revise attempt (#84). Only
+	// valid attempts become runnable Versions; rejected ones stay history.
+	AttemptValid    = "valid"
+	AttemptRejected = "rejected"
 )
+
+// ValidationError reports that model-written source was rejected before any
+// version was stored. Reason is plain language, safe to return to the model as
+// a tool result and to display to the user. It never carries host internals.
+type ValidationError struct {
+	Reason string
+	Err    error
+}
+
+func (e *ValidationError) Error() string { return e.Reason }
+
+// Unwrap keeps errors.Is working for the underlying gate (for example
+// ErrSourceTooBig) while adding the user-safe reason for the revision loop.
+func (e *ValidationError) Unwrap() error { return e.Err }
+
+func reject(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &ValidationError{Reason: err.Error(), Err: err}
+}
 
 // SourceKind selects how a stored source is turned into runnable bytes.
 type SourceKind string
@@ -65,31 +94,42 @@ type Edit struct {
 // Version is immutable once written. Source is the model text, Compiled is the
 // bytes actually served (esbuild output for JSX, the HTML document for HTML).
 type Version struct {
-	Number    int       `json:"version"`
-	Ref       string    `json:"ref"`
-	Source    string    `json:"-"`
-	Compiled  string    `json:"-"`
+	Number    int        `json:"version"`
+	Ref       string     `json:"ref"`
+	Source    string     `json:"-"`
+	Compiled  string     `json:"-"`
 	Kind      SourceKind `json:"sourceKind"`
-	MIMEType  string    `json:"mimeType"`
-	SHA256    string    `json:"sha256"`
-	Size      int       `json:"sizeBytes"`
-	CreatedAt string    `json:"createdAt"`
+	MIMEType  string     `json:"mimeType"`
+	SHA256    string     `json:"sha256"`
+	Size      int        `json:"sizeBytes"`
+	CreatedAt string     `json:"createdAt"`
+}
+
+// RevisionAttempt makes every revise call observable, including ones rejected
+// by validation (#84). It is history only: no attempt ever changes a stored
+// Version, and only valid versions can be served or made current.
+type RevisionAttempt struct {
+	Number    int    `json:"version"`
+	Outcome   string `json:"outcome"`
+	Reason    string `json:"reason,omitempty"`
+	CreatedAt string `json:"createdAt"`
 }
 
 // Artifact is the stable identity of an artifact. Every change appends a new
 // Version; older versions are never modified or removed.
 type Artifact struct {
-	ID             string    `json:"id"`
-	Ref            string    `json:"ref"`
-	ProjectID      string    `json:"projectId,omitempty"`
-	URI            string    `json:"uri"`
-	SourceKind     SourceKind `json:"sourceKind"`
-	RuntimeVersion string    `json:"runtimeVersion"`
-	Manifest       Manifest  `json:"manifest"`
-	Status         Status    `json:"status"`
-	CreatedAt      string    `json:"createdAt"`
-	UpdatedAt      string    `json:"updatedAt"`
-	Versions       []Version `json:"versions"`
+	ID             string            `json:"id"`
+	Ref            string            `json:"ref"`
+	ProjectID      string            `json:"projectId,omitempty"`
+	URI            string            `json:"uri"`
+	SourceKind     SourceKind        `json:"sourceKind"`
+	RuntimeVersion string            `json:"runtimeVersion"`
+	Manifest       Manifest          `json:"manifest"`
+	Status         Status            `json:"status"`
+	CreatedAt      string            `json:"createdAt"`
+	UpdatedAt      string            `json:"updatedAt"`
+	Versions       []Version         `json:"versions"`
+	Attempts       []RevisionAttempt `json:"attempts,omitempty"`
 }
 
 // Latest returns the most recent version, or an error for an empty artifact.

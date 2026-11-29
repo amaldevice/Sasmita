@@ -190,6 +190,92 @@ func TestListModelsShowsUnknownCapabilitiesInsteadOfGuessing(t *testing.T) {
 		models[1].Capabilities.ContextWindow == nil || *models[1].Capabilities.ContextWindow != 200000 {
 		t.Fatalf("model-b capabilities = %+v", models[1].Capabilities)
 	}
+	// The Anthropic-compatible adapter has no native audio or video input; it
+	// reports both as unsupported rather than leaving the gate to guess.
+	if models[0].Capabilities.AudioInput != model.CapabilityUnsupported ||
+		models[0].Capabilities.VideoInput != model.CapabilityUnsupported ||
+		models[1].Capabilities.AudioInput != model.CapabilityUnsupported ||
+		models[1].Capabilities.VideoInput != model.CapabilityUnsupported {
+		t.Fatalf("anthropic audio/video capabilities = %+v / %+v", models[0].Capabilities, models[1].Capabilities)
+	}
+}
+
+func TestListModelsReadsLiveInputModalities(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"id":"openrouter/auto","architecture":{"input_modalities":["text","image","audio","video"]}},{"id":"text-only","architecture":{"input_modalities":["text"]}}]}`)
+	}))
+	defer srv.Close()
+
+	svc, _, _ := newProviderService(t)
+	profile, err := svc.AddProviderProfile(ctx, domain.AddProviderProfileRequest{
+		Kind: domain.ProviderOpenAICompatible, DisplayName: "OpenRouter",
+		BaseURL: srv.URL, APIKey: rawKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models, err := svc.ListModels(ctx, profile.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("models = %+v", models)
+	}
+	caps := models[0].Capabilities
+	if caps.Vision != model.CapabilitySupported || caps.AudioInput != model.CapabilitySupported || caps.VideoInput != model.CapabilitySupported {
+		t.Fatalf("live modalities = %+v, want image/audio/video supported", caps)
+	}
+	caps = models[1].Capabilities
+	if caps.Vision != model.CapabilityUnsupported || caps.AudioInput != model.CapabilityUnsupported || caps.VideoInput != model.CapabilityUnsupported {
+		t.Fatalf("text-only modalities = %+v, want all unsupported", caps)
+	}
+}
+
+func TestListModelsConfiguredAudioVideoWinOverLive(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"id":"m","architecture":{"input_modalities":["text","image","audio","video"]}}]}`)
+	}))
+	defer srv.Close()
+
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := repositories.New(db)
+	now := time.Now()
+	if err := store.CreateProviderProfile(ctx, &domain.ProviderProfile{
+		ID: "p1", Kind: domain.ProviderOpenAICompatible, DisplayName: "Configured",
+		BaseURL: srv.URL, SecretRef: "ref-1", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	secretsStore := newFakeSecrets()
+	_ = secretsStore.Put(ctx, "ref-1", "test-key")
+	configured := model.ModelInfo{ID: "m", Capabilities: model.ModelCapabilities{
+		Vision: model.CapabilityUnsupported, AudioInput: model.CapabilityUnsupported,
+		VideoInput: model.CapabilityUnsupported,
+	}}
+	svc := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{
+		Secrets: secretsStore, NewAdapter: adapters.New,
+		Models: map[string][]model.ModelInfo{"p1": {configured}},
+	})
+	got, err := svc.ListModels(ctx, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Capabilities.AudioInput != model.CapabilityUnsupported ||
+		got[0].Capabilities.VideoInput != model.CapabilityUnsupported ||
+		got[0].Capabilities.Vision != model.CapabilityUnsupported {
+		t.Fatalf("configured model did not win over live metadata: %+v", got)
+	}
 }
 
 func TestTestConnectionPlainLanguageOutcomes(t *testing.T) {

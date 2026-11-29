@@ -24,14 +24,26 @@ const (
 	RiskWrite    Risk = "write"
 )
 
+// Source identifies where a tool came from. Built-ins leave it empty; MCP
+// tools carry SourceMCP so the policy broker can gate them by origin.
+const (
+	SourceBuiltin = "builtin"
+	SourceMCP     = "mcp"
+)
+
 // Spec is the provider-neutral registration record for one tool.
 type Spec struct {
-	Name           string
-	Description    string
-	InputSchema    json.RawMessage
-	Risk           Risk
-	Timeout        time.Duration
-	MaxOutputBytes int
+	Name        string
+	Description string
+	InputSchema json.RawMessage
+	Risk        Risk
+	Timeout     time.Duration
+	// Source, Egress and PermissionProfile are discovery/policy metadata. They
+	// never enter the frozen provider tool list (ADR-0003).
+	Source            string
+	Egress            string
+	PermissionProfile string
+	MaxOutputBytes    int
 }
 
 // Tool is implemented only by built-ins in this package.
@@ -92,6 +104,13 @@ func New(cfg Config) *Registry {
 	}
 	r.artifacts.NewID = cfg.NewID
 	r.register(fileTool{roots: cfg.WorkspaceRoots, attached: cfg.AttachedFiles, readLimit: cfg.OutputCap * 4})
+	// read_document keeps each page/chunk well below the output cap so long
+	// documents page cleanly instead of becoming a single artifact summary.
+	documentMax := cfg.OutputCap / 2
+	if documentMax < 256 {
+		documentMax = 256
+	}
+	r.register(documentTool{roots: cfg.WorkspaceRoots, attached: cfg.AttachedFiles, max: documentMax})
 	r.register(searchTool{
 		roots: cfg.WorkspaceRoots, search: cfg.Search, readLimit: cfg.OutputCap / 2,
 	})

@@ -41,6 +41,9 @@ type StreamRequest struct {
 	PromptCacheKey string
 	ConversationID string
 	RunID          string
+	// Media resolves image parts of canonical history to stored bytes. It is
+	// carried with the request so adapters stay the only wire encoder.
+	Media MediaSource
 }
 
 type StreamEventKind uint8

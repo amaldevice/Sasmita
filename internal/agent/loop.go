@@ -5,12 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/cloudwego/eino/adk"
 
+	"github.com/amaldevice/sasmita/internal/artifacts"
 	ctxlayout "github.com/amaldevice/sasmita/internal/context"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
@@ -21,11 +23,22 @@ import (
 // port and tool dispatcher. Eino owns the run lifecycle; our adapters own the
 // wire bytes (ADR-0002), so schema.Message never becomes a request body.
 type loopAgent struct {
-	engine  *engine
-	req     Request
-	emit    func(domain.AgentSignal)
-	working []domain.Message
-	builder ctxlayout.Builder
+	engine         *engine
+	req            Request
+	emit           func(domain.AgentSignal)
+	working        []domain.Message
+	builder        ctxlayout.Builder
+	limitedSupport bool
+	// revisions counts rejected artifact attempts per artifact within this run.
+	// Successful revisions are immutable versions in the artifact Store; a
+	// rejected attempt never overwrites the last valid one.
+	revisions map[string]*artifactRevision
+}
+
+type artifactRevision struct {
+	attempts int
+	reason   string
+	ref      string
 }
 
 func (l *loopAgent) Name(context.Context) string { return "sasmita.agent" }
@@ -108,6 +121,71 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 	return result, fmt.Errorf("agent exceeded %d tool turns", l.engine.cfg.MaxTurns)
 }
 
+// The bounded revision loop spans provider turns, so its state lives on the
+// loop agent and is keyed by artifact rather than by tool call ID. Accepted
+// revisions are immutable versions stored by artifacts.Service; only rejected
+// attempts are counted here.
+func isArtifactTool(name string) bool {
+	switch name {
+	case "create_artifact", "edit_artifact", "rewrite_artifact":
+		return true
+	}
+	return false
+}
+
+func artifactIDFrom(call model.ToolCall) string {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(call.Input, &in) == nil {
+		return in.ID
+	}
+	return ""
+}
+
+func artifactRevisionKey(call model.ToolCall) string {
+	if call.Name == "create_artifact" {
+		return call.Name // a rejected create has no artifact ID yet
+	}
+	if id := artifactIDFrom(call); id != "" {
+		return call.Name + ":" + id
+	}
+	return call.Name
+}
+
+func (l *loopAgent) revisionFor(call model.ToolCall) *artifactRevision {
+	if l.revisions == nil {
+		l.revisions = make(map[string]*artifactRevision)
+	}
+	key := artifactRevisionKey(call)
+	rev := l.revisions[key]
+	if rev == nil {
+		rev = &artifactRevision{}
+		l.revisions[key] = rev
+	}
+	return rev
+}
+
+// artifactValidationReason keeps the loop bounded only for genuine validation
+// rejections. Infrastructure errors still take the ordinary tool-error path.
+func artifactValidationReason(err error) (string, bool) {
+	var validation *artifacts.ValidationError
+	if errors.As(err, &validation) && validation.Reason != "" {
+		return validation.Reason, true
+	}
+	var edit *artifacts.EditError
+	if errors.As(err, &edit) && edit.Reason != "" {
+		return edit.Reason, true
+	}
+	return "", false
+}
+
+// failedToolResult records a refused or failed call in the result blocks so the
+// assistant/user pairing stays intact in canonical history (GLOSSARY.md).
+func failedToolResult(blocks []json.RawMessage, callID, reason string) []json.RawMessage {
+	return append(blocks, toolResultBlock(callID, reason))
+}
+
 func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, blocks []json.RawMessage, emit func(domain.AgentSignal)) error {
 	rawByID := make(map[string]json.RawMessage, len(blocks))
 	for _, raw := range blocks {
@@ -125,6 +203,17 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// A call can still arrive from stored history even though the limited
+		// model was never offered the meta-tools. Refuse it before policy and
+		// execution so the gated feature stays off (S3 fallback).
+		if l.limitedSupport && (call.Name == "find_tools" || call.Name == "call_tool") {
+			reason := call.Name + " is not available for this model (limited support)"
+			activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: reason}
+			emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
+			assistantBlocks = append(assistantBlocks, toolUseBlock(call, rawByID[call.ID]))
+			resultBlocks = failedToolResult(resultBlocks, call.ID, "error: "+reason)
+			continue
+		}
 		// A meta-tool call is resolved to the real tool before policy, approval
 		// and execution. The assistant block stays the envelope the model sent.
 		effective := call
@@ -132,26 +221,30 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		var err error
 		if call.Name == "call_tool" && l.engine.cfg.Discovery != nil {
 			var real model.ToolCall
-			real, err = l.engine.cfg.Discovery.Resolve(call)
+			real, err = l.engine.cfg.Discovery.Resolve(ctx, call)
 			if err != nil {
 				activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: err.Error()}
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-				resultBlocks = append(resultBlocks, toolResultBlock(call.ID, "error: "+err.Error()))
+				resultBlocks = failedToolResult(resultBlocks, call.ID, "error: "+err.Error())
 				continue
 			}
 			effective, viaMeta = real, true
 			l.engine.cfg.Discovery.Note(l.req.ConversationID, real.Name)
 		}
-		risk := "unknown"
+		risk := domain.ToolRisk("unknown")
+		var source domain.ToolSource
+		var egress domain.Egress
+		var profile domain.CapabilityProfile
 		if l.engine.cfg.Tools != nil {
 			if spec, ok := l.engine.cfg.Tools.Spec(effective.Name); ok {
-				risk = string(spec.Risk)
+				risk = domain.ToolRisk(spec.Risk)
+				source, egress, profile = domain.ToolSource(spec.Source), domain.Egress(spec.Egress), domain.CapabilityProfile(spec.PermissionProfile)
 			}
 		}
 		emit(domain.AgentSignal{
 			Kind: domain.AgentToolProposed,
 			Tool: domain.ToolActivity{
-				CallID: call.ID, Name: effective.Name, Risk: risk, Input: effective.Input,
+				CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
 				Executed: false,
 			},
 		})
@@ -166,6 +259,8 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 				ConversationID: l.req.ConversationID, CallID: call.ID, ToolID: effective.Name,
 				Mode: l.req.Mode, ProjectID: l.req.ProjectID,
 				Arguments: effective.Input, ScopeRoots: l.req.ScopeRoots,
+				Source: source, Egress: egress, PermissionProfile: profile, Risk: risk,
+				AllowedToolIDs: l.req.AllowedToolIDs, EnforceToolset: l.req.EnforceToolset,
 				OnPending: func(a *domain.Approval) error {
 					emit(domain.AgentSignal{Kind: domain.AgentApprovalRequired, Approval: a})
 					return nil
@@ -180,11 +275,26 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 					reason = "tool was not approved"
 				}
 				activity := domain.ToolActivity{
-					CallID: call.ID, Name: effective.Name, Risk: risk, Input: effective.Input,
+					CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
 					Executed: false, Error: reason,
 				}
 				emit(domain.AgentSignal{Kind: domain.AgentToolDenied, Tool: activity})
-				resultBlocks = append(resultBlocks, toolResultBlock(call.ID, "denied: "+reason))
+				resultBlocks = failedToolResult(resultBlocks, call.ID, "denied: "+reason)
+				continue
+			}
+		}
+
+		// A revision loop that already hit its limit is never reopened by
+		// another model turn. The last valid version stays current.
+		if isArtifactTool(effective.Name) {
+			if rev := l.revisionFor(effective); rev.attempts >= artifacts.MaxReviseAttempts {
+				activity := domain.ToolActivity{
+					CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
+					Executed: false, Error: "artifact revision limit reached: " + rev.reason,
+				}
+				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
+				resultBlocks = failedToolResult(resultBlocks, call.ID,
+					fmt.Sprintf("artifact revision limit reached after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, rev.reason))
 				continue
 			}
 		}
@@ -197,13 +307,39 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			out, err = l.engine.cfg.Tools.Execute(ctx, call)
 		}
 		activity := domain.ToolActivity{
-			CallID: call.ID, Name: effective.Name, Risk: risk, Input: effective.Input,
+			CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
 			Executed: err == nil, DurationMS: time.Since(started).Milliseconds(),
 		}
 		if err != nil {
 			activity.Error = err.Error()
+			if reason, ok := artifactValidationReason(err); ok && isArtifactTool(effective.Name) {
+				rev := l.revisionFor(effective)
+				rev.attempts++
+				rev.reason = reason
+				if rev.ref == "" {
+					if id := artifactIDFrom(effective); id != "" {
+						rev.ref = artifacts.Scheme + "://" + id
+					}
+				}
+				activity.Error = fmt.Sprintf("%s (attempt %d of %d)", err.Error(), rev.attempts, artifacts.MaxReviseAttempts)
+				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
+				if rev.attempts >= artifacts.MaxReviseAttempts {
+					emit(domain.AgentSignal{
+						Kind: domain.AgentArtifactRejected,
+						ArtifactRejection: &domain.ArtifactRejectionSignal{
+							Ref: rev.ref, Reason: reason, Attempts: rev.attempts,
+						},
+					})
+					resultBlocks = failedToolResult(resultBlocks, call.ID,
+						fmt.Sprintf("artifact validation failed after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, reason))
+				} else {
+					resultBlocks = failedToolResult(resultBlocks, call.ID,
+						fmt.Sprintf("artifact validation failed (attempt %d of %d): %s. Revise the source and try again.", rev.attempts, artifacts.MaxReviseAttempts, reason))
+				}
+				continue
+			}
 			emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-			resultBlocks = append(resultBlocks, toolResultBlock(call.ID, "error: "+err.Error()))
+			resultBlocks = failedToolResult(resultBlocks, call.ID, "error: "+err.Error())
 			continue
 		}
 		activity.Output, activity.Summary = out.Output, out.Summary

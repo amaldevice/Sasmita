@@ -15,19 +15,28 @@ test('composer chips list Modes, mark future ones, and switch model', async ({ p
   const menu = page.getByTestId('mode-menu');
   await expect(menu).toBeVisible();
   await expect(menu.getByTestId('mode-option')).toHaveCount(5);
-  await expect(page.getByTestId('mode-option-analis-data')).toBeDisabled();
-  await expect(page.getByTestId('mode-option-analis-data')).toContainText('Segera hadir');
+  await expect(page.getByTestId('mode-option-analis-data')).toBeEnabled();
+  await expect(page.getByTestId('mode-option-analis-data')).not.toContainText('Segera hadir');
   await expect(page.getByTestId('mode-option-coding')).toBeDisabled();
 
+  // Analis Data ships with query_table (ticket #74) and is now selectable.
+  await page.getByTestId('mode-option-analis-data').click();
+  await expect(page.getByTestId('mode-chip')).toContainText('Analis Data');
+  await expect(page.getByTestId('reread-warning')).toHaveCount(0);
+
   // A short conversation must not nag: the switch applies immediately.
+  await page.getByTestId('mode-chip').click();
   await page.getByTestId('mode-option-riset').click();
   await expect(page.getByTestId('mode-chip')).toContainText('Riset');
   await expect(page.getByTestId('reread-warning')).toHaveCount(0);
 
   await page.getByTestId('model-chip').click();
   await expect(page.getByTestId('model-menu').getByTestId('model-option')).toHaveCount(2);
+  // #88: the limited-support mark follows the selected model into the chip.
+  await expect(page.getByTestId('model-option-model-b')).toContainText('Dukungan terbatas');
   await page.getByTestId('model-option-model-b').click();
   await expect(page.getByTestId('model-chip')).toContainText('model-b');
+  await expect(page.getByTestId('model-chip')).toContainText('Dukungan terbatas');
 });
 
 /**

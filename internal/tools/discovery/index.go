@@ -19,6 +19,10 @@ type hit struct {
 	InputSchema json.RawMessage `json:"inputSchema"`
 	Risk        string          `json:"risk"`
 	Score       int             `json:"score"`
+	// Source and egress are labels for the model and the UI, not instructions.
+	// Omitted for built-ins so the existing discovery result stays stable.
+	Source string `json:"source,omitempty"`
+	Egress string `json:"egress,omitempty"`
 }
 
 // Index is a small deterministic inverted index over enabled tool specs. It is
@@ -97,7 +101,8 @@ func (idx *Index) Search(query string, limit int) []hit {
 			hit: hit{
 				Name: e.spec.Name, Description: e.spec.Description,
 				InputSchema: append(json.RawMessage(nil), e.spec.InputSchema...),
-				Risk: string(e.spec.Risk), Score: score,
+				Risk:        string(e.spec.Risk), Score: score,
+				Source: e.spec.Source, Egress: e.spec.Egress,
 			},
 			score: score,
 		})

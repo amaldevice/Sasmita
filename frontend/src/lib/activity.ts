@@ -1,5 +1,5 @@
 import { i18n } from './i18n.svelte';
-import type { RunEvent, RunRecord, RunSnapshot } from './types';
+import type { RunEvent, RunRecord, RunSnapshot, ToolStep } from './types';
 
 /** TAD §8.3 states that still represent in-flight work. */
 export const ACTIVE_STATUSES = [
@@ -39,6 +39,17 @@ export function activityLabel(status: string): string {
       return i18n.t('statusPaused');
     default:
       return i18n.t('working');
+  }
+}
+
+/** The SQL a query_table step ran, shown folded in the activity timeline. */
+export function querySQL(step: ToolStep): string {
+  if (step.name !== 'query_table' || !step.input) return '';
+  try {
+    const args = JSON.parse(step.input) as { sql?: unknown };
+    return typeof args.sql === 'string' ? args.sql : '';
+  } catch {
+    return '';
   }
 }
 

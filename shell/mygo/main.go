@@ -13,24 +13,29 @@ import (
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
 	"github.com/amaldevice/sasmita/internal/artifacts"
+	"github.com/amaldevice/sasmita/internal/backup"
 	"github.com/amaldevice/sasmita/internal/configfile"
 	"github.com/amaldevice/sasmita/internal/desktop"
 	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/mcp"
+	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/model/adapters"
 	"github.com/amaldevice/sasmita/internal/model/adapters/openai"
-	"github.com/amaldevice/sasmita/internal/persistence/migrations"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
-	"github.com/amaldevice/sasmita/internal/persistence/sqlite"
 	"github.com/amaldevice/sasmita/internal/secrets"
 	"github.com/egoist/mygo"
 )
 
 type shellService struct {
-	bindings *desktop.Service
-	app      *appsvc.Service
-	live     liveReporter
-	notifier desktopNotifier
+	bindings    *desktop.Service
+	app         *appsvc.Service
+	attachments *media.Service
+	data        *backup.Service
+	mcp         *mcp.Manager
+	live        liveReporter
+	notifier    desktopNotifier
+	tray        *shellTray
 }
 
 func (s *shellService) CreateConversation(ctx context.Context, projectID, title, modeID string) (desktop.ConversationDTO, error) {
@@ -115,6 +120,10 @@ func (s *shellService) MoveConversation(ctx context.Context, conversationID, pro
 	return s.bindings.MoveConversation(ctx, conversationID, projectID)
 }
 
+func (s *shellService) DeleteConversation(ctx context.Context, conversationID string) error {
+	return s.bindings.DeleteConversation(ctx, conversationID)
+}
+
 func (s *shellService) SearchConversations(ctx context.Context, query string, limit int) ([]desktop.SearchResultDTO, error) {
 	return s.bindings.SearchConversations(ctx, query, limit)
 }
@@ -126,22 +135,18 @@ func (s *shellService) ListProjects(ctx context.Context) ([]desktop.ProjectDTO, 
 // NotifyApproval is the one-way binding used by the renderer's focus-gated
 // hook. The Go side checks frontmost state again, so a stale renderer cannot
 // produce a notification while Sasmita is in the foreground.
-func (s *shellService) NotifyApproval(_ context.Context, title, body string) error {
-	return notifyApproval(s.notifier, title, body)
+func (s *shellService) NotifyApproval(ctx context.Context, title, body string) error {
+	err := notifyApproval(s.notifier, title, body)
+	if s.tray != nil {
+		s.tray.Refresh(ctx)
+	}
+	return err
 }
 
 // CompactConversation is the user-requested compaction command; canonical
 // history is never rewritten (GLOSSARY "compaction").
 func (s *shellService) CompactConversation(ctx context.Context, conversationID string) (desktop.CompactionDTO, error) {
 	return s.bindings.CompactConversation(ctx, conversationID)
-}
-
-// PickAttachments opens the native file picker and returns absolute paths.
-// The browser never sees file handles; tools receive only these explicit roots.
-func (s *shellService) PickAttachments(ctx context.Context) ([]string, error) {
-	return mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent: mygo.CallerWindow(ctx), Title: "Attach files", Multiple: true,
-	})
 }
 
 // Diagnostics usage report. Hit-rate warnings live only in this command.
@@ -232,14 +237,25 @@ func setup(shell *shellService) error {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return err
 	}
-	db, err := sqlite.Open(dbPath)
+	// One service owns the live handle and all three data paths; backup and
+	// restore use it so a swap never leaves stale handles behind (#77).
+	data := backup.NewService(backup.Paths{
+		DB:        dbPath,
+		Artifacts: filepath.Join(filepath.Dir(dbPath), "artifacts"),
+		Media:     filepath.Join(filepath.Dir(dbPath), "media"),
+	})
+	// If this build has pending migrations, protect the current data first.
+	// A failed snapshot stops startup before any migration (#78).
+	db, err := data.OpenWithAutoSnapshot()
 	if err != nil {
 		return err
 	}
-	if err := migrations.Migrate(db); err != nil {
-		return err
-	}
 	store := repositories.New(db)
+	keyStore := secrets.NewKeychain()
+	// MCP servers are opt-in and only spawn a process once a tool is used. The
+	// manager is created before the app service so its cached tools can join
+	// the discovery index before the provider tool list is frozen.
+	mcpManager := mcp.NewManager(mcp.ManagerConfig{Store: store, Secrets: keyStore})
 	// Tier 2 artifacts: payloads live next to the DB; metadata is mirrored into
 	// it. The read-only scheme handler must be registered before any window.
 	artifactStore := artifacts.NewStore(filepath.Join(filepath.Dir(dbPath), "artifacts"))
@@ -248,6 +264,14 @@ func setup(shell *shellService) error {
 	if err := mygo.Protocol.Handle(artifacts.Scheme, artifacts.NewHandler(artifactStore)); err != nil {
 		return err
 	}
+	// Imported media lives beside the artifacts, addressed by content hash.
+	// The media:// route is read-only and serves previews by ID.
+	mediaStore := media.NewStore(filepath.Join(filepath.Dir(dbPath), "media"), store)
+	mediaService := media.NewService(mediaStore)
+	if err := mygo.Protocol.Handle(media.Scheme, media.NewHandler(mediaStore)); err != nil {
+		return err
+	}
+	shell.attachments = mediaService
 	now := time.Now()
 	// v1 has a single default Mode workspace; later tickets add project UI.
 	_ = store.CreateProject(context.Background(), &domain.Project{
@@ -266,12 +290,14 @@ func setup(shell *shellService) error {
 		modelRef = "gpt-4o-mini"
 	}
 	artifactsDir := filepath.Join(os.TempDir(), "sasmita-artifacts")
-	app := appsvc.New(store, appConfig(adapter, modelRef, artifactsDir, artifactService))
+	appCfg := appConfig(adapter, modelRef, artifactsDir, artifactService)
+	appCfg.Media = mediaStore
+	appCfg.MCPTools = mcpManager
+	app := appsvc.New(store, appCfg)
 	// Runs left active by a previous process cannot still be executing here.
 	if _, err := app.RecoverStaleRuns(context.Background()); err != nil {
 		return err
 	}
-	keyStore := secrets.NewKeychain()
 	configPath := configfile.ResolvePath(filepath.Dir(dbPath))
 	file, err := configfile.Load(configPath)
 	if err != nil {
@@ -285,6 +311,26 @@ func setup(shell *shellService) error {
 			log.Printf("config seed: %v", err)
 		}
 	}
+	// Models marked limited support by the S3 gate (via config) lose the
+	// meta-tools and visual-first instructions on every run.
+	limitedModels := make(map[string]bool)
+	for _, infos := range configuredModels {
+		for _, info := range infos {
+			if info.LimitedSupport {
+				limitedModels[info.ID] = true
+			}
+		}
+	}
+	app.SetLimitedSupportModels(limitedModels)
+	// Configured modality capabilities win over provider metadata in the send
+	// gate. Live values are added later when ListModels is called in Settings.
+	configuredCaps := make(map[string]model.ModelCapabilities)
+	for _, infos := range configuredModels {
+		for _, info := range infos {
+			configuredCaps[info.ID] = info.Capabilities
+		}
+	}
+	app.SetConfiguredModelCapabilities(configuredCaps)
 	providerService := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{
 		Secrets: keyStore,
 		Models:  configuredModels,
@@ -294,9 +340,23 @@ func setup(shell *shellService) error {
 	app.SetProviderResolver(providerService.AdapterFor)
 	bindings := desktop.NewServiceWithProviders(app, providerService)
 	bindings.SetUIDataDir(artifactsDir)
+	bindings.SetMedia(mediaService)
+	bindings.SetBackup(data)
+	// MCP servers are opt-in and only spawn a process once a tool is used.
+	// The manager is created above so its tool set can be wired into appCfg.
+	bindings.SetMCP(mcpManager)
 	shell.bindings = bindings
 	shell.app = app
+	shell.data = data
+	shell.mcp = mcpManager
 	return nil
+}
+
+// shutdownMCP terminates every local MCP process on app exit.
+func shutdownMCP(shell *shellService) {
+	if shell.mcp != nil {
+		_ = shell.mcp.Close()
+	}
 }
 
 func main() {
@@ -311,6 +371,9 @@ func main() {
 			Title: "Sasmita", URL: "/",
 			Width: 1280, Height: 860, MinWidth: 900, MinHeight: 620,
 		})
+		if err := installShellMenu(shell, win); err != nil {
+			log.Printf("Sasmita menu/tray setup failed: %v", err)
+		}
 		shell.notifier = mygoNotifier{window: win}
 		// MyGo v0.10 treats custom schemes as trusted in the main frame.
 		// NavigateEvent has no frame flag; iframe loads of artifact:// are not
@@ -325,6 +388,8 @@ func main() {
 		startWatchdog(context.Background(), win.Page(), shell.app, &shell.live)
 	})
 	if err := mygo.App.Run(); err != nil {
+		shutdownMCP(shell)
 		log.Fatal(err)
 	}
+	shutdownMCP(shell)
 }

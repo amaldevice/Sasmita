@@ -2,7 +2,95 @@ import type { UsageData } from './usage';
 
 export type Role = 'system' | 'user' | 'assistant';
 
-export type ShellView = 'chat' | 'baca' | 'search' | 'projects' | 'artifacts' | 'settings';
+export type ShellView = 'chat' | 'baca' | 'search' | 'projects' | 'artifacts' | 'report' | 'settings';
+
+/** Long-form report vocabulary (TAD §12, ticket #86). */
+export type SectionState = 'queued' | 'drafting' | 'done' | 'approved';
+
+export type GenerationStatus =
+  | 'awaiting_outline'
+  | 'drafting'
+  | 'paused'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
+
+export interface OutlineItem {
+  id: string;
+  title: string;
+  requirements?: string;
+}
+
+/** One immutable saved version of a section (TAD §12, ticket #87). */
+export interface ReportSectionVersion {
+  number: number;
+  content: string;
+  approved?: boolean;
+  createdAt?: string;
+}
+
+export interface ReportSection {
+  id: string;
+  taskId: string;
+  outlineId: string;
+  position: number;
+  title: string;
+  requirements: string;
+  state: SectionState;
+  content: string;
+  artifactId?: string;
+  version: number;
+  /** Present in fake mode so tests can inspect the immutable version history. */
+  versions?: ReportSectionVersion[];
+}
+
+export interface GenerationTask {
+  id: string;
+  conversationId: string;
+  title: string;
+  modelRef: string;
+  providerId?: string;
+  status: GenerationStatus;
+  outline: OutlineItem[];
+  outlineApproved: boolean;
+  sections: ReportSection[];
+  budgetTokens: number;
+  usedTokens: number;
+  continuitySummary?: string;
+  references?: string[];
+  artifactIds?: string[];
+  currentRunId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface StartGenerationRequest {
+  conversationId: string;
+  title: string;
+  prompt?: string;
+  outline: OutlineItem[];
+  budgetTokens: number;
+  modelRef?: string;
+  modeId?: string;
+  providerId?: string;
+}
+
+export interface ReportExport {
+  artifactId: string;
+  ref: string;
+  uri: string;
+  version: number;
+  sha256?: string;
+}
+
+/** Result of exporting a conversation to a folder chosen in the shell. */
+export interface ConversationExport {
+  conversationId: string;
+  path: string;
+  markdownPath: string;
+  mediaCount: number;
+  artifactCount: number;
+}
 
 export interface Conversation {
   id: string;
@@ -55,12 +143,41 @@ export interface UIData {
   truncated: boolean;
 }
 
+/**
+ * Bounded byte payload for a pasted or dropped image. Data is base64 so it
+ * crosses the JSON IPC bridge safely; the Go side writes it to a temp file
+ * and imports through the same media store path as the native picker.
+ */
+export interface PasteMediaRequest {
+  conversationId: string;
+  name: string;
+  data: string;
+}
+
+/** Typed attach result: an opaque media ID for media, a path for documents. */
+export interface Attachment {
+  id: string;
+  kind: 'image' | 'audio' | 'video' | 'document';
+  mime: string;
+  name: string;
+  size: number;
+  width?: number;
+  height?: number;
+  /** Container-reported duration in seconds, for audio and video. */
+  durationSeconds?: number;
+  /** App-owned read-only media route; never full-size base64. */
+  previewUrl?: string;
+  path?: string;
+}
+
 export interface Message {
   id: string;
   conversationId: string;
   role: Role;
   text: string;
   blocks?: UIBlock[];
+  /** Image descriptors derived from canonical image parts (ticket #66). */
+  media?: Attachment[];
   createdAt: string;
   /** Attached when the answer's run recorded usage; absent otherwise. */
   usage?: UsageData;
@@ -93,6 +210,7 @@ export interface StartRunRequest {
   modeId: string;
   providerId?: string;
   attachments?: string[];
+  mediaIds?: string[];
 }
 
 // Mirrors domain.RunEvent in internal/domain/events.go. Tags are fixed by TAD §14.2.
@@ -130,6 +248,8 @@ export interface ToolStep {
   name: string;
   phase: 'proposed' | 'executed' | 'artifact' | 'failed' | 'denied';
   risk?: string;
+  /** Exact tool arguments as JSON; query_table's SQL is read from here. */
+  input?: string;
   output?: string;
   summary?: string;
   artifactRef?: string;
@@ -178,4 +298,35 @@ export interface RunRecord {
   status: RunStatus | string;
   answer: string;
   originalRunId?: string;
+}
+
+/** Settings › Data: bytes held by each part of the app data directory (#77). */
+export interface DataUsage {
+  historyBytes: number;
+  artifactsBytes: number;
+  mediaBytes: number;
+  totalBytes: number;
+}
+
+export interface DataCounts {
+  conversations: number;
+  approvals: number;
+  artifacts: number;
+  media: number;
+}
+
+/** Mirrors desktop.BackupResultDTO; no archive bytes ever cross IPC. */
+export interface BackupResult {
+  path: string;
+  bytes: number;
+  schemaVersion: number;
+  counts: DataCounts;
+}
+
+/** Mirrors desktop.RestoreResultDTO; reload tells the renderer to refresh. */
+export interface RestoreResult {
+  path: string;
+  schemaVersion: number;
+  counts: DataCounts;
+  reload: boolean;
 }

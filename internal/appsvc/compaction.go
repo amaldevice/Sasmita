@@ -55,17 +55,40 @@ func (s *Service) activeContext(ctx context.Context, conversationID, modeID stri
 	if record != nil {
 		canonical = ctxlayout.Apply(*record, canonical)
 	}
-	mode, err := modes.Select(modeID)
+	mode, err := s.selectMode(ctx, modeID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return canonical, modes.ActiveHistory(canonical, mode, kind), nil
+	return canonical, modes.ActiveHistory(canonical, mode, kind, mediaAcceptance(kind)), nil
+}
+
+// mediaAcceptance derives the media kinds a target wire format can carry. An
+// undeclared provider keeps every part (pre-switch behaviour); both known
+// adapters carry images (#66, #67). A target that declares another kind cannot
+// accept media, so the active context stands in with a one-line note.
+func mediaAcceptance(kind domain.ProviderKind) modes.MediaAcceptance {
+	switch kind {
+	case "":
+		return nil
+	case domain.ProviderOpenAICompatible:
+		// The OpenAI-compatible wire format carries all three native media
+		// kinds (#66 input_audio #71, video_url #72). The send gate already
+		// rejected modalities the selected model cannot accept.
+		return func(mediaKind string) bool {
+			return mediaKind == "image" || mediaKind == "audio" || mediaKind == "video"
+		}
+	case domain.ProviderAnthropicCompatible:
+		// Anthropic-compatible models accept images only (#67, #68).
+		return func(mediaKind string) bool { return mediaKind == "image" }
+	default:
+		return func(string) bool { return false }
+	}
 }
 
 // systemMessages are the Mode instructions that precede canonical history in
 // the cached request. The summary call must include them to hit the cache.
-func (s *Service) systemMessages(modeID string) []domain.Message {
-	mode, err := modes.Select(modeID)
+func (s *Service) systemMessages(ctx context.Context, modeID string) []domain.Message {
+	mode, err := s.selectMode(ctx, modeID)
 	if err != nil || mode.Instructions == "" {
 		return nil
 	}
@@ -79,7 +102,7 @@ func (s *Service) compact(ctx context.Context, conversationID, modelRef, runID, 
 	}
 	compactor := s.compactor
 	compactor.Provider = provider
-	compactor.SystemMessages = s.systemMessages(modeID)
+	compactor.SystemMessages = s.systemMessages(ctx, modeID)
 	record, _, err := compactor.Compact(ctx, conversationID, modelRef, runID, canonical)
 	if err != nil {
 		return nil, err

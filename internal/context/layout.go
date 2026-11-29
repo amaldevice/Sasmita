@@ -8,14 +8,18 @@ import (
 	"encoding/json"
 
 	"github.com/amaldevice/sasmita/internal/domain"
-	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/model"
+	"github.com/amaldevice/sasmita/internal/modes"
 )
 
-// StaticSystemPrompt contains no per-request state: no date, cwd, git state or
-// workspace details. Dynamic information is a tail context note on a user turn
+// BasicSystemPrompt is the instruction shared by every model. StaticSystemPrompt
+// adds the visual-first instruction for models that pass the S3 gate.
+// Neither contains per-request state: no date, cwd, git state or workspace
+// details. Dynamic information is a tail context note on a user turn
 // (ADR-0001, GLOSSARY "context note").
-const StaticSystemPrompt = "You are Sasmita. Answer clearly and concisely. " + modes.VisualFirstInstructions
+const BasicSystemPrompt = "You are Sasmita. Answer clearly and concisely."
+
+const StaticSystemPrompt = BasicSystemPrompt + " " + modes.VisualFirstInstructions
 
 // SessionKey pins provider cache routing to a stable hash of the conversation
 // ID rather than a per-run or per-step value (research/prompt-caching.md #7).
@@ -28,6 +32,12 @@ func SessionKey(conversationID string) string {
 // construction, so later tool discovery cannot change serialized request bytes.
 type Builder struct {
 	Tools []model.ToolDefinition
+	// Media resolves canonical image parts to stored bytes when an adapter
+	// encodes the request. It is nil for text-only commands.
+	Media model.MediaSource
+	// SystemPrompt overrides StaticSystemPrompt. A model marked limited
+	// support uses BasicSystemPrompt so it is not told to answer visually.
+	SystemPrompt string
 }
 
 // Build returns the append-only request layout
@@ -35,12 +45,16 @@ type Builder struct {
 // Stored raw content blocks are copied verbatim so provider-specific shapes
 // (thinking, signatures, tool_use) survive reload unchanged.
 func (b Builder) Build(conversationID, modelRef, runID string, history []domain.Message) model.StreamRequest {
-	messages := []model.Message{{Role: "system", Content: StaticSystemPrompt}}
+	systemPrompt := b.SystemPrompt
+	if systemPrompt == "" {
+		systemPrompt = StaticSystemPrompt
+	}
+	messages := []model.Message{{Role: "system", Content: systemPrompt}}
 	for _, m := range history {
 		out := model.Message{Role: string(m.Role)}
 		rawParts := 0
 		for _, p := range m.Content {
-			if len(p.Raw) > 0 {
+			if len(p.Raw) > 0 || p.Type == "image" || p.Type == "audio" || p.Type == "video" {
 				rawParts++
 			}
 		}
@@ -50,6 +64,18 @@ func (b Builder) Build(conversationID, modelRef, runID string, history []domain.
 			for _, p := range m.Content {
 				if len(p.Raw) > 0 {
 					out.Blocks = append(out.Blocks, append(json.RawMessage(nil), p.Raw...))
+					continue
+				}
+				if p.Type == "image" || p.Type == "audio" || p.Type == "video" {
+					// A neutral media reference: the adapter resolves the stored
+					// bytes and writes the provider's wire shape.
+					block, _ := model.MarshalDeterministic(struct {
+						Type    string `json:"type"`
+						MediaID string `json:"mediaId"`
+						Mime    string `json:"mime"`
+						Name    string `json:"name"`
+					}{Type: p.Type, MediaID: p.MediaID, Mime: p.MIME, Name: p.Name})
+					out.Blocks = append(out.Blocks, block)
 					continue
 				}
 				block, _ := model.MarshalDeterministic(struct {
@@ -68,5 +94,6 @@ func (b Builder) Build(conversationID, modelRef, runID string, history []domain.
 		PromptCacheKey: SessionKey(conversationID),
 		ConversationID: conversationID,
 		RunID:          runID,
+		Media:          b.Media,
 	}
 }

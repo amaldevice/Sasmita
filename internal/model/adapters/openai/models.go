@@ -39,12 +39,16 @@ func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
 	}
 	var payload struct {
 		Data []struct {
-			ID             string `json:"id"`
-			ContextWindow  *int64 `json:"context_window"`
-			ContextLength  *int64 `json:"context_length"`
-			SupportsTools  *bool  `json:"supports_tools"`
-			SupportsVision *bool  `json:"supports_vision"`
-			Vision         *bool  `json:"vision"`
+			ID              string   `json:"id"`
+			ContextWindow   *int64   `json:"context_window"`
+			ContextLength   *int64   `json:"context_length"`
+			SupportsTools   *bool    `json:"supports_tools"`
+			SupportsVision  *bool    `json:"supports_vision"`
+			Vision          *bool    `json:"vision"`
+			InputModalities []string `json:"input_modalities"`
+			Architecture    struct {
+				InputModalities []string `json:"input_modalities"`
+			} `json:"architecture"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
@@ -60,14 +64,39 @@ func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
 		if vision == nil {
 			vision = m.Vision
 		}
+		modalities := m.InputModalities
+		if modalities == nil {
+			modalities = m.Architecture.InputModalities
+		}
 		out = append(out, model.ModelInfo{
 			ID: m.ID,
 			Capabilities: model.ModelCapabilities{
 				Tools:         model.BoolCapability(m.SupportsTools),
-				Vision:        model.BoolCapability(vision),
+				Vision:        inputCapability(vision, modalities, "image"),
+				AudioInput:    inputCapability(nil, modalities, "audio"),
+				VideoInput:    inputCapability(nil, modalities, "video"),
 				ContextWindow: window,
 			},
 		})
 	}
 	return out, nil
+}
+
+// inputCapability turns provider-reported input modalities into a capability
+// state. An explicit boolean wins; otherwise a reported list is authoritative
+// (absence from it means unsupported) and an absent list stays unknown. No
+// value is guessed from a model name (TAD §9.1).
+func inputCapability(explicit *bool, modalities []string, kind string) model.CapabilityState {
+	if explicit != nil {
+		return model.BoolCapability(explicit)
+	}
+	if modalities == nil {
+		return model.CapabilityUnknown
+	}
+	for _, m := range modalities {
+		if strings.EqualFold(m, kind) {
+			return model.CapabilitySupported
+		}
+	}
+	return model.CapabilityUnsupported
 }

@@ -1,0 +1,673 @@
+// Package backup writes one self-contained archive of the app's data and
+// restores it into a fresh directory. SQLite is copied with VACUUM INTO so the
+// snapshot is consistent without stopping a run; artifact and media bytes live
+// beside the database and are packed with a checksummed manifest (TAD §13).
+package backup
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/amaldevice/sasmita/internal/persistence/migrations"
+	"github.com/amaldevice/sasmita/internal/persistence/sqlite"
+)
+
+const (
+	// Format is the archive contract. Restore refuses any other format.
+	Format = "sasmita-backup/1"
+	// ManifestName, DBName, ArtifactsName and MediaName are archive-relative
+	// names. Nothing outside these four entries is written to an archive.
+	ManifestName  = "manifest.json"
+	DBName        = "sasmita.db"
+	ArtifactsName = "artifacts"
+	MediaName     = "media"
+
+	// maxArchiveBytes bounds decompression so a damaged archive cannot exhaust
+	// the machine (TAD §20 output bombs).
+	maxArchiveBytes = 8 << 30
+)
+
+// BuildVersion is overridden at link time with -X. It records which app build
+// wrote an archive, not whether an older build can still restore it.
+var BuildVersion = "dev"
+
+// ErrInvalidArchive is the plain failure returned for a damaged, foreign or
+// tampered archive. Callers map it to one short user-facing message.
+var ErrInvalidArchive = errors.New("backup file is damaged or not a Sasmita backup")
+
+// Paths locates the three pieces of app data. DB lives in the data directory;
+// artifacts and media are siblings so one directory swap replaces all three.
+type Paths struct {
+	DB        string
+	Artifacts string
+	Media     string
+}
+
+// Counts is recorded in the manifest and rechecked against the restored DB.
+type Counts struct {
+	Conversations int `json:"conversations"`
+	Approvals     int `json:"approvals"`
+	Artifacts     int `json:"artifacts"`
+	Media         int `json:"media"`
+}
+
+// Manifest is the archive's own description. Files maps archive-relative paths
+// to hex SHA-256; the manifest itself is the only file not listed.
+type Manifest struct {
+	Format        string            `json:"format"`
+	SchemaVersion int               `json:"schemaVersion"`
+	AppVersion    string            `json:"appVersion"`
+	CreatedAt     string            `json:"createdAt"`
+	Counts        Counts            `json:"counts"`
+	Files         map[string]string `json:"files"`
+}
+
+// Usage is the space shown by Settings › Data. History is the database plus
+// its WAL; artifacts and media are the two content-addressed directories.
+type Usage struct {
+	HistoryBytes   int64 `json:"historyBytes"`
+	ArtifactsBytes int64 `json:"artifactsBytes"`
+	MediaBytes     int64 `json:"mediaBytes"`
+	TotalBytes     int64 `json:"totalBytes"`
+}
+
+// Migrator is the forward-migration seam. Production uses migrations.Migrate;
+// a test injects a later migration to prove restore runs it before the swap.
+type Migrator interface {
+	Migrate(*sql.DB) error
+}
+
+type migratorFunc func(*sql.DB) error
+
+func (f migratorFunc) Migrate(db *sql.DB) error { return f(db) }
+
+// Service owns the live handle and the data paths. Snapshot never closes it;
+// Restore closes it only after the archive has been fully validated.
+type Service struct {
+	Paths      Paths
+	Migrator   Migrator
+	AppVersion string
+	Now        func() time.Time
+
+	live *sql.DB
+}
+
+func NewService(paths Paths) *Service {
+	return &Service{
+		Paths:      paths,
+		Migrator:   migratorFunc(migrations.Migrate),
+		AppVersion: BuildVersion,
+		Now:        time.Now,
+	}
+}
+
+// SetMigrator overrides the forward-migration seam, e.g. to stand in for a
+// later migration in a backup/restore seam test.
+func (s *Service) SetMigrator(m Migrator) { s.Migrator = m }
+
+func (s *Service) migrator() Migrator {
+	if s.Migrator != nil {
+		return s.Migrator
+	}
+	return migratorFunc(migrations.Migrate)
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// Open opens the live database and brings it up to the current schema.
+func (s *Service) Open() (*sql.DB, error) {
+	db, err := s.openLive()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.migrator().Migrate(db); err != nil {
+		_ = db.Close()
+		s.live = nil
+		return nil, err
+	}
+	return db, nil
+}
+
+// openLive opens without migrating: a restored copy was already migrated in
+// its staging directory, so running the migrator twice would replay it.
+func (s *Service) openLive() (*sql.DB, error) {
+	db, err := sqlite.Open(s.Paths.DB)
+	if err != nil {
+		return nil, err
+	}
+	s.live = db
+	return db, nil
+}
+
+// DB is the handle Snapshot reads from. It is nil until Open is called.
+func (s *Service) DB() *sql.DB { return s.live }
+
+// Close releases the live handle before a file swap.
+func (s *Service) Close() error {
+	if s.live == nil {
+		return nil
+	}
+	err := s.live.Close()
+	s.live = nil
+	return err
+}
+
+// Snapshot writes a consistent, checksummed archive to dest. VACUUM INTO runs
+// on the live handle outside any transaction (modernc sqlite uses one conn).
+func (s *Service) Snapshot(db *sql.DB, dest string) (Manifest, error) {
+	if db == nil {
+		return Manifest{}, errors.New("database is not open")
+	}
+	if dest == "" {
+		return Manifest{}, errors.New("backup path is empty")
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return Manifest{}, err
+	}
+	staging, err := os.MkdirTemp(filepath.Dir(dest), ".sasmita-snapshot-")
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer os.RemoveAll(staging)
+
+	if _, err := db.Exec("VACUUM INTO ?", filepath.Join(staging, DBName)); err != nil {
+		return Manifest{}, fmt.Errorf("copy database: %w", err)
+	}
+	if err := copyTree(filepath.Join(staging, ArtifactsName), s.Paths.Artifacts); err != nil {
+		return Manifest{}, err
+	}
+	if err := copyTree(filepath.Join(staging, MediaName), s.Paths.Media); err != nil {
+		return Manifest{}, err
+	}
+	version, err := migrations.Version(db)
+	if err != nil {
+		return Manifest{}, err
+	}
+	counts, err := countRows(db)
+	if err != nil {
+		return Manifest{}, err
+	}
+	files, err := checksumTree(staging)
+	if err != nil {
+		return Manifest{}, err
+	}
+	appVersion := s.AppVersion
+	if appVersion == "" {
+		appVersion = BuildVersion
+	}
+	manifest := Manifest{
+		Format:        Format,
+		SchemaVersion: version,
+		AppVersion:    appVersion,
+		CreatedAt:     s.now().UTC().Format(time.RFC3339Nano),
+		Counts:        counts,
+		Files:         files,
+	}
+	raw, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := os.WriteFile(filepath.Join(staging, ManifestName), raw, 0o600); err != nil {
+		return Manifest{}, err
+	}
+	if err := pack(staging, dest); err != nil {
+		return Manifest{}, err
+	}
+	return manifest, nil
+}
+
+// Restore validates the archive before touching live data, migrates the
+// extracted copy forward, closes the live handle and swaps each path in with
+// an atomic rename. On any validation failure it returns ErrInvalidArchive and
+// leaves the current data directory untouched.
+func (s *Service) Restore(archive string) (Manifest, error) {
+	if archive == "" {
+		return Manifest{}, errors.New("backup path is empty")
+	}
+	dir := filepath.Dir(s.Paths.DB)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return Manifest{}, err
+	}
+	staging, err := os.MkdirTemp(dir, ".sasmita-restore-")
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer os.RemoveAll(staging)
+
+	if err := extract(archive, staging); err != nil {
+		return Manifest{}, err
+	}
+	manifest, err := readManifest(staging)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := verifyFiles(staging, manifest); err != nil {
+		return Manifest{}, err
+	}
+	stagedDB := filepath.Join(staging, DBName)
+	if _, err := os.Stat(stagedDB); err != nil {
+		return Manifest{}, ErrInvalidArchive
+	}
+
+	db, err := sqlite.Open(stagedDB)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("open restored database: %w", err)
+	}
+	counts, err := countRows(db)
+	if err != nil {
+		_ = db.Close()
+		return Manifest{}, ErrInvalidArchive
+	}
+	if counts != manifest.Counts {
+		_ = db.Close()
+		return Manifest{}, fmt.Errorf("%w: record counts do not match", ErrInvalidArchive)
+	}
+	if err := s.migrator().Migrate(db); err != nil {
+		_ = db.Close()
+		return Manifest{}, fmt.Errorf("migrate restored database: %w", err)
+	}
+	version, err := migrations.Version(db)
+	if err != nil {
+		_ = db.Close()
+		return Manifest{}, err
+	}
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		_ = db.Close()
+		return Manifest{}, err
+	}
+	if err := db.Close(); err != nil {
+		return Manifest{}, err
+	}
+	manifest.SchemaVersion = version
+
+	if err := s.Close(); err != nil {
+		return Manifest{}, err
+	}
+	// A checkpointed staging copy may have no sidecar; a stale WAL from the old
+	// database must never be replayed onto the restored one.
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(stagedDB + suffix); errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(s.Paths.DB + suffix)
+		}
+	}
+	for _, pair := range []struct{ live, staged string }{
+		{s.Paths.DB, stagedDB},
+		{s.Paths.DB + "-wal", stagedDB + "-wal"},
+		{s.Paths.DB + "-shm", stagedDB + "-shm"},
+		{s.Paths.Artifacts, filepath.Join(staging, ArtifactsName)},
+		{s.Paths.Media, filepath.Join(staging, MediaName)},
+	} {
+		if err := swapPath(pair.live, pair.staged); err != nil {
+			return Manifest{}, err
+		}
+	}
+	if _, err := s.openLive(); err != nil {
+		return Manifest{}, err
+	}
+	return manifest, nil
+}
+
+// Usage sums file sizes without opening the database, so Settings can show it
+// while a run is streaming.
+func (s *Service) Usage() (Usage, error) {
+	history := fileSize(s.Paths.DB) + fileSize(s.Paths.DB+"-wal")
+	artifacts, err := dirSize(s.Paths.Artifacts)
+	if err != nil {
+		return Usage{}, err
+	}
+	media, err := dirSize(s.Paths.Media)
+	if err != nil {
+		return Usage{}, err
+	}
+	return Usage{
+		HistoryBytes:   history,
+		ArtifactsBytes: artifacts,
+		MediaBytes:     media,
+		TotalBytes:     history + artifacts + media,
+	}, nil
+}
+
+func countRows(db *sql.DB) (Counts, error) {
+	var counts Counts
+	for _, row := range []struct {
+		table string
+		dest  *int
+	}{
+		{"conversations", &counts.Conversations},
+		{"approvals", &counts.Approvals},
+		{"artifacts", &counts.Artifacts},
+		{"media_items", &counts.Media},
+	} {
+		exists, err := tableExists(db, row.table)
+		if err != nil {
+			return Counts{}, err
+		}
+		if !exists {
+			// A pre-migration snapshot and an older backup may not have every
+			// table yet; a missing table counts as zero rows.
+			continue
+		}
+		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + row.table).Scan(row.dest); err != nil {
+			return Counts{}, err
+		}
+	}
+	return counts, nil
+}
+
+func tableExists(db *sql.DB, name string) (bool, error) {
+	var found int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&found); err != nil {
+		return false, err
+	}
+	return found > 0, nil
+}
+
+func copyTree(dstRoot, srcRoot string) error {
+	if err := os.MkdirAll(dstRoot, 0o700); err != nil {
+		return err
+	}
+	if _, err := os.Stat(srcRoot); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return filepath.WalkDir(srcRoot, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(srcRoot, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dstRoot, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		src, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+		if err != nil {
+			_ = src.Close()
+			return err
+		}
+		_, copyErr := io.Copy(out, src)
+		srcErr := src.Close()
+		closeErr := out.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if srcErr != nil {
+			return srcErr
+		}
+		return closeErr
+	})
+}
+
+func checksumTree(root string) (map[string]string, error) {
+	files := make(map[string]string)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() {
+			return nil
+		}
+		sum, err := checksum(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = sum
+		return nil
+	})
+	return files, err
+}
+
+func checksum(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func pack(root, dest string) error {
+	tmp := dest + ".tmp"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(file)
+	tw := tar.NewWriter(gz)
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		name := filepath.ToSlash(rel)
+		if entry.IsDir() {
+			return tw.WriteHeader(&tar.Header{Name: name + "/", Mode: 0o700, Typeflag: tar.TypeDir})
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: info.Size()}); err != nil {
+			return err
+		}
+		src, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(tw, src)
+		closeErr := src.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	})
+	if err != nil {
+		_ = tw.Close()
+		_ = gz.Close()
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		_ = gz.Close()
+		_ = file.Close()
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dest)
+}
+
+func extract(archive, dest string) error {
+	file, err := os.Open(archive)
+	if err != nil {
+		return ErrInvalidArchive
+	}
+	defer file.Close()
+	gz, err := gzip.NewReader(file)
+	if err != nil {
+		return ErrInvalidArchive
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	var written int64
+	for {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return ErrInvalidArchive
+		}
+		name := filepath.Clean(header.Name)
+		if filepath.IsAbs(header.Name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
+			return ErrInvalidArchive
+		}
+		target := filepath.Join(dest, name)
+		switch header.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o700); err != nil {
+				return ErrInvalidArchive
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+				return ErrInvalidArchive
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err != nil {
+				return ErrInvalidArchive
+			}
+			n, copyErr := io.Copy(out, io.LimitReader(tr, maxArchiveBytes-written+1))
+			closeErr := out.Close()
+			written += n
+			if copyErr != nil || closeErr != nil || written > maxArchiveBytes {
+				return ErrInvalidArchive
+			}
+		default:
+			// Symlinks, hard links and devices never belong in a backup.
+			return ErrInvalidArchive
+		}
+	}
+}
+
+func readManifest(root string) (Manifest, error) {
+	raw, err := os.ReadFile(filepath.Join(root, ManifestName))
+	if err != nil {
+		return Manifest{}, ErrInvalidArchive
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(raw, &manifest); err != nil || manifest.Format != Format {
+		return Manifest{}, ErrInvalidArchive
+	}
+	return manifest, nil
+}
+
+func verifyFiles(root string, manifest Manifest) error {
+	files, err := checksumTree(root)
+	if err != nil {
+		return ErrInvalidArchive
+	}
+	delete(files, ManifestName)
+	if len(files) != len(manifest.Files) {
+		return ErrInvalidArchive
+	}
+	for name, want := range manifest.Files {
+		got, ok := files[name]
+		if !ok || got != want {
+			return ErrInvalidArchive
+		}
+	}
+	if _, ok := manifest.Files[DBName]; !ok {
+		return ErrInvalidArchive
+	}
+	return nil
+}
+
+// swapPath replaces one path with its staged counterpart. Each rename is
+// atomic; a failure on this path rolls its own rename back before returning.
+func swapPath(live, staged string) error {
+	if _, err := os.Stat(staged); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	previous := live + ".previous"
+	_ = os.RemoveAll(previous)
+	if _, err := os.Stat(live); err == nil {
+		if err := os.Rename(live, previous); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(staged, live); err != nil {
+		_ = os.Rename(previous, live)
+		return err
+	}
+	_ = os.RemoveAll(previous)
+	return nil
+}
+
+func fileSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+func dirSize(root string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	return total, err
+}

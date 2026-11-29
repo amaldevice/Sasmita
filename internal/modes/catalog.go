@@ -17,6 +17,7 @@ const (
 var (
 	ErrUnknownMode     = errors.New("unknown Mode")
 	ErrModeUnavailable = errors.New("Mode is not available in this phase")
+	ErrModeReadOnly    = errors.New("built-in Mode is read-only")
 )
 
 // VisualFirstInstructions is product instruction text shared by every Mode
@@ -38,46 +39,48 @@ type Mode struct {
 	ContextPolicy     string   `json:"contextPolicy"`
 	Available         bool     `json:"available"`
 	Phase             int      `json:"phase"`
+	// BuiltIn marks the read-only catalog entries. User Modes are editable.
+	BuiltIn bool `json:"builtIn"`
 }
 
-// The Modes whose tools do not exist until later phases are listed but not
-// selectable: Analis Data (Phase 4) and Coding (Phase 5).
+// Analis Data ships with query_table in Phase 4. Coding stays listed but not
+// selectable until its shell exists (Phase 5).
 var builtins = []Mode{
 	{
 		ID: ModeChat, Name: "Chat",
 		Instructions: "", ToolsetIDs: []string{}, SkillIDs: []string{},
 		Workspace: "none", PermissionProfile: "read-only", ContextPolicy: "full-history",
-		Available: true, Phase: 1,
+		Available: true, Phase: 1, BuiltIn: true,
 	},
 	{
 		ID: ModeRiset, Name: "Riset",
 		Instructions: "Research the question carefully. Prefer verifiable sources and cite them with the answer.",
 		ToolsetIDs:   []string{}, SkillIDs: []string{},
 		Workspace: "none", PermissionProfile: "read-only", ContextPolicy: "full-history",
-		Available: true, Phase: 2,
+		Available: true, Phase: 2, BuiltIn: true,
 	},
 	{
 		ID: ModePenulisan, Name: "Penulisan",
 		Instructions: "Draft and revise text with a clear outline. Keep sections distinct and avoid repetition.",
 		ToolsetIDs:   []string{}, SkillIDs: []string{},
 		Workspace: "none", PermissionProfile: "read-only", ContextPolicy: "full-history",
-		Available: true, Phase: 3,
+		Available: true, Phase: 3, BuiltIn: true,
 	},
 	{
 		ID: ModeAnalisData, Name: "Analis Data",
-		Instructions: "Analyse tabular data with bounded queries and report the method used.",
-		// query_table belongs to Phase 4 and is out of scope for v1: this Mode
-		// stays listed as "coming later" with no enabled tools.
-		ToolsetIDs: []string{}, SkillIDs: []string{},
+		Instructions: "Load attached CSV, TSV, JSON or XLSX data with query_table (one table per workbook sheet) and answer with one read-only SELECT; show the method used. No Python and no shell.",
+		// query_table, read_document (#73), the calculator and the visual
+		// tools are available in Phase 4.
+		ToolsetIDs: []string{"query_table", "read_document", "calculator", "render_ui", "load_skill"}, SkillIDs: []string{},
 		Workspace: "attached", PermissionProfile: "data-worker", ContextPolicy: "full-history",
-		Available: false, Phase: 4,
+		Available: true, Phase: 4, BuiltIn: true,
 	},
 	{
 		ID: ModeCoding, Name: "Coding",
 		Instructions: "Work in the project workspace. Run tests and explain changes before editing files.",
 		ToolsetIDs:   []string{"file_read", "shell"}, SkillIDs: []string{},
 		Workspace: "project", PermissionProfile: "sandboxed-shell", ContextPolicy: "full-history",
-		Available: false, Phase: 5,
+		Available: false, Phase: 5, BuiltIn: true,
 	},
 }
 

@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/amaldevice/sasmita/internal/model"
+	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/tools"
 )
 
@@ -27,8 +28,8 @@ type Service struct {
 }
 
 // New registers the meta-tools, then freezes the native definition list that
-// every new conversation starts with. v1 has no discovery-only tools: the only
-// candidate, query_table, belongs to the out-of-scope Phase 4 Mode Analis Data.
+// every new conversation starts with. query_table is the first discovery-only
+// tool (ticket #74): executable through call_tool, absent from the wire list.
 func New(registry *tools.Registry, cfg DispatcherConfig) *Service {
 	s := &Service{
 		registry:   registry,
@@ -109,11 +110,22 @@ func (s *Service) Promote(conversationID string) []string {
 }
 
 // Find returns the ranked result as a compact, bounded tool-result string.
-func (s *Service) Find(query string) (string, error) {
+// Mode-scoped tools stay hidden from Modes that do not own them.
+func (s *Service) Find(query, mode string) (string, error) {
 	hits := s.index.Search(query, 5)
+	if mode != modes.ModeAnalisData {
+		visible := hits[:0]
+		for _, hit := range hits {
+			if hit.Name == "query_table" {
+				continue
+			}
+			visible = append(visible, hit)
+		}
+		hits = visible
+	}
 	for {
 		encoded, err := model.MarshalDeterministic(struct {
-			Count int  `json:"count"`
+			Count int   `json:"count"`
 			Tools []hit `json:"tools"`
 		}{Count: len(hits), Tools: hits})
 		if err != nil {
@@ -129,7 +141,7 @@ func (s *Service) Find(query string) (string, error) {
 // Resolve turns a call_tool envelope into the real call used for policy,
 // approval and execution. The assistant tool_use block stays the original
 // envelope in canonical history (ADR-0003).
-func (s *Service) Resolve(call model.ToolCall) (model.ToolCall, error) {
+func (s *Service) Resolve(ctx context.Context, call model.ToolCall) (model.ToolCall, error) {
 	var in struct {
 		Name string          `json:"name"`
 		Args json.RawMessage `json:"args"`
@@ -139,6 +151,9 @@ func (s *Service) Resolve(call model.ToolCall) (model.ToolCall, error) {
 	}
 	if in.Name == "" {
 		return model.ToolCall{}, fmt.Errorf("call_tool: name is required")
+	}
+	if in.Name == "query_table" && modeFromContext(ctx) != modes.ModeAnalisData {
+		return model.ToolCall{}, fmt.Errorf("call_tool: tool %q is not enabled in this Mode", in.Name)
 	}
 	if _, ok := s.registry.Spec(in.Name); !ok {
 		return model.ToolCall{}, fmt.Errorf("call_tool: tool %q is not enabled", in.Name)
@@ -154,13 +169,20 @@ func (s *Service) Call(ctx context.Context, call model.ToolCall) (tools.Result, 
 	return s.dispatcher.Call(ctx, call.Name, call.Input)
 }
 
+func modeFromContext(ctx context.Context) string {
+	if scope, ok := tools.ScopeFrom(ctx); ok {
+		return scope.Mode
+	}
+	return ""
+}
+
 var _ tools.Tool = (*findToolsTool)(nil)
 
 type findToolsTool struct{ service *Service }
 
 func (t *findToolsTool) Spec() tools.Spec {
 	return tools.Spec{
-		Name: "find_tools",
+		Name:        "find_tools",
 		Description: "Find enabled tools by keyword using the local index. Returns up to five tools with their full schemas as a tool result; does not change the tool list.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],` +
 			`"properties":{"query":{"type":"string"}}}`),
@@ -168,14 +190,14 @@ func (t *findToolsTool) Spec() tools.Spec {
 	}
 }
 
-func (t *findToolsTool) Execute(_ context.Context, args json.RawMessage) (string, error) {
+func (t *findToolsTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	var in struct {
 		Query string `json:"query"`
 	}
 	if err := json.Unmarshal(args, &in); err != nil || in.Query == "" {
 		return `{"count":0,"tools":[]}`, nil
 	}
-	return t.service.Find(in.Query)
+	return t.service.Find(in.Query, modeFromContext(ctx))
 }
 
 var _ tools.Tool = (*callToolTool)(nil)
@@ -184,7 +206,7 @@ type callToolTool struct{ service *Service }
 
 func (t *callToolTool) Spec() tools.Spec {
 	return tools.Spec{
-		Name: "call_tool",
+		Name:        "call_tool",
 		Description: "Call any enabled tool by name with its arguments. The target schema is validated in Go; policy and approval apply to the target tool.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","args"],` +
 			`"properties":{"name":{"type":"string"},"args":{"type":"object"}}}`),
@@ -193,7 +215,7 @@ func (t *callToolTool) Spec() tools.Spec {
 }
 
 func (t *callToolTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
-	call, err := t.service.Resolve(model.ToolCall{Input: args})
+	call, err := t.service.Resolve(ctx, model.ToolCall{Input: args})
 	if err != nil {
 		return "", err
 	}

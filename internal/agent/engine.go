@@ -35,7 +35,14 @@ type Request struct {
 	Mode           string
 	ProjectID      string
 	ScopeRoots     []string
+	// AllowedToolIDs is the active Mode's explicit set; EnforceToolset is true
+	// only for user Modes (ticket #83).
+	AllowedToolIDs []string
+	EnforceToolset bool
 	ModelRef       string
+	// LimitedSupport comes from the S3 gate: this model loses meta-tools and
+	// the visual-first instruction for this run.
+	LimitedSupport bool
 	History        []domain.Message
 	// Provider selects the adapter for this run. Nil keeps the engine's
 	// configured adapter (profile-based shells resolve one adapter per run).
@@ -57,6 +64,7 @@ type CheckpointStore interface {
 
 type Config struct {
 	Provider    model.ModelProvider
+	Media       model.MediaSource
 	Tools       *tools.Registry
 	GenUI       *genui.Store
 	MaxTurns    int
@@ -77,7 +85,7 @@ func New(cfg Config) Engine {
 	}
 	return &engine{
 		cfg:     cfg,
-		builder: ctxlayout.Builder{Tools: definitions},
+		builder: ctxlayout.Builder{Tools: definitions, Media: cfg.Media},
 	}
 }
 
@@ -86,15 +94,41 @@ type engine struct {
 	builder ctxlayout.Builder
 }
 
+// limitedSupportDefinitions removes the S3-gated features for a model that
+// failed the gate: discovery meta-tools and the visual-first tool set. Other
+// built-ins (calculator, search, read_project_file, write_artifact) stay.
+func limitedSupportDefinitions(defs []model.ToolDefinition) []model.ToolDefinition {
+	gated := map[string]bool{
+		"find_tools": true, "call_tool": true,
+		"render_ui": true, "load_skill": true,
+		"create_artifact": true, "edit_artifact": true, "rewrite_artifact": true,
+	}
+	out := make([]model.ToolDefinition, 0, len(defs))
+	for _, def := range defs {
+		if gated[def.Name] {
+			continue
+		}
+		out = append(out, def)
+	}
+	return out
+}
+
 func (e *engine) Run(ctx context.Context, req Request, emit func(domain.AgentSignal)) (Result, error) {
 	definitions := e.builder.Tools
-	if e.cfg.Discovery != nil {
+	systemPrompt := ""
+	if req.LimitedSupport {
+		// S3 fallback: no meta-tools and no visual-first instruction. Other
+		// built-ins stay available; only the gated features are removed.
+		definitions = limitedSupportDefinitions(definitions)
+		systemPrompt = ctxlayout.BasicSystemPrompt
+	} else if e.cfg.Discovery != nil {
 		definitions = e.cfg.Discovery.Definitions(req.ConversationID)
 	}
 	loop := &loopAgent{
 		engine: e, req: req, emit: emit,
-		working: append([]domain.Message(nil), req.History...),
-		builder: ctxlayout.Builder{Tools: definitions},
+		working:        append([]domain.Message(nil), req.History...),
+		builder:        ctxlayout.Builder{Tools: definitions, Media: e.cfg.Media, SystemPrompt: systemPrompt},
+		limitedSupport: req.LimitedSupport,
 	}
 	runner := adk.NewRunner(ctx, adk.RunnerConfig{
 		Agent: loop, CheckPointStore: e.cfg.Checkpoints,

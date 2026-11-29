@@ -22,14 +22,22 @@ const (
 // ModelCapabilities is the capability profile shown in the model list. A nil
 // ContextWindow means the provider did not report one.
 type ModelCapabilities struct {
-	Tools         CapabilityState `json:"tools"`
-	Vision        CapabilityState `json:"vision"`
+	Tools  CapabilityState `json:"tools"`
+	Vision CapabilityState `json:"vision"`
+	// AudioInput and VideoInput are native input modalities. Vision covers
+	// images. All three come from provider metadata or config, never a name.
+	AudioInput    CapabilityState `json:"audioInput"`
+	VideoInput    CapabilityState `json:"videoInput"`
 	ContextWindow *int64          `json:"contextWindow"`
 }
 
 type ModelInfo struct {
 	ID           string            `json:"id"`
 	Capabilities ModelCapabilities `json:"capabilities"`
+	// LimitedSupport marks a model that failed the S3 gate: it loses the
+	// find_tools/call_tool meta-tools and the visual-first instruction. It is
+	// reported by config or provider metadata, never inferred from the name.
+	LimitedSupport bool `json:"limitedSupport"`
 }
 
 // ModelLister is an optional provider capability used by the profile UI.

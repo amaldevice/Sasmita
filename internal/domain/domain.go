@@ -59,6 +59,17 @@ type ContentPart struct {
 	// replay in a later active context. Text mirrors its readable text so
 	// Text() and FTS keep working on canonical history.
 	Raw json.RawMessage `json:"raw,omitempty"`
+	// An image part references a media item and carries display metadata.
+	// No image bytes are ever stored in canonical history (ticket #66).
+	MediaID string `json:"mediaId,omitempty"`
+	MIME    string `json:"mime,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	// DurationSeconds travels with audio/video media parts (ticket #71).
+	// DurationSeconds accompanies an audio or video part (ticket #72).
+	DurationSeconds float64 `json:"durationSeconds,omitempty"`
 }
 
 // TextContent builds the only content shape needed by the v1 walking skeleton.
@@ -135,6 +146,8 @@ type StartRunRequest struct {
 	ModeID         string   `json:"modeId"`
 	ProviderID     string   `json:"providerId,omitempty"`
 	Attachments    []string `json:"attachments,omitempty"`
+	// MediaIDs are opaque IDs of imported images; no bytes cross this boundary.
+	MediaIDs []string `json:"mediaIds,omitempty"`
 }
 
 var (

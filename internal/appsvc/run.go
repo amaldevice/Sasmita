@@ -12,7 +12,6 @@ import (
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/genui"
 	"github.com/amaldevice/sasmita/internal/model"
-	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/tools"
 )
 
@@ -129,6 +128,37 @@ func (s *Service) providerForRun(ctx context.Context, providerID string) (model.
 	return provider, kind, nil
 }
 
+// gateMedia checks every media part against the selected model before a run is
+// stored or a provider is called. An unsupported modality refuses the send with
+// a typed error; unknown support proceeds and the UI shows a non-blocking
+// notice (ticket #68).
+func (s *Service) gateMedia(modelRef string, parts []domain.ContentPart) error {
+	caps := s.capabilitiesFor(modelRef)
+	var modalities []string
+	seen := make(map[string]bool)
+	for _, part := range parts {
+		var state model.CapabilityState
+		switch part.Type {
+		case "image":
+			state = caps.Vision
+		case "audio":
+			state = caps.AudioInput
+		case "video":
+			state = caps.VideoInput
+		default:
+			continue
+		}
+		if state == model.CapabilityUnsupported && !seen[part.Type] {
+			seen[part.Type] = true
+			modalities = append(modalities, part.Type)
+		}
+	}
+	if len(modalities) == 0 {
+		return nil
+	}
+	return &domain.UnsupportedMediaError{ModelRef: modelRef, Modalities: modalities}
+}
+
 func (s *Service) start(ctx context.Context, req domain.StartRunRequest, originalRunID string) (*RunHandle, error) {
 	if strings.TrimSpace(req.Text) == "" {
 		return nil, domain.ErrInvalidArgument
@@ -136,6 +166,12 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	provider, kind, err := s.providerForRun(ctx, req.ProviderID)
 	if err != nil {
 		return nil, err
+	}
+	// Media sent to a non-loopback profile leaves the Mac. Resolve the label
+	// now so the run records it before any provider request (TAD §15).
+	egressProvider := ""
+	if len(req.MediaIDs) > 0 {
+		egressProvider = s.remoteProviderLabel(ctx, req.ProviderID)
 	}
 	if _, err := s.store.GetConversation(ctx, req.ConversationID); err != nil {
 		return nil, err
@@ -148,7 +184,7 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	if modeID == "" {
 		modeID = defaultMode
 	}
-	if _, err := modes.Select(modeID); err != nil {
+	if _, err := s.selectMode(ctx, modeID); err != nil {
 		return nil, err
 	}
 	now := s.cfg.Now()
@@ -164,6 +200,26 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 		OriginalRunID:  originalRunID,
 	}
 	content := domain.TextContent(req.Text)
+	// Imported images are referenced by ID. Resolve each one now so an unknown
+	// or foreign media ID fails before the run and user message are stored.
+	for _, mediaID := range req.MediaIDs {
+		if s.cfg.Media == nil {
+			return nil, domain.ErrNotFound
+		}
+		item, err := s.cfg.Media.Get(ctx, mediaID)
+		if err != nil {
+			return nil, err
+		}
+		if item.ConversationID != req.ConversationID {
+			return nil, domain.ErrInvalidArgument
+		}
+		content = append(content, item.ContentPart())
+	}
+	// The send gate runs after media resolution but before anything is stored
+	// and before the first provider request (ticket #68).
+	if err := s.gateMedia(modelRef, content); err != nil {
+		return nil, err
+	}
 	// Dynamic information is a tail context note on the new user turn, never
 	// part of the static system instruction (ADR-0001). It carries only deltas
 	// since the previous note (GLOSSARY "context note").
@@ -195,6 +251,12 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	if err := s.emit(ctx, stream, run.ID, domain.EventRunQueued,
 		domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunQueued)}); err != nil {
 		return nil, err
+	}
+	if egressProvider != "" {
+		if err := s.emit(ctx, stream, run.ID, domain.EventRunEgress,
+			domain.EgressPayload{Envelope: envelope(), Provider: egressProvider}); err != nil {
+			return nil, err
+		}
 	}
 
 	// A disconnected frontend must not kill an in-flight run; CancelRun is the
@@ -260,6 +322,20 @@ func (s *Service) RecoverStaleRuns(ctx context.Context) ([]domain.Run, error) {
 			return nil, err
 		}
 		_ = s.runtime.Cancel(run.ID)
+		// A stale run owned by a long-form task pauses that task and returns its
+		// drafting section to queued; finished sections stay committed (#86).
+		if task, err := s.store.FindGenerationTaskByRun(ctx, run.ID); err == nil && task != nil {
+			task.Status = domain.GenerationPaused
+			task.UpdatedAt = now
+			for i := range task.Sections {
+				if task.Sections[i].State == domain.SectionDrafting {
+					task.Sections[i].State = domain.SectionQueued
+					task.Sections[i].UpdatedAt = now
+					_ = s.store.UpdateGenerationSection(ctx, &task.Sections[i])
+				}
+			}
+			_ = s.store.UpdateGenerationTask(ctx, task)
+		}
 		raw, err := json.Marshal(domain.StatusPayload{
 			Envelope: envelope(), Status: string(domain.RunInterrupted),
 		})
@@ -308,6 +384,9 @@ func (s *Service) emitTerminal(ctx context.Context, stream *eventStream, runID, 
 func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStream, cancel context.CancelFunc, provider model.ModelProvider, kind domain.ProviderKind) {
 	defer cancel()
 	defer s.runtime.Finish(run.ID)
+	// The per-run in-memory table database dies with the run; source files are
+	// never touched (ticket #74).
+	defer s.tables.Close(run.ID)
 	persistCtx := context.WithoutCancel(ctx)
 
 	if err := s.store.UpdateRunStatus(persistCtx, run.ID, domain.RunPreparing, nil); err != nil {
@@ -332,6 +411,15 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		s.fail(ctx, persistCtx, run, stream, err)
 		return
 	}
+	// A user Mode carries an explicit tool set and workspace scope. Resolved
+	// here so every tool call in this run is gated by the same snapshot.
+	activeMode, err := s.selectMode(persistCtx, run.ModeID)
+	if err != nil {
+		s.fail(ctx, persistCtx, run, stream, err)
+		return
+	}
+	enforceToolset := !activeMode.BuiltIn
+	allowedToolIDs := append([]string(nil), activeMode.ToolsetIDs...)
 	// Approval scope and the checkpoint ID come from the stored run: a resumed
 	// attempt reuses the original run's approval decisions and checkpoint.
 	conv, err := s.store.GetConversation(persistCtx, run.ConversationID)
@@ -352,7 +440,20 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	}
 	attached := append([]string(nil), run.Attachments...)
 	roots = append(roots, attached...)
-	scope := tools.Scope{Roots: roots, Attached: attached}
+	if !activeMode.BuiltIn {
+		// A user Mode's workspace narrows folder access. "none" keeps the
+		// run entirely off the filesystem; "attached" keeps only the files
+		// picked for this run; "project" keeps the project root as above.
+		switch activeMode.Workspace {
+		case "none":
+			roots = nil
+		case "attached":
+			roots = append([]string(nil), attached...)
+		}
+	}
+	scope := tools.Scope{
+		Roots: roots, Attached: attached, RunID: run.ID, Mode: run.ModeID,
+	}
 	agentCtx := tools.WithScope(ctx, scope)
 	checkpointID := run.ID
 	if run.OriginalRunID != "" {
@@ -377,7 +478,9 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	result, streamErr := s.cfg.Agent.Run(agentCtx, agent.Request{
 		ConversationID: run.ConversationID, RunID: run.ID, CheckpointID: checkpointID,
 		Mode: run.ModeID, ProjectID: conv.ProjectID, ScopeRoots: roots,
-		ModelRef: run.ModelRef, History: view, Provider: provider,
+		AllowedToolIDs: allowedToolIDs, EnforceToolset: enforceToolset,
+		ModelRef: run.ModelRef, LimitedSupport: s.isLimitedSupport(run.ModelRef),
+		History: view, Provider: provider,
 	}, func(sig domain.AgentSignal) {
 		switch sig.Kind {
 		case domain.AgentTextDelta:
@@ -393,6 +496,8 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 			s.emitToolSignal(persistCtx, stream, run.ID, sig)
 		case domain.AgentToolPair:
 			s.appendToolPair(persistCtx, run, sig.Tool)
+		case domain.AgentArtifactRejected:
+			s.emitArtifactRejected(persistCtx, stream, run.ID, sig.ArtifactRejection)
 		case domain.AgentUIBlock:
 			s.emitUIBlock(persistCtx, stream, run.ID, sig.UI)
 			if sig.UI != nil && len(sig.UI.Spec) > 0 {
@@ -525,6 +630,18 @@ func (s *Service) emitApprovalRequired(ctx context.Context, stream *eventStream,
 		return
 	}
 	_ = s.emitRaw(ctx, stream, runID, domain.EventApprovalRequired, raw, true)
+}
+
+// emitArtifactRejected surfaces the final validation reason next to the
+// artifact. It appends a RunEvent only; canonical history is left untouched.
+func (s *Service) emitArtifactRejected(ctx context.Context, stream *eventStream, runID string, rejection *domain.ArtifactRejectionSignal) {
+	if rejection == nil {
+		return
+	}
+	_ = s.emit(ctx, stream, runID, domain.EventArtifactRejected, domain.ArtifactRejectionPayload{
+		Envelope: envelope(), ArtifactRef: rejection.Ref,
+		Reason: rejection.Reason, Attempts: rejection.Attempts,
+	})
 }
 
 // emitToolSignal turns a domain-level tool step into a versioned RunEvent.

@@ -32,6 +32,7 @@
     { view: 'search', icon: 'search', key: 'search', test: 'nav-search' },
     { view: 'projects', icon: 'folder', key: 'projects', test: 'nav-projects' },
     { view: 'artifacts', icon: 'grid', key: 'artifacts', test: 'nav-artifacts' },
+    { view: 'report', icon: 'file', key: 'report', test: 'nav-report' },
   ];
 
   function choose(next: ShellView) {

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -40,7 +41,7 @@ type wireFunction struct {
 }
 
 type wireTool struct {
-	Type     string      `json:"type"`
+	Type     string       `json:"type"`
 	Function wireFunction `json:"function"`
 }
 
@@ -62,6 +63,36 @@ type wireMessage struct {
 	Content    json.RawMessage `json:"content"`
 	ToolCalls  []wireToolCall  `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+}
+
+// wireImagePart is built only at encode time from stored media bytes, never
+// stored in canonical history or replayed as a provider block.
+type wireImagePart struct {
+	Type     string `json:"type"`
+	ImageURL struct {
+		URL string `json:"url"`
+	} `json:"image_url"`
+}
+
+// wireAudioPart is built at encode time from stored audio bytes (ticket #71).
+// OpenAI-compatible endpoints take input_audio as base64 plus a format tag.
+type wireAudioPart struct {
+	Type       string `json:"type"`
+	InputAudio struct {
+		Data   string `json:"data"`
+		Format string `json:"format"`
+	} `json:"input_audio"`
+}
+
+func audioFormat(mime string) string {
+	switch strings.ToLower(mime) {
+	case "audio/mpeg", "audio/mp3":
+		return "mp3"
+	case "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave":
+		return "wav"
+	default:
+		return ""
+	}
 }
 
 // requestBody field order is deliberate: messages is the final key so the
@@ -113,7 +144,7 @@ func EncodeRequest(req model.StreamRequest) ([]byte, error) {
 		})
 	}
 	for _, m := range req.Messages {
-		wm, err := wireMessageOf(m)
+		wm, err := wireMessageOf(m, req.Media)
 		if err != nil {
 			return nil, err
 		}
@@ -123,9 +154,12 @@ func EncodeRequest(req model.StreamRequest) ([]byte, error) {
 }
 
 // wireMessageOf keeps plain text as a JSON string and replays stored provider
-// blocks verbatim. Neutral tool_use / tool_result blocks are mapped to the
-// OpenAI wire fields so a tool-enabled conversation can continue across turns.
-func wireMessageOf(m model.Message) (wireMessage, error) {
+// blocks verbatim. Neutral image, video, tool_use and tool_result blocks are
+// mapped to the OpenAI wire fields so a tool-enabled conversation can continue
+// across turns. Media bytes are read from the media store at encode time, so
+// the data URL is deterministic from stored bytes and the canonical prefix
+// stays stable.
+func wireMessageOf(m model.Message, media model.MediaSource) (wireMessage, error) {
 	wm := wireMessage{Role: m.Role}
 	if len(m.Blocks) == 0 {
 		content, err := model.MarshalDeterministic(m.Content)
@@ -142,11 +176,70 @@ func wireMessageOf(m model.Message) (wireMessage, error) {
 			Name      string          `json:"name"`
 			Input     json.RawMessage `json:"input"`
 			Content   json.RawMessage `json:"content"`
+			MediaID   string          `json:"mediaId"`
+			Mime      string          `json:"mime"`
 		}
 		if err := json.Unmarshal(raw, &probe); err != nil {
 			continue
 		}
 		switch probe.Type {
+		case "image":
+			if media == nil {
+				return wireMessage{}, fmt.Errorf("image part %q has no media source", probe.MediaID)
+			}
+			data, mime, err := media.MediaBytes(probe.MediaID)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			if mime == "" {
+				mime = probe.Mime
+			}
+			dataURL := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+			var part wireImagePart
+			part.Type = "image_url"
+			part.ImageURL.URL = dataURL
+			block, err := model.MarshalDeterministic(part)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			normal = append(normal, block)
+		case "audio":
+			if media == nil {
+				return wireMessage{}, fmt.Errorf("audio part %q has no media source", probe.MediaID)
+			}
+			data, mime, err := media.MediaBytes(probe.MediaID)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			format := audioFormat(mime)
+			if format == "" {
+				return wireMessage{}, fmt.Errorf("audio part %q has unsupported format %q", probe.MediaID, mime)
+			}
+			var part wireAudioPart
+			part.Type = "input_audio"
+			part.InputAudio.Data = base64.StdEncoding.EncodeToString(data)
+			part.InputAudio.Format = format
+			block, err := model.MarshalDeterministic(part)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			normal = append(normal, block)
+		case "video":
+			if media == nil {
+				return wireMessage{}, fmt.Errorf("video part %q has no media source", probe.MediaID)
+			}
+			data, mime, err := media.MediaBytes(probe.MediaID)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			if mime == "" {
+				mime = probe.Mime
+			}
+			block, err := videoPart(data, mime)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			normal = append(normal, block)
 		case "tool_use":
 			calls = append(calls, wireToolCall{
 				ID: probe.ID, Type: "function",

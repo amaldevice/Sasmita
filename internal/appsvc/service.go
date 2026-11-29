@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/agent"
@@ -17,7 +19,9 @@ import (
 	ctxlayout "github.com/amaldevice/sasmita/internal/context"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/genui"
+	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/model"
+	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/policy"
 	"github.com/amaldevice/sasmita/internal/runtime"
@@ -48,7 +52,13 @@ type Config struct {
 	WorkspaceRoots []string
 	AttachedFiles  []string
 	ToolOutputCap  int
-	Agent          agent.Engine
+	// Tables is the per-run in-memory database store used by query_table. A nil
+	// value gets a fresh store; callers can supply one to share explicitly.
+	Tables *tools.TableStore
+	// Media is the app-owned image store. Image parts reference IDs there;
+	// adapters resolve bytes only when encoding active context.
+	Media *media.Store
+	Agent agent.Engine
 	// Policy and Approvals wire the TAD §15.3 engine into the agent tool loop.
 	// A nil Policy gets the default matrix; nil Approvals gets a SQLite-backed
 	// coordinator sharing the store passed to New.
@@ -70,6 +80,19 @@ type Config struct {
 	Now                 func() time.Time
 	NewID               func() string
 	Runtime             *runtime.Manager
+	// LimitedSupportModels are model IDs that failed the S3 gate (from config
+	// or provider metadata). Such a run loses meta-tools and visual-first.
+	LimitedSupportModels map[string]bool
+	// MCPTools registers discovered MCP tools into the registry before the
+	// discovery index is frozen. The shell wires this from mcp.Manager; nil
+	// keeps the built-in tool list unchanged.
+	MCPTools MCPToolRegistrar
+}
+
+// MCPToolRegistrar is the narrow capability appsvc needs from the MCP manager.
+// Keeping it an interface avoids coupling the application service to the SDK.
+type MCPToolRegistrar interface {
+	RegisterTools(registry *tools.Registry) error
 }
 
 type Service struct {
@@ -84,6 +107,19 @@ type Service struct {
 	providerFor  func(context.Context, string) (model.ModelProvider, error)
 	genui        *genui.Store
 	discovery    *discovery.Service
+	tables       *tools.TableStore
+	// modeResolver overlays persisted user Modes on the read-only catalog.
+	modeResolver *modes.Resolver
+
+	limitedMu      sync.RWMutex
+	limitedSupport map[string]bool
+
+	// Capabilities declared in the JSON config win over provider metadata.
+	// discovered holds values read from ListModels at settings time so the
+	// send gate can use live metadata without making a request during a run.
+	capabilityMu   sync.RWMutex
+	configuredCaps map[string]model.ModelCapabilities
+	discoveredCaps map[string]model.ModelCapabilities
 }
 
 // SetProviderResolver wires profile-based adapter resolution. The shell that
@@ -93,7 +129,70 @@ func (s *Service) SetProviderResolver(resolve func(context.Context, string) (mod
 	s.providerFor = resolve
 }
 
+// SetLimitedSupportModels updates the S3 marking after config is loaded. The
+// map is copied so later changes to the caller's map cannot affect a run.
+func (s *Service) SetLimitedSupportModels(ids map[string]bool) {
+	limited := make(map[string]bool, len(ids))
+	for id, flagged := range ids {
+		if flagged {
+			limited[id] = true
+		}
+	}
+	s.limitedMu.Lock()
+	s.limitedSupport = limited
+	s.limitedMu.Unlock()
+}
+
+func (s *Service) isLimitedSupport(modelRef string) bool {
+	s.limitedMu.RLock()
+	defer s.limitedMu.RUnlock()
+	return s.limitedSupport[modelRef]
+}
+
+// SetConfiguredModelCapabilities seeds capabilities from the JSON config.
+// Configured values are authoritative for the send gate and in the model list.
+func (s *Service) SetConfiguredModelCapabilities(caps map[string]model.ModelCapabilities) {
+	copied := copyCapabilities(caps)
+	s.capabilityMu.Lock()
+	s.configuredCaps = copied
+	s.capabilityMu.Unlock()
+}
+
+// SetDiscoveredModelCapabilities records capabilities read from provider
+// metadata. It never overrides a configured model.
+func (s *Service) SetDiscoveredModelCapabilities(caps map[string]model.ModelCapabilities) {
+	copied := copyCapabilities(caps)
+	s.capabilityMu.Lock()
+	for id := range s.configuredCaps {
+		delete(copied, id)
+	}
+	s.discoveredCaps = copied
+	s.capabilityMu.Unlock()
+}
+
+func copyCapabilities(caps map[string]model.ModelCapabilities) map[string]model.ModelCapabilities {
+	out := make(map[string]model.ModelCapabilities, len(caps))
+	for id, cap := range caps {
+		out[id] = cap
+	}
+	return out
+}
+
+// capabilitiesFor returns the capability profile the send gate uses. A model
+// with no recorded capabilities has every modality unknown, which proceeds.
+func (s *Service) capabilitiesFor(modelRef string) model.ModelCapabilities {
+	s.capabilityMu.RLock()
+	defer s.capabilityMu.RUnlock()
+	if caps, ok := s.configuredCaps[modelRef]; ok {
+		return caps
+	}
+	return s.discoveredCaps[modelRef]
+}
+
 func New(store *repositories.Store, cfg Config) *Service {
+	if cfg.Tables == nil {
+		cfg.Tables = tools.NewTableStore()
+	}
 	if cfg.CoalesceSize <= 0 {
 		cfg.CoalesceSize = 32
 	}
@@ -124,13 +223,22 @@ func New(store *repositories.Store, cfg Config) *Service {
 			gen = genui.NewStore()
 			registry.Register(genui.NewRenderTool(gen))
 			registry.Register(genui.NewSkillTool())
-			// Meta-tools join the frozen list before it is captured. No
-			// discovery-only tools are enabled in v1 (query_table is Phase 4).
+			// Meta-tools join the frozen list before it is captured.
+			// query_table is discovery-only: it stays out of the provider
+			// tool list and is gated by Mode in discovery and policy.
+			tools.RegisterQueryTable(registry, cfg.Tables)
+			// MCP tools join the same index as built-ins. A broken server cache
+			// must not stop the app from serving the built-in tools.
+			if cfg.MCPTools != nil {
+				if err := cfg.MCPTools.RegisterTools(registry); err != nil {
+					log.Printf("MCP tool registration: %v", err)
+				}
+			}
 			disc = discovery.New(registry, discovery.DispatcherConfig{})
 			cfg.Tools = registry.Definitions()
 		}
 		cfg.Agent = agent.New(agent.Config{
-			Provider: cfg.Provider, Tools: registry, GenUI: gen, NewID: cfg.NewID,
+			Provider: cfg.Provider, Media: cfg.Media, Tools: registry, GenUI: gen, NewID: cfg.NewID,
 			States: store, Approvals: approvalGateAdapter{coordinator: cfg.Approvals},
 			Discovery: disc,
 		})
@@ -145,7 +253,13 @@ func New(store *repositories.Store, cfg Config) *Service {
 	if aware, ok := cfg.Provider.(model.ProviderKindAware); ok {
 		kind = domain.ProviderKind(aware.ProviderKind())
 	}
-	builder := ctxlayout.Builder{Tools: cfg.Tools}
+	builder := ctxlayout.Builder{Tools: cfg.Tools, Media: cfg.Media}
+	limited := make(map[string]bool, len(cfg.LimitedSupportModels))
+	for id, flagged := range cfg.LimitedSupportModels {
+		if flagged {
+			limited[id] = true
+		}
+	}
 	return &Service{
 		store:   store,
 		cfg:     cfg,
@@ -160,11 +274,14 @@ func New(store *repositories.Store, cfg Config) *Service {
 			NewID:             cfg.NewID,
 			Now:               cfg.Now,
 		},
-		runtime:      cfg.Runtime,
-		approvals:    cfg.Approvals,
-		providerKind: kind,
-		genui:        gen,
-		discovery:    disc,
+		runtime:        cfg.Runtime,
+		approvals:      cfg.Approvals,
+		providerKind:   kind,
+		genui:          gen,
+		discovery:      disc,
+		tables:         cfg.Tables,
+		modeResolver:   modes.NewResolver(userModeLister(store)),
+		limitedSupport: limited,
 	}
 }
 

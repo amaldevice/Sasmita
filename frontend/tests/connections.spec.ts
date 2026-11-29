@@ -22,6 +22,10 @@ test('profiles, unknown capabilities and plain-language connection results', asy
   await expect(models).toHaveCount(2);
   await expect(models.first()).toContainText('unknown');
   await expect(models.nth(1)).toContainText('200000');
+  // #88: models that failed the S3 gate are marked, without hiding their
+  // capabilities. The mark is localized with the rest of the panel.
+  await expect(models.nth(1)).toContainText('Dukungan terbatas');
+  await expect(models.first()).not.toContainText('Dukungan terbatas');
 
   await page.getByTestId('test-connection').click();
   await expect(page.getByTestId('connection-result')).toContainText('Connected');
@@ -71,8 +75,11 @@ test('connection panel is fully localized in English', async ({ page }) => {
   await expect(page.getByTestId('toggle-language')).toHaveText('ID');
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('open-connections').click();
+  await page.getByTestId('select-profile-profile-ok').click();
+  await page.getByTestId('load-models').click();
   const panel = page.getByTestId('connections-panel');
   await expect(panel).toContainText('Connections');
+  await expect(panel).toContainText('Limited support');
   await expect(panel).toContainText('Profiles');
   await expect(panel).toContainText('Add profile');
   await expect(panel).toContainText('Name');

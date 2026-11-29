@@ -53,10 +53,35 @@ func TestMigrateFromEmptyAndIdempotent(t *testing.T) {
 	for _, table := range []string{
 		"schema_migrations", "schema_migration_files",
 		"projects", "conversations", "messages", "runs", "run_events", "usage_records",
-		"provider_profiles",
+		"provider_profiles", "media_items",
 	} {
 		if !found[table] {
 			t.Errorf("table %q was not created", table)
+		}
+	}
+
+	// Ticket #66: media metadata lives in SQLite; the bytes stay on disk.
+	mediaInfo, err := db.Query(`PRAGMA table_info(media_items)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mediaInfo.Close()
+	mediaColumns := map[string]bool{}
+	for mediaInfo.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt any
+		if err := mediaInfo.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		mediaColumns[name] = true
+	}
+	for _, name := range []string{
+		"id", "hash", "kind", "mime_type", "size_bytes", "width", "height",
+		"original_name", "conversation_id", "created_at", "duration_seconds",
+	} {
+		if !mediaColumns[name] {
+			t.Errorf("media_items column %q was not created", name)
 		}
 	}
 
@@ -80,6 +105,42 @@ func TestMigrateFromEmptyAndIdempotent(t *testing.T) {
 	}
 	if !hasOriginal {
 		t.Error("migration 004 did not add runs.original_run_id")
+	}
+}
+
+// Ticket #83: user Modes live in their own table; the built-in catalog stays
+// in Go and is never written to SQLite.
+func TestUserModesMigration(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	columns, err := db.Query(`PRAGMA table_info(user_modes)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer columns.Close()
+	found := map[string]bool{}
+	for columns.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt any
+		if err := columns.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		found[name] = true
+	}
+	for _, name := range []string{
+		"id", "name", "instructions", "tool_ids_json", "skill_ids_json",
+		"workspace", "permission_profile", "context_policy", "created_at", "updated_at",
+	} {
+		if !found[name] {
+			t.Errorf("user_modes column %q was not created", name)
+		}
 	}
 }
 

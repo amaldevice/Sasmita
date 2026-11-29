@@ -38,6 +38,14 @@ type ApprovalRequest struct {
 	ProjectID      string
 	Arguments      json.RawMessage
 	ScopeRoots     []string
+	// Tool source metadata (empty for built-ins, "mcp" for MCP tools).
+	Source            domain.ToolSource
+	Egress            domain.Egress
+	PermissionProfile domain.CapabilityProfile
+	Risk              domain.ToolRisk
+	// Active Mode tool-set enforcement is applied at every call (ticket #83).
+	AllowedToolIDs []string
+	EnforceToolset bool
 	OnPending      func(*domain.Approval) error
 }
 
@@ -89,6 +97,9 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	decision := c.engine.Evaluate(policy.Request{
 		ToolID: req.ToolID, Arguments: req.Arguments,
 		Mode: policy.Mode(req.Mode), Scope: policy.Scope{ProjectID: req.ProjectID, Roots: req.ScopeRoots},
+		Source: req.Source, Egress: req.Egress,
+		PermissionProfile: req.PermissionProfile, Risk: req.Risk,
+		AllowedToolIDs: req.AllowedToolIDs, EnforceToolset: req.EnforceToolset,
 	}, grant)
 	switch decision.Outcome {
 	case policy.Allow:

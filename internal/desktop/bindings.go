@@ -13,7 +13,10 @@ import (
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
+	"github.com/amaldevice/sasmita/internal/backup"
 	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/mcp"
+	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/onboarding"
 	"github.com/amaldevice/sasmita/internal/usage"
 )
@@ -73,9 +76,12 @@ type MessageDTO struct {
 	Role           string            `json:"role"`
 	Text           string            `json:"text"`
 	Blocks         []json.RawMessage `json:"blocks,omitempty"`
-	CreatedAt      time.Time         `json:"createdAt"`
-	RunID          string            `json:"runId,omitempty"`
-	Usage          *UsageDTO         `json:"usage,omitempty"`
+	// Media holds image preview descriptors derived from canonical image parts.
+	// It never contains image bytes.
+	Media     []AttachmentDTO `json:"media,omitempty"`
+	CreatedAt time.Time       `json:"createdAt"`
+	RunID     string          `json:"runId,omitempty"`
+	Usage     *UsageDTO       `json:"usage,omitempty"`
 }
 
 // UsageRowDTO is one per-model or per-day line in Settings › Diagnostics.
@@ -116,6 +122,7 @@ type StartRunRequestDTO struct {
 	ModeID         string   `json:"modeId"`
 	ProviderID     string   `json:"providerId,omitempty"`
 	Attachments    []string `json:"attachments,omitempty"`
+	MediaIDs       []string `json:"mediaIds,omitempty"`
 }
 
 // RunHandleDTO is a Go-side binding handle. A shell adapter drains Events into
@@ -173,14 +180,25 @@ type ApprovalDTO struct {
 
 // Bindings is the typed IPC surface exposed to the frontend.
 type Bindings interface {
+	GenerationCommands
+	ExportCommands
 	CreateConversation(ctx context.Context, projectID, title, modeID string) (ConversationDTO, error)
 	ListConversations(ctx context.Context, projectID, cursor string, limit int) (ConversationPageDTO, error)
 	ListRecentConversations(ctx context.Context, cursor string, limit int) (ConversationPageDTO, error)
 	GetConversation(ctx context.Context, conversationID string) (ConversationDetailDTO, error)
 	RenameConversation(ctx context.Context, conversationID, title string) (ConversationDTO, error)
 	MoveConversation(ctx context.Context, conversationID, projectID string) (ConversationDTO, error)
+	// DeleteConversation is an explicit user action; it removes the conversation
+	// and every row and file it owns (ticket #76).
+	DeleteConversation(ctx context.Context, conversationID string) error
 	SearchConversations(ctx context.Context, query string, limit int) ([]SearchResultDTO, error)
 	ListProjects(ctx context.Context) ([]ProjectDTO, error)
+	// ImportAttachments imports picked media and returns typed DTOs. Documents
+	// keep their path; raw bytes never cross this boundary.
+	ImportAttachments(ctx context.Context, conversationID string, paths []string) ([]AttachmentDTO, error)
+	// AttachMedia imports a bounded clipboard/drop byte payload through the
+	// same media store path as the picker; raw bytes never cross IPC.
+	AttachMedia(ctx context.Context, req PasteMediaRequestDTO) ([]AttachmentDTO, error)
 	StartRun(ctx context.Context, req StartRunRequestDTO) (RunHandleDTO, error)
 	CancelRun(ctx context.Context, runID string) error
 	ResumeRun(ctx context.Context, runID string) (RunHandleDTO, error)
@@ -201,7 +219,23 @@ type Bindings interface {
 	GetUsageReport(ctx context.Context) (UsageReportDTO, error)
 	ListModes(ctx context.Context) []ModeDTO
 	EstimateSwitch(ctx context.Context, req SwitchEstimateRequestDTO) (SwitchEstimateDTO, error)
+	// User Mode commands. Built-ins stay read-only in the Go catalog.
+	CreateUserMode(ctx context.Context, req ModeInputDTO) (ModeDTO, error)
+	UpdateUserMode(ctx context.Context, id string, req ModeInputDTO) (ModeDTO, error)
+	DuplicateUserMode(ctx context.Context, id string) (ModeDTO, error)
+	DeleteUserMode(ctx context.Context, id string) error
 	CompactConversation(ctx context.Context, conversationID string) (CompactionDTO, error)
+	ListMCPServers(ctx context.Context) ([]MCPServerViewDTO, error)
+	AddMCPServer(ctx context.Context, req AddMCPServerRequestDTO) (MCPServerViewDTO, error)
+	TestMCPServer(ctx context.Context, id string) (MCPTestResultDTO, error)
+	EnableMCPServer(ctx context.Context, id string) error
+	DisableMCPServer(ctx context.Context, id string) error
+	RemoveMCPServer(ctx context.Context, id string) error
+	// Data commands back Settings › Data. The shell owns the file dialogs and
+	// passes only an absolute archive path across this boundary.
+	GetDataUsage(ctx context.Context) (DataUsageDTO, error)
+	BackupData(ctx context.Context, path string) (BackupResultDTO, error)
+	RestoreData(ctx context.Context, path string) (RestoreResultDTO, error)
 }
 
 // Service adapts the application service to the typed bindings. It is shared
@@ -209,8 +243,11 @@ type Bindings interface {
 type Service struct {
 	svc        *appsvc.Service
 	providers  *appsvc.ProviderService
+	mcp        *mcp.Manager
 	localProbe onboarding.Probe
 	uiDataDir  string
+	media      *media.Service
+	backup     *backup.Service
 }
 
 // SetUIDataDir configures the read-only artifact directory used by the bounded
@@ -269,15 +306,24 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 	messages := make([]MessageDTO, 0, len(detail.Messages))
 	for _, m := range detail.Messages {
 		var blocks []json.RawMessage
+		var mediaDTOs []AttachmentDTO
 		for _, part := range m.Content {
 			if part.Type == "ui_block" && len(part.Raw) > 0 {
 				blocks = append(blocks, append(json.RawMessage(nil), part.Raw...))
 			}
+			if domain.IsMedia(part) && (part.Type == "image" || part.Type == "audio" || part.Type == "video") {
+				mediaDTOs = append(mediaDTOs, AttachmentDTO{
+					ID: part.MediaID, Kind: part.Type, MIME: part.MIME, Name: part.Name,
+					Size: part.Size, Width: part.Width, Height: part.Height,
+					DurationSeconds: part.DurationSeconds,
+					PreviewURL:      "media://" + part.MediaID,
+				})
+			}
 		}
 		messages = append(messages, MessageDTO{
 			ID: m.ID, ConversationID: m.ConversationID, Role: string(m.Role),
-			Text: m.Text(), Blocks: blocks, CreatedAt: m.CreatedAt, RunID: m.RunID,
-			Usage: usageDTO(m.Usage),
+			Text: m.Text(), Blocks: blocks, Media: mediaDTOs,
+			CreatedAt: m.CreatedAt, RunID: m.RunID, Usage: usageDTO(m.Usage),
 		})
 	}
 	return ConversationDetailDTO{Conversation: conversationDTO(detail.Conversation), Messages: messages}, nil
@@ -297,6 +343,10 @@ func (s *Service) MoveConversation(ctx context.Context, conversationID, projectI
 		return ConversationDTO{}, err
 	}
 	return conversationDTO(*conv), nil
+}
+
+func (s *Service) DeleteConversation(ctx context.Context, conversationID string) error {
+	return s.svc.DeleteConversation(ctx, conversationID)
 }
 
 func (s *Service) SearchConversations(ctx context.Context, query string, limit int) ([]SearchResultDTO, error) {
@@ -337,6 +387,7 @@ func (s *Service) StartRun(ctx context.Context, req StartRunRequestDTO) (RunHand
 		ModeID:         req.ModeID,
 		ProviderID:     req.ProviderID,
 		Attachments:    req.Attachments,
+		MediaIDs:       req.MediaIDs,
 	})
 	if err != nil {
 		return RunHandleDTO{}, err

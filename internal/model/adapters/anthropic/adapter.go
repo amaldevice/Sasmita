@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,6 +144,20 @@ type wireMessage struct {
 	Content []json.RawMessage `json:"content"`
 }
 
+// wireImageBlock is built only at encode time from stored media bytes. Field
+// order is fixed so the canonical request stays byte-identical across turns
+// (ADR-0001, ticket #67).
+type wireImageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+type wireImageBlock struct {
+	Type   string          `json:"type"`
+	Source wireImageSource `json:"source"`
+}
+
 type wireTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
@@ -190,20 +205,9 @@ func encode(req model.StreamRequest, breakpoints bool) ([]byte, error) {
 			body.System = append(body.System, block)
 			continue
 		}
-		wm := wireMessage{Role: m.Role, Content: make([]json.RawMessage, 0, max(1, len(m.Blocks)))}
-		if len(m.Blocks) == 0 {
-			text, err := model.MarshalDeterministic(struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			}{Type: "text", Text: m.Content})
-			if err != nil {
-				return nil, err
-			}
-			wm.Content = append(wm.Content, text)
-		} else {
-			for _, raw := range m.Blocks {
-				wm.Content = append(wm.Content, append(json.RawMessage(nil), raw...))
-			}
+		wm, err := wireMessageOf(m, req.Media)
+		if err != nil {
+			return nil, err
 		}
 		body.Messages = append(body.Messages, wm)
 	}
@@ -229,6 +233,64 @@ func encode(req model.StreamRequest, breakpoints bool) ([]byte, error) {
 		}
 	}
 	return model.MarshalDeterministic(body)
+}
+
+// wireMessageOf replays stored provider blocks verbatim and resolves neutral
+// image references to base64 image source blocks at encode time. Image bytes
+// come only from the media store, so the same stored bytes always produce the
+// same wire bytes (ADR-0001; ticket #67).
+func wireMessageOf(m model.Message, media model.MediaSource) (wireMessage, error) {
+	wm := wireMessage{Role: m.Role, Content: make([]json.RawMessage, 0, max(1, len(m.Blocks)))}
+	if len(m.Blocks) == 0 {
+		text, err := model.MarshalDeterministic(struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}{Type: "text", Text: m.Content})
+		if err != nil {
+			return wireMessage{}, err
+		}
+		wm.Content = append(wm.Content, text)
+		return wm, nil
+	}
+	for _, raw := range m.Blocks {
+		block, err := wireBlock(raw, media)
+		if err != nil {
+			return wireMessage{}, err
+		}
+		wm.Content = append(wm.Content, block)
+	}
+	return wm, nil
+}
+
+// wireBlock converts only neutral media references. Already-stored provider
+// blocks are copied byte-for-byte and never re-serialized.
+func wireBlock(raw json.RawMessage, media model.MediaSource) (json.RawMessage, error) {
+	var probe struct {
+		Type    string `json:"type"`
+		MediaID string `json:"mediaId"`
+		Mime    string `json:"mime"`
+	}
+	if json.Unmarshal(raw, &probe) != nil || probe.Type != "image" || probe.MediaID == "" {
+		return append(json.RawMessage(nil), raw...), nil
+	}
+	if media == nil {
+		return nil, fmt.Errorf("image part %q has no media source", probe.MediaID)
+	}
+	data, mime, err := media.MediaBytes(probe.MediaID)
+	if err != nil {
+		return nil, err
+	}
+	if mime == "" {
+		mime = probe.Mime
+	}
+	return model.MarshalDeterministic(wireImageBlock{
+		Type: "image",
+		Source: wireImageSource{
+			Type:      "base64",
+			MediaType: mime,
+			Data:      base64.StdEncoding.EncodeToString(data),
+		},
+	})
 }
 
 // withCacheControl appends a marker to a raw block without re-serializing any

@@ -18,17 +18,18 @@ import (
 // metaFile is the on-disk mirror of an artifact's metadata. Payload bytes live
 // in sibling files so a checkpoint never rewrites source after it is stored.
 type metaFile struct {
-	ID             string    `json:"id"`
-	Ref            string    `json:"ref"`
-	URI            string    `json:"uri"`
-	ProjectID      string    `json:"projectId,omitempty"`
-	SourceKind     SourceKind `json:"sourceKind"`
-	RuntimeVersion string    `json:"runtimeVersion"`
-	Manifest       Manifest  `json:"manifest"`
-	Status         Status    `json:"status"`
-	CreatedAt      string    `json:"createdAt"`
-	UpdatedAt      string    `json:"updatedAt"`
-	Versions       []Version `json:"versions"`
+	ID             string            `json:"id"`
+	Ref            string            `json:"ref"`
+	URI            string            `json:"uri"`
+	ProjectID      string            `json:"projectId,omitempty"`
+	SourceKind     SourceKind        `json:"sourceKind"`
+	RuntimeVersion string            `json:"runtimeVersion"`
+	Manifest       Manifest          `json:"manifest"`
+	Status         Status            `json:"status"`
+	CreatedAt      string            `json:"createdAt"`
+	UpdatedAt      string            `json:"updatedAt"`
+	Versions       []Version         `json:"versions"`
+	Attempts       []RevisionAttempt `json:"attempts,omitempty"`
 }
 
 // Store persists immutable artifact versions. The filesystem is authoritative
@@ -59,7 +60,7 @@ func (s *Store) nextID() string {
 	return randomID()
 }
 
-func (s *Store) dir(id string) string { return filepath.Join(s.Dir, id) }
+func (s *Store) dir(id string) string      { return filepath.Join(s.Dir, id) }
 func (s *Store) metaPath(id string) string { return filepath.Join(s.dir(id), "meta.json") }
 
 func atomicWrite(path string, data []byte) error {
@@ -137,6 +138,22 @@ func (s *Store) writeVersion(a *Artifact, v Version, isNew bool) error {
 		Size: v.Size, CreatedAt: now,
 	}
 	a.Versions = append(a.Versions, stored)
+	return s.writeMeta(a)
+}
+
+// RecordAttempt persists one revise attempt without touching version bytes.
+// A rejected attempt stays observable in history while the latest valid
+// version remains the one served (ticket #84).
+func (s *Store) RecordAttempt(id string, attempt RevisionAttempt) error {
+	a, err := s.Load(id)
+	if err != nil {
+		return err
+	}
+	a.Attempts = append(a.Attempts, attempt)
+	return s.writeMeta(&a)
+}
+
+func (s *Store) writeMeta(a *Artifact) error {
 	meta, err := json.MarshalIndent(metaFrom(a), "", "  ")
 	if err != nil {
 		return err
@@ -152,6 +169,7 @@ func metaFrom(a *Artifact) metaFile {
 		ID: a.ID, Ref: a.Ref, URI: a.URI, ProjectID: a.ProjectID, SourceKind: a.SourceKind,
 		RuntimeVersion: a.RuntimeVersion, Manifest: a.Manifest, Status: a.Status,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, Versions: a.Versions,
+		Attempts: a.Attempts,
 	}
 }
 
@@ -160,6 +178,7 @@ func artifactFrom(m metaFile) Artifact {
 		ID: m.ID, Ref: m.Ref, ProjectID: m.ProjectID, URI: m.URI,
 		SourceKind: m.SourceKind, RuntimeVersion: m.RuntimeVersion,
 		Manifest: m.Manifest, Status: m.Status, Versions: m.Versions,
+		Attempts: m.Attempts,
 	}
 }
 
@@ -249,6 +268,23 @@ func (s *Store) SetStatus(id string, status Status) error {
 		return err
 	}
 	return s.mirror(&a)
+}
+
+// Remove deletes an artifact's payload directory. The caller removes the
+// mirrored database rows first; an artifact shared with another conversation
+// must never be passed here (ticket #76).
+func (s *Store) Remove(id string) error {
+	if s.Dir == "" {
+		return errors.New("artifact directory is not configured")
+	}
+	if !validID(id) {
+		return ErrInvalidID
+	}
+	err := os.RemoveAll(s.dir(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // VersionSource returns the source of one specific immutable version.

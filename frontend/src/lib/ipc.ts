@@ -1,5 +1,7 @@
 import { bind, Channel, isMyGo } from 'mygo-runtime';
 import approvalReplay from '../fixtures/approval-events.json';
+import artifactReviseReplay from '../fixtures/artifact-revise.json';
+import queryReplay from '../fixtures/query-table-events.json';
 import replay from '../fixtures/run-events.json';
 import toolReplay from '../fixtures/tool-events.json';
 import uiDataFixture from '../fixtures/ui-data.json';
@@ -8,17 +10,29 @@ import uiReplay from '../fixtures/ui-blocks.json';
 import visualReplay from '../fixtures/visual-first.json';
 import { shellService } from '../mygo';
 import { isActiveStatus, latestSeq } from './activity';
+import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
   Approval,
   ApprovalDecision,
+  Attachment,
+  BackupResult,
   CompactionRecord,
   Conversation,
   ConversationDetail,
+  ConversationExport,
+  DataCounts,
+  DataUsage,
+  GenerationTask,
+  PasteMediaRequest,
   Project,
+  ReportExport,
+  ReportSection,
+  RestoreResult,
   Role,
   RunEvent,
+  StartGenerationRequest,
   SearchResult,
   RunHandle,
   RunRecord,
@@ -40,10 +54,17 @@ export interface IPC {
   getConversation(conversationId: string): Promise<ConversationDetail>;
   renameConversation(conversationId: string, title: string): Promise<Conversation>;
   moveConversation(conversationId: string, projectId: string): Promise<Conversation>;
+  /** Explicit user action: remove one conversation and everything it owns. */
+  deleteConversation(conversationId: string): Promise<void>;
   searchConversations(query: string, limit: number): Promise<SearchResult[]>;
   listProjects(): Promise<Project[]>;
-  /** Native file picker; returns filesystem paths usable as tool roots. */
-  pickAttachments(): Promise<string[]>;
+  /** Native picker plus import; returns typed media/document descriptors. */
+  pickAttachments(conversationId?: string): Promise<Attachment[]>;
+  /**
+   * Paste/drop image bytes into the same import path as the picker. The
+   * payload is bounded; raw bytes are never persisted or put in the DOM.
+   */
+  attachMedia(conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]>;
   startRun(req: StartRunRequest, onEvent: (event: RunEvent) => void): Promise<RunHandle>;
   cancelRun(runId: string): Promise<void>;
   listRuns(conversationId: string): Promise<RunRecord[]>;
@@ -52,16 +73,56 @@ export interface IPC {
   listPendingApprovals(conversationId: string): Promise<Approval[]>;
   /** User-requested compaction; returns the stored structured summary. */
   compactConversation(conversationId: string): Promise<CompactionRecord>;
+  /** Native folder picker plus Markdown/media/artifact export. */
+  exportConversation(conversationId: string): Promise<ConversationExport>;
   /** args is the exact bound payload; an empty or changed value must be rejected. */
   resolveApproval(approvalId: string, decision: ApprovalDecision, args: string): Promise<void>;
   /** Bounded, read-only fetch of a large dataset referenced by a UI block. */
   getUIData(ref: string, limit: number): Promise<UIData>;
   /** Persist a committed, debounced view-local state patch as an append-only event. */
   saveUIState(runId: string, blockId: string, patch: Record<string, unknown>): Promise<void>;
+  /** Long-form report workflow (TAD §12, ticket #86). */
+  startGeneration(req: StartGenerationRequest): Promise<GenerationTask>;
+  approveOutline(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle>;
+  pauseGeneration(taskId: string): Promise<void>;
+  resumeGeneration(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle>;
+  cancelGeneration(taskId: string): Promise<void>;
+  getGenerationTask(taskId: string): Promise<GenerationTask>;
+  listGenerationTasks(conversationId: string): Promise<GenerationTask[]>;
+  /** Settings › Data: usage and user-chosen backup/restore (#77). */
+  getDataUsage(): Promise<DataUsage>;
+  backupData(): Promise<BackupResult>;
+  restoreData(): Promise<RestoreResult>;
+  /** Editing and export append immutable versions; approved work is preserved. */
+  approveSection(taskId: string, sectionId: string): Promise<void>;
+  regenerateSection(taskId: string, sectionId: string): Promise<void>;
+  rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void>;
+  continueSection(taskId: string, sectionId: string, instruction: string): Promise<void>;
+  exportReport(taskId: string): Promise<ReportExport>;
 }
 
-// The generated client is refreshed by `mygo generate`; these two bindings use
-// the same typed bridge for commands added in ticket #23.
+// The generated client is refreshed by `mygo generate`; these local bindings
+// use the same typed bridge for commands added after generation.
+const pickAttachmentsBinding = bind<[string], Attachment[]>(
+  'shellService.PickAttachments', (conversationID: string) => [conversationID],
+);
+const attachMediaBinding = bind<[PasteMediaRequest], Attachment[]>(
+  'shellService.AttachMedia', (req: PasteMediaRequest) => [req],
+);
+
+/** Bound clipboard/drop payload; mirrors media.MaxImageBytes on the Go side. */
+export const MAX_PASTE_BYTES = 20 * 1024 * 1024;
+
+// Chunked so a large clipboard image never overflows fromCharCode's argument
+// limit. The encoded string exists only for the duration of the IPC call.
+function encodeBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
 const listPendingApprovalsBinding = bind<[string], Approval[]>(
   'shellService.ListPendingApprovals', (conversationID: string) => [conversationID],
 );
@@ -70,6 +131,61 @@ const resolveApprovalBinding = bind<[string, string, string], void>(
 );
 const compactConversationBinding = bind<[string], CompactionRecord>(
   'shellService.CompactConversation', (conversationID: string) => [conversationID],
+);
+const exportConversationBinding = bind<[string], ConversationExport>(
+  'shellService.ExportConversation', (conversationID: string) => [conversationID],
+);
+const deleteConversationBinding = bind<[string], void>(
+  'shellService.DeleteConversation', (conversationID: string) => [conversationID],
+);
+// Generated mygo.ts is refreshed by `mygo generate`; these long-form bindings
+// are declared locally for the same typed bridge (ticket #86).
+const startGenerationBinding = bind<[StartGenerationRequest], string>(
+  'shellService.StartGeneration', (req: StartGenerationRequest) => [req],
+);
+const approveOutlineBinding = bind<[string, Channel<RunEvent>], string>(
+  'shellService.ApproveOutline', (taskID: string, events: Channel<RunEvent>) => [taskID, events],
+);
+const pauseGenerationBinding = bind<[string], void>(
+  'shellService.PauseGeneration', (taskID: string) => [taskID],
+);
+const resumeGenerationBinding = bind<[string, Channel<RunEvent>], string>(
+  'shellService.ResumeGeneration', (taskID: string, events: Channel<RunEvent>) => [taskID, events],
+);
+const cancelGenerationBinding = bind<[string], void>(
+  'shellService.CancelGeneration', (taskID: string) => [taskID],
+);
+const getGenerationTaskBinding = bind<[string], GenerationTask>(
+  'shellService.GetGenerationTask', (taskID: string) => [taskID],
+);
+const listGenerationTasksBinding = bind<[string], GenerationTask[]>(
+  'shellService.ListGenerationTasks', (conversationID: string) => [conversationID],
+);
+// Data commands are declared locally: generated mygo.ts is refreshed by
+// `mygo generate`, but the shell owns the native file dialogs.
+const getDataUsageBinding = bind<[], DataUsage>(
+  'shellService.GetDataUsage', () => [],
+);
+const backupDataBinding = bind<[], BackupResult>(
+  'shellService.BackupData', () => [],
+);
+const restoreDataBinding = bind<[], RestoreResult>(
+  'shellService.RestoreData', () => [],
+);
+const approveSectionBinding = bind<[string, string], void>(
+  'shellService.ApproveSection', (taskID: string, sectionID: string) => [taskID, sectionID],
+);
+const regenerateSectionBinding = bind<[string, string], void>(
+  'shellService.RegenerateSection', (taskID: string, sectionID: string) => [taskID, sectionID],
+);
+const rewriteSelectionBinding = bind<[string, string, string, string], void>(
+  'shellService.RewriteSelection', (taskID: string, sectionID: string, old: string, next: string) => [taskID, sectionID, old, next],
+);
+const continueSectionBinding = bind<[string, string, string], void>(
+  'shellService.ContinueSection', (taskID: string, sectionID: string, instruction: string) => [taskID, sectionID, instruction],
+);
+const exportReportBinding = bind<[string], ReportExport>(
+  'shellService.ExportReport', (taskID: string) => [taskID],
 );
 
 /** Uses the TypeScript client generated from the Go bindings by `mygo generate`. */
@@ -130,6 +246,10 @@ export class MyGoIPC implements IPC {
     return shellService.moveConversation(conversationId, projectId);
   }
 
+  async deleteConversation(conversationId: string): Promise<void> {
+    await deleteConversationBinding(conversationId);
+  }
+
   async searchConversations(query: string, limit: number): Promise<SearchResult[]> {
     return shellService.searchConversations(query, limit);
   }
@@ -138,8 +258,13 @@ export class MyGoIPC implements IPC {
     return shellService.listProjects();
   }
 
-  pickAttachments(): Promise<string[]> {
-    return shellService.pickAttachments();
+  pickAttachments(conversationId = ''): Promise<Attachment[]> {
+    return pickAttachmentsBinding(conversationId);
+  }
+
+  async attachMedia(conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]> {
+    if (bytes.byteLength > MAX_PASTE_BYTES) throw new Error('image_too_large');
+    return attachMediaBinding({ conversationId, name, data: encodeBase64(bytes) });
   }
 
   getRunSnapshot(runId: string): Promise<RunSnapshot> {
@@ -159,6 +284,10 @@ export class MyGoIPC implements IPC {
     return compactConversationBinding(conversationId);
   }
 
+  exportConversation(conversationId: string): Promise<ConversationExport> {
+    return exportConversationBinding(conversationId);
+  }
+
   async getUIData(ref: string, limit: number): Promise<UIData> {
     const data = await shellService.getUIData(ref, limit);
     return { ref: data.ref, rows: (data.rows ?? []) as UIData['rows'], truncated: !!data.truncated };
@@ -166,6 +295,74 @@ export class MyGoIPC implements IPC {
 
   async saveUIState(runId: string, blockId: string, patch: Record<string, unknown>): Promise<void> {
     await shellService.saveUIState(runId, blockId, patch);
+  }
+
+  async startGeneration(req: StartGenerationRequest): Promise<GenerationTask> {
+    const taskId = await startGenerationBinding(req);
+    return getGenerationTaskBinding(taskId);
+  }
+
+  async approveOutline(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const events = new Channel<RunEvent>((event) => onEvent(event));
+    const runId = await approveOutlineBinding(taskId, events);
+    return { runId };
+  }
+
+  async pauseGeneration(taskId: string): Promise<void> {
+    await pauseGenerationBinding(taskId);
+  }
+
+  async resumeGeneration(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const events = new Channel<RunEvent>((event) => onEvent(event));
+    const runId = await resumeGenerationBinding(taskId, events);
+    return { runId };
+  }
+
+  async cancelGeneration(taskId: string): Promise<void> {
+    await cancelGenerationBinding(taskId);
+  }
+
+  getGenerationTask(taskId: string): Promise<GenerationTask> {
+    return getGenerationTaskBinding(taskId);
+  }
+
+  listGenerationTasks(conversationId: string): Promise<GenerationTask[]> {
+    return listGenerationTasksBinding(conversationId);
+  }
+
+  getDataUsage(): Promise<DataUsage> {
+    return getDataUsageBinding();
+  }
+
+  backupData(): Promise<BackupResult> {
+    return backupDataBinding();
+  }
+
+  async restoreData(): Promise<RestoreResult> {
+    const result = await restoreDataBinding();
+    // The Go side rebuilt its service graph over the swapped data directory;
+    // the renderer must reload to drop its own view of the old history.
+    return { ...result, reload: true };
+  }
+
+  async approveSection(taskId: string, sectionId: string): Promise<void> {
+    await approveSectionBinding(taskId, sectionId);
+  }
+
+  async regenerateSection(taskId: string, sectionId: string): Promise<void> {
+    await regenerateSectionBinding(taskId, sectionId);
+  }
+
+  async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
+    await rewriteSelectionBinding(taskId, sectionId, old, next);
+  }
+
+  async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
+    await continueSectionBinding(taskId, sectionId, instruction);
+  }
+
+  exportReport(taskId: string): Promise<ReportExport> {
+    return exportReportBinding(taskId);
   }
 }
 
@@ -178,6 +375,12 @@ interface StoredApproval {
   card: Approval;
 }
 
+interface StoredData {
+  usage: DataUsage;
+  lastBackup: BackupResult | null;
+  lastRestore: RestoreResult | null;
+}
+
 interface StoredState {
   conversations: Conversation[];
   details: Record<string, ConversationDetail>;
@@ -186,7 +389,33 @@ interface StoredState {
   projects: Project[];
   approvals: Record<string, StoredApproval>;
   attachmentsByRun: Record<string, string[]>;
+  generations: GenerationTask[];
+  reportExports: ReportExport[];
+  conversationExports: ConversationExport[];
+  mediaIdsByRun: Record<string, string[]>;
+  mediaById: Record<string, Attachment>;
+  data: StoredData;
 }
+
+// The fake build reports a schema version; no migration SQL runs in seam 2.
+const FAKE_SCHEMA_VERSION = 20;
+
+// A 1x1 PNG stands in for the app-owned media:// route in fake mode. The DOM
+// only ever holds this tiny placeholder, never a full-size image as base64.
+const FAKE_PREVIEW = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+const fakeImage: Attachment = {
+  id: 'media-image-1', kind: 'image', mime: 'image/png', name: 'whiteboard.png',
+  size: 1024, width: 640, height: 480, previewUrl: FAKE_PREVIEW,
+};
+const fakeAudio: Attachment = {
+  id: 'media-audio-1', kind: 'audio', mime: 'audio/mpeg', name: 'voice-note.mp3', size: 2048,
+  durationSeconds: 3, previewUrl: 'media://media-audio-1',
+};
+const fakeVideo: Attachment = {
+  id: 'media-video-1', kind: 'video', mime: 'video/mp4', name: 'screen-recording.mp4',
+  size: 4096, durationSeconds: 12.345, previewUrl: 'media://media-video-1',
+};
 
 function seedState(): StoredState {
   const now = new Date().toISOString();
@@ -209,7 +438,49 @@ function seedState(): StoredState {
     ],
     approvals: {},
     attachmentsByRun: {},
+    generations: [],
+    reportExports: [],
+    conversationExports: [],
+    mediaIdsByRun: {},
+    mediaById: {},
+    data: {
+      usage: {
+        historyBytes: 2 * 1024 * 1024,
+        artifactsBytes: 512 * 1024,
+        mediaBytes: 1024 * 1024,
+        totalBytes: 3 * 1024 * 1024 + 512 * 1024,
+      },
+      lastBackup: null,
+      lastRestore: null,
+    },
   };
+}
+
+/** Mirrors the Go send gate for seam 2. Missing metadata stays unknown. */
+function fakeSendGate(req: StartRunRequest, media: Attachment[]): void {
+  let stored: { models?: Record<string, ModelInfo[]> } = {};
+  try {
+    const raw = localStorage.getItem(CONNECTIONS_STORAGE_KEY);
+    if (raw) stored = JSON.parse(raw) as typeof stored;
+  } catch {
+    return;
+  }
+  const list = stored.models?.[req.providerId ?? ''] ?? [];
+  const model = list.find((info) => info.id === (req.modelRef || list[0]?.id));
+  if (!model) return;
+  const refused: Modality[] = [];
+  const seen = new Set<Modality>();
+  for (const item of media) {
+    if (item.kind === 'document') continue;
+    const modality = item.kind;
+    if (!seen.has(modality) && capabilityOf(model, modality) === 'unsupported') {
+      seen.add(modality);
+      refused.push(modality);
+    }
+  }
+  if (refused.length > 0) {
+    throw new Error(`media_unsupported model=${model.id} modalities=${refused.join(',')}`);
+  }
 }
 
 /**
@@ -224,6 +495,7 @@ export class FakeIPC implements IPC {
   private listeners = new Map<string, (event: RunEvent) => void>();
   private decisions = new Map<string, (decision: ApprovalDecision) => void>();
   private nextRun = 1;
+  private nextMedia = 1;
 
   constructor() {
     try {
@@ -238,11 +510,29 @@ export class FakeIPC implements IPC {
             projects: parsed.projects ?? seedState().projects,
             approvals: parsed.approvals ?? {},
             attachmentsByRun: parsed.attachmentsByRun ?? {},
+            generations: parsed.generations ?? [],
+            reportExports: parsed.reportExports ?? [],
+            conversationExports: parsed.conversationExports ?? [],
+            mediaIdsByRun: parsed.mediaIdsByRun ?? {},
+            mediaById: parsed.mediaById ?? {},
+            data: parsed.data ?? seedState().data,
           }
         : seedState();
     } catch {
       this.state = seedState();
     }
+    // A reload is an application restart: a drafting task is paused and its
+    // unfinished section returns to queued, mirroring RecoverStaleRuns.
+    let recovered = false;
+    for (const task of this.state.generations) {
+      if (task.status !== 'drafting') continue;
+      task.status = 'paused';
+      for (const section of task.sections) {
+        if (section.state === 'drafting') section.state = 'queued';
+      }
+      recovered = true;
+    }
+    if (recovered) this.save();
   }
 
   private save(): void {
@@ -304,6 +594,31 @@ export class FakeIPC implements IPC {
     return this.state.conversations.find((c) => c.id === conversationId)!;
   }
 
+  async deleteConversation(conversationId: string): Promise<void> {
+    const runIds = this.state.runs
+      .filter((run) => run.conversationId === conversationId)
+      .map((run) => run.runId);
+    this.state.conversations = this.state.conversations.filter((c) => c.id !== conversationId);
+    delete this.state.details[conversationId];
+    for (const runId of runIds) {
+      delete this.state.snapshots[runId];
+      delete this.state.attachmentsByRun[runId];
+      delete this.state.mediaIdsByRun[runId];
+    }
+    this.state.runs = this.state.runs.filter((run) => run.conversationId !== conversationId);
+    this.state.approvals = Object.fromEntries(
+      Object.entries(this.state.approvals).filter(([, approval]) => approval.conversationId !== conversationId),
+    );
+    const removedExports = new Set(
+      this.state.generations
+        .filter((task) => task.conversationId === conversationId)
+        .map((task) => `export-${task.id}`),
+    );
+    this.state.reportExports = this.state.reportExports.filter((item) => !removedExports.has(item.artifactId));
+    this.state.generations = this.state.generations.filter((task) => task.conversationId !== conversationId);
+    this.save();
+  }
+
   async searchConversations(query: string, limit: number): Promise<SearchResult[]> {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (terms.length === 0) return [];
@@ -324,8 +639,47 @@ export class FakeIPC implements IPC {
     return structuredClone(this.state.projects);
   }
 
-  async pickAttachments(): Promise<string[]> {
-    return ['note.txt'];
+  async pickAttachments(): Promise<Attachment[]> {
+    const params = new URLSearchParams(location.search);
+    // Seam 2 mirrors the Go import refusals without carrying any video bytes.
+    if (params.get('videoFormat') === '1') throw new Error('video_unsupported');
+    if (params.get('videoLarge') === '1') throw new Error('video_too_large');
+    if (params.get('image') === '1') {
+      this.state.mediaById[fakeImage.id] = fakeImage;
+      this.save();
+      return [fakeImage];
+    }
+    // Refusal seams for the plain-language audio errors (ticket #71).
+    if (params.get('audio') === 'large') throw new Error('audio_too_large');
+    if (params.get('audio') === 'bad') throw new Error('audio_unsupported');
+    if (params.get('audio') === '1') {
+      this.state.mediaById[fakeAudio.id] = fakeAudio;
+      this.save();
+      return [fakeAudio];
+    }
+    if (params.get('video') === '1') {
+      this.state.mediaById[fakeVideo.id] = fakeVideo;
+      this.save();
+      return [fakeVideo];
+    }
+    return [{
+      id: 'note.txt', kind: 'document', mime: 'text/plain', name: 'note.txt',
+      size: 16, path: 'note.txt',
+    }];
+  }
+
+  async attachMedia(_conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]> {
+    if (bytes.byteLength > MAX_PASTE_BYTES) throw new Error('image_too_large');
+    // Fake mode keeps only the opaque ID, the name and the tiny preview; the
+    // pasted bytes are never written to localStorage or into the DOM.
+    const id = `media-paste-${Date.now()}-${this.nextMedia++}`;
+    const attachment: Attachment = {
+      id, kind: 'image', mime: 'image/png', name: name || 'clipboard.png',
+      size: bytes.byteLength, previewUrl: FAKE_PREVIEW,
+    };
+    this.state.mediaById[id] = attachment;
+    this.save();
+    return [attachment];
   }
 
   async compactConversation(conversationId: string): Promise<CompactionRecord> {
@@ -349,6 +703,30 @@ export class FakeIPC implements IPC {
     }
     this.save();
     return record;
+  }
+
+  async exportConversation(conversationId: string): Promise<ConversationExport> {
+    const conversation = this.state.conversations.find((item) => item.id === conversationId);
+    if (!conversation) throw new Error(`conversation ${conversationId} not found`);
+    const detail = this.state.details[conversationId];
+    const messages = detail?.messages ?? [];
+    const mediaCount = new Set(messages.flatMap((m) => (m.media ?? []).map((item) => item.id))).size;
+    const taskIds = this.state.generations
+      .filter((task) => task.conversationId === conversationId)
+      .map((task) => task.id);
+    const artifactCount = this.state.reportExports.filter((item) =>
+      taskIds.some((id) => item.artifactId.endsWith(id)),
+    ).length;
+    const record: ConversationExport = {
+      conversationId,
+      path: conversationId,
+      markdownPath: `${conversationId}/conversation.md`,
+      mediaCount,
+      artifactCount,
+    };
+    this.state.conversationExports.push(record);
+    this.save();
+    return structuredClone(record);
   }
 
   async getRunSnapshot(runId: string): Promise<RunSnapshot> {
@@ -452,6 +830,9 @@ export class FakeIPC implements IPC {
     const detail = this.state.details[req.conversationId];
     if (!detail) throw new Error(`conversation ${req.conversationId} not found`);
 
+    const mediaIds = [...(req.mediaIds ?? [])];
+    const media = mediaIds.map((id) => this.state.mediaById[id]).filter((a): a is Attachment => !!a);
+    fakeSendGate(req, media); // before any run or message is stored
     detail.messages = [
       ...detail.messages,
       {
@@ -459,6 +840,7 @@ export class FakeIPC implements IPC {
         conversationId: req.conversationId,
         role: 'user',
         text: req.text,
+        media: media.length > 0 ? media : undefined,
         createdAt: new Date().toISOString(),
       },
     ];
@@ -469,6 +851,7 @@ export class FakeIPC implements IPC {
       answer: '',
     });
     this.state.attachmentsByRun[runId] = [...(req.attachments ?? [])];
+    this.state.mediaIdsByRun[runId] = mediaIds;
     this.save();
     this.replay(runId, req.conversationId, onEvent);
     return { runId };
@@ -492,6 +875,299 @@ export class FakeIPC implements IPC {
     return { runId: resumedId };
   }
 
+  async startGeneration(req: StartGenerationRequest): Promise<GenerationTask> {
+    const now = new Date().toISOString();
+    const outline = req.outline.map((item, i) => ({
+      id: item.id || `o${i + 1}`, title: item.title, requirements: item.requirements ?? '',
+    }));
+    const task: GenerationTask = {
+      id: `gen-${Date.now()}`,
+      conversationId: req.conversationId,
+      title: req.title || 'Report',
+      modelRef: req.modelRef ?? '',
+      providerId: req.providerId,
+      status: 'awaiting_outline',
+      outline,
+      outlineApproved: false,
+      sections: outline.map((item, i) => ({
+        id: `gen-s${i + 1}`,
+        taskId: `gen-${Date.now()}`,
+        outlineId: item.id,
+        position: i + 1,
+        title: item.title,
+        requirements: item.requirements ?? '',
+        state: 'queued',
+        content: '',
+        version: 1,
+      })),
+      budgetTokens: Math.max(1, Math.min(req.budgetTokens || 32_000, 128_000)),
+      usedTokens: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    // Keep task IDs consistent between the task and its sections.
+    for (const section of task.sections) section.taskId = task.id;
+    this.state.generations.push(task);
+    this.save();
+    return structuredClone(task);
+  }
+
+  async approveOutline(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.status !== 'awaiting_outline') throw new Error(`task ${taskId} cannot be approved`);
+    task.outlineApproved = true;
+    task.status = 'drafting';
+    return this.draftSections(task, onEvent);
+  }
+
+  async pauseGeneration(taskId: string): Promise<void> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.currentRunId) await this.cancelRun(task.currentRunId);
+    task.status = 'paused';
+    for (const section of task.sections) {
+      if (section.state === 'drafting') section.state = 'queued';
+    }
+    this.save();
+  }
+
+  async resumeGeneration(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.status !== 'paused' && task.status !== 'drafting') {
+      throw new Error(`task ${taskId} cannot be resumed`);
+    }
+    for (const section of task.sections) {
+      if (section.state === 'drafting') section.state = 'queued';
+    }
+    task.status = 'drafting';
+    return this.draftSections(task, onEvent);
+  }
+
+  async cancelGeneration(taskId: string): Promise<void> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.currentRunId) await this.cancelRun(task.currentRunId);
+    task.status = 'cancelled';
+    this.save();
+  }
+
+  async getGenerationTask(taskId: string): Promise<GenerationTask> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    return structuredClone(task);
+  }
+
+  async listGenerationTasks(conversationId: string): Promise<GenerationTask[]> {
+    return this.state.generations
+      .filter((task) => task.conversationId === conversationId)
+      .map((task) => structuredClone(task));
+  }
+
+  async getDataUsage(): Promise<DataUsage> {
+    return structuredClone(this.state.data.usage);
+  }
+
+  async backupData(): Promise<BackupResult> {
+    const counts: DataCounts = {
+      conversations: this.state.conversations.length,
+      approvals: Object.keys(this.state.approvals).length,
+      artifacts: 1,
+      media: Object.keys(this.state.mediaById).length,
+    };
+    const result: BackupResult = {
+      path: `sasmita-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`,
+      bytes: this.state.data.usage.totalBytes,
+      schemaVersion: FAKE_SCHEMA_VERSION,
+      counts,
+    };
+    this.state.data.lastBackup = result;
+    this.save();
+    return structuredClone(result);
+  }
+
+  async restoreData(): Promise<RestoreResult> {
+    // The corrupt fixture exercises the plain refusal in seam 2 as well.
+    if (new URLSearchParams(location.search).get('corrupt') === '1') {
+      throw new Error('backup file is damaged or not a Sasmita backup');
+    }
+    const last = this.state.data.lastBackup;
+    const counts: DataCounts = last
+      ? structuredClone(last.counts)
+      : { conversations: 0, approvals: 0, artifacts: 0, media: 0 };
+    const result: RestoreResult = {
+      path: last?.path ?? '',
+      schemaVersion: last?.schemaVersion ?? FAKE_SCHEMA_VERSION,
+      counts,
+      reload: false,
+    };
+    this.state.data.lastRestore = result;
+    this.save();
+    return result;
+  }
+
+  private editableSection(taskId: string, sectionId: string): ReportSection {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    const section = task.sections.find((item) => item.id === sectionId);
+    if (!section) throw new Error(`generation section ${sectionId} not found`);
+    if (section.state !== 'done' && section.state !== 'approved') {
+      throw new Error(`section ${sectionId} is not finished`);
+    }
+    return section;
+  }
+
+  /** Version history is append-only: earlier bytes, including the approved
+   *  version, are never changed by a later edit. */
+  private appendSectionVersion(section: ReportSection, content: string): void {
+    const versions = section.versions ?? [];
+    if (versions.length === 0) {
+      versions.push({ number: 1, content: section.content, createdAt: new Date().toISOString() });
+    }
+    versions.push({ number: versions.length + 1, content, createdAt: new Date().toISOString() });
+    section.versions = versions;
+    section.content = content;
+    section.version = versions.length;
+    section.state = 'done';
+  }
+
+  async approveSection(taskId: string, sectionId: string): Promise<void> {
+    const section = this.editableSection(taskId, sectionId);
+    if (!section.versions || section.versions.length === 0) {
+      section.versions = [{ number: section.version || 1, content: section.content, createdAt: new Date().toISOString() }];
+    }
+    section.versions[section.versions.length - 1].approved = true;
+    section.state = 'approved';
+    this.save();
+  }
+
+  async regenerateSection(taskId: string, sectionId: string): Promise<void> {
+    const section = this.editableSection(taskId, sectionId);
+    this.appendSectionVersion(section, `Bagian ${section.position}: ${section.title} (ditulis ulang).`);
+    this.save();
+  }
+
+  async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
+    const section = this.editableSection(taskId, sectionId);
+    if (!old || section.content.split(old).length - 1 !== 1) {
+      throw new Error('teks yang dipilih harus cocok tepat satu kali');
+    }
+    this.appendSectionVersion(section, section.content.replace(old, next));
+    this.save();
+  }
+
+  async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
+    const section = this.editableSection(taskId, sectionId);
+    const tail = instruction.trim() ? ` Lanjutan: ${instruction.trim()}.` : ' Lanjutan bagian ini.';
+    this.appendSectionVersion(section, `${section.content}${tail}`);
+    this.save();
+  }
+
+  async exportReport(taskId: string): Promise<ReportExport> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    const artifactId = `export-${taskId}`;
+    const version = this.state.reportExports.filter((item) => item.artifactId === artifactId).length + 1;
+    const record: ReportExport = {
+      artifactId,
+      ref: `artifact://${artifactId}`,
+      uri: `artifact://${artifactId}/`,
+      version,
+      sha256: `fake-${version}`,
+    };
+    this.state.reportExports.push(record);
+    this.save();
+    return structuredClone(record);
+  }
+
+  private reportStepMs(): number {
+    const raw = Number(new URLSearchParams(location.search).get('reportstep'));
+    return raw > 0 ? raw : 300;
+  }
+
+  private emitReportEvent(
+    runId: string,
+    snapshot: RunSnapshot,
+    event: RunEvent,
+    onEvent: (event: RunEvent) => void,
+  ): void {
+    snapshot.events.push(event);
+    onEvent(event);
+  }
+
+  /** Drafts each remaining section, committing it before moving to the next. */
+  private async draftSections(task: GenerationTask, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+    const runId = this.newRunId();
+    const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
+    this.state.snapshots[runId] = snapshot;
+    this.state.runs.push({ runId, conversationId: task.conversationId, status: 'running', answer: '' });
+    task.currentRunId = runId;
+    task.status = 'drafting';
+    this.save();
+    const controller = { cancelled: false };
+    this.controllers.set(runId, controller);
+    this.listeners.set(runId, onEvent);
+    void (async () => {
+      for (const section of task.sections) {
+        if (controller.cancelled || task.status === 'cancelled' || task.status === 'paused') break;
+        if (section.state === 'done' || section.state === 'approved') continue;
+        section.state = 'drafting';
+        this.save();
+        this.emitReportEvent(runId, snapshot, {
+          runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.section',
+          timestamp: new Date().toISOString(),
+          payload: {
+            version: 1, taskId: task.id, runId, sectionId: section.id,
+            position: section.position, title: section.title, state: 'drafting',
+          },
+        }, onEvent);
+        await new Promise((resolve) => setTimeout(resolve, this.reportStepMs()));
+        if (controller.cancelled) break;
+        section.state = 'done';
+        section.content = `Bagian ${section.position}: ${section.title}.`;
+        section.artifactId = `report-${task.id}-s${section.position}`;
+        task.usedTokens += 100;
+        task.continuitySummary = 'compaction summary\nplan:\n- (none)';
+        task.references = [...(task.references ?? []), `${section.position}. ${section.title} (${section.artifactId})`];
+        task.artifactIds = [...(task.artifactIds ?? []), section.artifactId];
+        this.save();
+        this.emitReportEvent(runId, snapshot, {
+          runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.section',
+          timestamp: new Date().toISOString(),
+          payload: {
+            version: 1, taskId: task.id, runId, sectionId: section.id,
+            position: section.position, title: section.title, state: 'done',
+            content: section.content, artifactId: section.artifactId,
+          },
+        }, onEvent);
+        this.emitReportEvent(runId, snapshot, {
+          runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.budget',
+          timestamp: new Date().toISOString(),
+          payload: {
+            version: 1, taskId: task.id, budgetTokens: task.budgetTokens,
+            usedTokens: task.usedTokens, estimated: true,
+          },
+        }, onEvent);
+        await new Promise((resolve) => setTimeout(resolve, this.reportStepMs()));
+      }
+      if (!controller.cancelled) {
+        task.status = task.status === 'cancelled' ? 'cancelled' : 'completed';
+        snapshot.status = task.status;
+        const record = this.state.runs.find((item) => item.runId === runId);
+        if (record) record.status = snapshot.status;
+        this.emitReportEvent(runId, snapshot, {
+          runId, seq: latestSeq(snapshot.events) + 1, type: 'run.completed',
+          timestamp: new Date().toISOString(), payload: { version: 1, status: 'completed' },
+        }, onEvent);
+        this.controllers.delete(runId);
+        this.listeners.delete(runId);
+        this.save();
+      }
+    })();
+    return { runId };
+  }
+
   private replay(runId: string, conversationId: string, onEvent: (event: RunEvent) => void): void {
     const detail = this.state.details[conversationId];
     const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
@@ -503,17 +1179,21 @@ export class FakeIPC implements IPC {
     const blocks: UIBlock[] = [];
 
     const params = new URLSearchParams(location.search);
-    const stream = (params.get('visual') === '1'
-      ? visualReplay
-      : params.get('approval') === '1'
-        ? approvalReplay
-        : params.get('tools') === '1'
-          ? toolReplay
-          : params.get('ui') === 'fallback'
-            ? uiFallbackReplay
-            : params.get('ui') === '1'
-              ? uiReplay
-              : replay) as RunEvent[];
+    const stream = (params.get('revision') === '1'
+      ? artifactReviseReplay
+      : params.get('visual') === '1'
+        ? visualReplay
+        : params.get('approval') === '1'
+          ? approvalReplay
+          : params.get('query') === '1'
+            ? queryReplay
+            : params.get('tools') === '1'
+              ? toolReplay
+              : params.get('ui') === 'fallback'
+                ? uiFallbackReplay
+                : params.get('ui') === '1'
+                  ? uiReplay
+                  : replay) as RunEvent[];
     void (async () => {
       for (const recorded of stream) {
         if (controller.cancelled) break;
