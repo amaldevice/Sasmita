@@ -105,6 +105,8 @@
   let modelId = $state('');
   let providerId = $state('');
   let sendNotice = $state('');
+  // Export reports the folder it wrote to; the Markdown lives there with links.
+  let exportPath = $state('');
   // Reading layout is view-local: Chat opens one column, Baca two columns below.
   let format = $state<AnswerFormat>(DEFAULT_FORMATS.chat);
   let panelArtifact = $state<ArtifactRecord | null>(null);
@@ -455,6 +457,13 @@
     compactionSummary = record.summary;
   }
 
+  async function exportConversation() {
+    if (!ipc || !selectedId) return;
+    menuOpen = false;
+    const result = await ipc.exportConversation(selectedId);
+    if (result.path) exportPath = result.markdownPath;
+  }
+
   type ReportCreateRequest = {
     title: string;
     prompt: string;
@@ -699,6 +708,9 @@
                     <Icon name="expand" size={16} />{i18n.t('openFolder')}
                   </button>
                 {/if}
+                <button role="menuitem" data-testid="export-conversation" onclick={() => void exportConversation()}>
+                  <Icon name="file" size={16} />{i18n.t('exportConversation')}
+                </button>
               </div>
             {/if}
           </div>
@@ -842,6 +854,9 @@
       <div class="dock" data-view={readingView}>
         {#if sendNotice}
           <p class="notice" data-testid="send-notice" role="status">{sendNotice}</p>
+        {/if}
+        {#if exportPath}
+          <p class="notice" data-testid="export-status" role="status">{i18n.t('exportDone')} <code>{exportPath}</code></p>
         {/if}
         <Composer
           bind:value={draft}

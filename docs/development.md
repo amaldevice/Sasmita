@@ -90,8 +90,8 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 ### Backup, restore, and data lifecycle
 
 - **Requirement:** consistent snapshot of database and artifact files, user-facing export and deletion, retention controls, and no automatic deletion of session history (TAD §13). Encryption at rest is evaluated only after backup/restore exists.
-- **Current:** WAL and versioned migrations ship; there is no snapshot, export, deletion, or retention control.
-- **Done when:** a restore of a snapshot taken before a migration reproduces conversations, approvals, and artifacts; export and deletion are reachable in Settings; history is never deleted automatically.
+- **Current:** WAL and versioned migrations ship; there is still no snapshot, deletion, or retention control. [#79](https://github.com/amaldevice/Sasmita/issues/79) (part of [#63](https://github.com/amaldevice/Sasmita/issues/63)) ships conversation export: the conversation menu asks the shell for a folder, then writes `conversation.md` with relative links plus the referenced media bytes and artifact versions. Canonical history is read-only throughout; no migration was added.
+- **Done when:** a restore of a snapshot taken before a migration reproduces conversations, approvals, and artifacts; export and deletion are reachable in Settings; history is never deleted automatically. The conversation export is covered by Go seam 1 (`tests/integration/export_seam1_test.go`, which checks the Markdown, links and copied files) and Playwright (`frontend/tests/export.spec.ts`).
 
 ### Native tray and menu (#85, part of #63)
 

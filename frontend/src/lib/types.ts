@@ -83,6 +83,15 @@ export interface ReportExport {
   sha256?: string;
 }
 
+/** Result of exporting a conversation to a folder chosen in the shell. */
+export interface ConversationExport {
+  conversationId: string;
+  path: string;
+  markdownPath: string;
+  mediaCount: number;
+  artifactCount: number;
+}
+
 export interface Conversation {
   id: string;
   projectId: string;
