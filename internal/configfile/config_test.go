@@ -1,13 +1,17 @@
 package configfile_test
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/configfile"
+	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/persistence/migrations"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
@@ -230,4 +234,195 @@ func TestLoadRejectsUnknownAuthAndCredentialHeaders(t *testing.T) {
 			t.Errorf("%s: config was accepted", name)
 		}
 	}
+}
+
+func TestLoadRejectsRawMCPSecrets(t *testing.T) {
+	for name, body := range map[string]string{
+		"raw token":  `{"mcpServers":{"x":{"transport":"http","url":"https://mcp.test/mcp","token":"secret"}}}`,
+		"raw apiKey": `{"mcpServers":{"x":{"transport":"http","url":"https://mcp.test/mcp","apiKey":"secret"}}}`,
+		"raw secret": `{"mcpServers":{"x":{"transport":"http","url":"https://mcp.test/mcp","secret":"secret"}}}`,
+		"credential header": `{"mcpServers":{"x":{"transport":"http","url":"https://mcp.test/mcp",` +
+			`"headers":{"Authorization":"Bearer sk-1"}}}}`,
+	} {
+		if _, err := configfile.Load(writeConfig(t, body)); err == nil {
+			t.Errorf("%s: MCP config was accepted", name)
+		}
+	}
+}
+
+func TestLoadMCPServersValidatesTransportAndEndpoint(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown transport": `{"mcpServers":{"x":{"transport":"sse","url":"https://mcp.test/mcp"}}}`,
+		"http without url":  `{"mcpServers":{"x":{"transport":"http"}}}`,
+		"stdio without cmd": `{"mcpServers":{"x":{"transport":"stdio"}}}`,
+	} {
+		if _, err := configfile.Load(writeConfig(t, body)); err == nil {
+			t.Errorf("%s: MCP config was accepted", name)
+		}
+	}
+	path := writeConfig(t, `{"mcpServers":{"x":{"url":"https://mcp.test/mcp","tokenEnv":"T"}}}`)
+	file, err := configfile.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp := file.MCPServers["x"]
+	if mcp.Transport != "http" || mcp.HeaderName != "Authorization" || mcp.SecretRef != "sasmita-mcp-x" {
+		t.Fatalf("defaults = %+v", mcp)
+	}
+}
+
+// assertNoMCPSecretInSQLite scans every table, independent of WAL checkpointing.
+func assertNoMCPSecretInSQLite(t *testing.T, db *sql.DB, secret string) {
+	t.Helper()
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		tables = append(tables, name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		found, err := db.Query(`SELECT * FROM "` + table + `"`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols, err := found.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		for found.Next() {
+			if err := found.Scan(ptrs...); err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains([]byte(fmt.Sprint(vals...)), []byte(secret)) {
+				found.Close()
+				t.Fatalf("seeded secret leaked into SQLite table %s", table)
+			}
+		}
+		found.Close()
+		if err := found.Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSeedMCPServersCreatesDisabledAndDoesNotOverwrite(t *testing.T) {
+	path := writeConfig(t, `{
+	  "mcpServers": {
+	    "remote": {
+	      "name": "Remote tools",
+	      "url": "https://mcp.test/mcp",
+	      "tokenEnv": "TEST_MCP_TOKEN",
+	      "headers": {"X-Title": "Sasmita"}
+	    },
+	    "local": {
+	      "name": "Local tools",
+	      "transport": "stdio",
+	      "command": "/usr/bin/local-mcp",
+	      "args": ["--stdio"],
+	      "envNames": ["TEST_MCP_LOCAL_ENV"]
+	    }
+	  }
+	}`)
+	t.Setenv("TEST_MCP_TOKEN", "mcp-secret-from-env")
+	t.Setenv("TEST_MCP_LOCAL_ENV", "stdio-secret-from-env")
+	file, err := configfile.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := repositories.New(db)
+	keys := &memorySecrets{values: map[string]string{}}
+	now := func() time.Time { return time.Unix(0, 0) }
+	if err := configfile.Seed(context.Background(), file, store, keys, now); err != nil {
+		t.Fatal(err)
+	}
+
+	remote, err := store.GetMCPServer(context.Background(), "remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remote.Enabled || remote.Transport != domain.MCPTransportHTTP || remote.URL != "https://mcp.test/mcp" {
+		t.Fatalf("seeded HTTP server = %+v, want disabled and pointed at the URL", remote)
+	}
+	if remote.SecretRef != "sasmita-mcp-remote" {
+		t.Fatalf("secret ref = %q", remote.SecretRef)
+	}
+	if !containsString(remote.HeaderNames, "Authorization") || !containsString(remote.HeaderNames, "X-Title") {
+		t.Fatalf("header names = %v", remote.HeaderNames)
+	}
+	raw, err := keys.Get(context.Background(), remote.SecretRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, headers := repositories.DecodeMCPSecret(raw)
+	if headers["Authorization"] != "mcp-secret-from-env" || headers["X-Title"] != "Sasmita" {
+		t.Fatalf("sealed headers = %v", headers)
+	}
+
+	local, err := store.GetMCPServer(context.Background(), "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local.Transport != domain.MCPTransportStdio || local.Command != "/usr/bin/local-mcp" || local.URL != "" {
+		t.Fatalf("seeded STDIO server = %+v", local)
+	}
+	raw, err = keys.Get(context.Background(), local.SecretRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _ := repositories.DecodeMCPSecret(raw)
+	if env["TEST_MCP_LOCAL_ENV"] != "stdio-secret-from-env" {
+		t.Fatalf("sealed env = %v", env)
+	}
+
+	assertNoMCPSecretInSQLite(t, db, "mcp-secret-from-env")
+	assertNoMCPSecretInSQLite(t, db, "stdio-secret-from-env")
+
+	// A second seed must not overwrite a server the user has edited/enabled.
+	remote.Name = "Edited by user"
+	remote.Enabled = true
+	if err := store.UpdateMCPServer(context.Background(), remote); err != nil {
+		t.Fatal(err)
+	}
+	if err := configfile.Seed(context.Background(), file, store, keys, now); err != nil {
+		t.Fatal(err)
+	}
+	again, err := store.GetMCPServer(context.Background(), "remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Name != "Edited by user" || !again.Enabled || again.URL != "https://mcp.test/mcp" {
+		t.Fatalf("seed overwrote an edited server: %+v", again)
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }

@@ -17,12 +17,22 @@ const mcpColumns = `id, name, transport, command, args_json, env_names_json, hea
 	secret_ref, enabled, startup_timeout_ms, call_timeout_ms, idle_timeout_ms,
 	concurrency, permission_profile, created_at, updated_at`
 
+// mcpEndpoint reuses migration 017's `command` column as the endpoint: a local
+// executable for STDIO, a URL for Streamable HTTP. The transport column says
+// which one to read, so no new migration or JSON-encoded field is needed.
+func mcpEndpoint(server *domain.MCPServer) string {
+	if server.Transport == domain.MCPTransportHTTP {
+		return strings.TrimSpace(server.URL)
+	}
+	return server.Command
+}
+
 // CreateMCPServer stores only names and an opaque reference; values never
 // reach this layer.
 func (s *Store) CreateMCPServer(ctx context.Context, server *domain.MCPServer) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO mcp_servers(`+mcpColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		server.ID, server.Name, string(server.Transport), server.Command,
+		server.ID, server.Name, string(server.Transport), mcpEndpoint(server),
 		encodeJSON(server.Args), encodeJSON(server.EnvNames), encodeJSON(server.HeaderNames),
 		server.SecretRef, boolInt(server.Enabled),
 		int(server.StartupTimeout/time.Millisecond), int(server.CallTimeout/time.Millisecond),
@@ -33,12 +43,12 @@ func (s *Store) CreateMCPServer(ctx context.Context, server *domain.MCPServer) e
 
 func scanMCPServer(row rowScanner) (*domain.MCPServer, error) {
 	var server domain.MCPServer
-	var transport string
+	var transport, endpoint string
 	var args, envNames, headerNames string
 	var enabled int
 	var startupMS, callMS, idleMS int
 	var created, updated string
-	err := row.Scan(&server.ID, &server.Name, &transport, &server.Command,
+	err := row.Scan(&server.ID, &server.Name, &transport, &endpoint,
 		&args, &envNames, &headerNames, &server.SecretRef, &enabled,
 		&startupMS, &callMS, &idleMS, &server.Concurrency, &server.PermissionProfile,
 		&created, &updated)
@@ -46,6 +56,11 @@ func scanMCPServer(row rowScanner) (*domain.MCPServer, error) {
 		return nil, err
 	}
 	server.Transport = domain.MCPTransport(transport)
+	if server.Transport == domain.MCPTransportHTTP {
+		server.URL = endpoint
+	} else {
+		server.Command = endpoint
+	}
 	server.Args = decodeStrings(args)
 	server.EnvNames = decodeStrings(envNames)
 	server.HeaderNames = decodeStrings(headerNames)
@@ -88,7 +103,7 @@ func (s *Store) UpdateMCPServer(ctx context.Context, server *domain.MCPServer) e
 		`UPDATE mcp_servers SET enabled = ?, command = ?, args_json = ?, env_names_json = ?,
 		 header_names_json = ?, startup_timeout_ms = ?, call_timeout_ms = ?, idle_timeout_ms = ?,
 		 concurrency = ?, permission_profile = ?, updated_at = ? WHERE id = ?`,
-		boolInt(server.Enabled), server.Command, encodeJSON(server.Args),
+		boolInt(server.Enabled), mcpEndpoint(server), encodeJSON(server.Args),
 		encodeJSON(server.EnvNames), encodeJSON(server.HeaderNames),
 		int(server.StartupTimeout/time.Millisecond), int(server.CallTimeout/time.Millisecond),
 		int(server.IdleTimeout/time.Millisecond), server.Concurrency, server.PermissionProfile,
