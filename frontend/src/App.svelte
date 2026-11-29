@@ -89,6 +89,7 @@
   let modeId = $state('chat');
   let modelId = $state('');
   let providerId = $state('');
+  let sendNotice = $state('');
   // Reading layout is view-local: Chat opens one column, Baca two columns below.
   let format = $state<AnswerFormat>(DEFAULT_FORMATS.chat);
   let panelArtifact = $state<ArtifactRecord | null>(null);
@@ -317,6 +318,7 @@
   // A provider switch changes the adapter for the next run, not just the model.
   async function selectProfile(id: string) {
     providerId = id;
+    sendNotice = '';
     models = [];
     if (!id || !connectionIPC) return;
     models = await connectionIPC.listModels(id);
@@ -325,6 +327,11 @@
 
   async function send(text: string) {
     if (!ipc || !detail || run.streaming) return;
+    if (!providerId) {
+      sendNotice = i18n.t('connectProviderFirst');
+      return;
+    }
+    sendNotice = '';
     const userMessage = {
       id: `local-${Date.now()}`,
       conversationId: selectedId,
@@ -589,6 +596,10 @@
           {/if}
         </div>
       </div>
+
+      {#if sendNotice}
+        <p class="error" data-testid="send-notice" role="status">{sendNotice}</p>
+      {/if}
 
       <Composer
         bind:value={draft}

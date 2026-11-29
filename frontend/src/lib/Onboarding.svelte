@@ -100,6 +100,7 @@
 
       <div class="actions">
         <button type="button" class="primary" data-testid="use-api" onclick={() => (step = 'api')}>{copy.useApi}</button>
+        <button type="button" class="quiet" data-testid="onboarding-skip" onclick={onDone}>{copy.skipLabel}</button>
         <button type="button" class="quiet" data-testid="onboarding-language" onclick={() => i18n.toggle()}>
           {i18n.locale === 'id' ? 'EN' : 'ID'}
         </button>
