@@ -9,6 +9,7 @@
   import { createArtifactIPC, fixtureArtifactData, type ArtifactRecord } from './lib/artifacts';
   import Composer from './lib/Composer.svelte';
   import CursorField from './lib/CursorField.svelte';
+  import DataSettings from './lib/DataSettings.svelte';
   import Connections from './lib/Connections.svelte';
   import Diagnostics from './lib/Diagnostics.svelte';
   import {
@@ -89,6 +90,7 @@
 
   let showConnections = $state(false);
   let showMCP = $state(false);
+  let showData = $state(false);
   let collapsed = $state(false);
   let view = $state<ShellView>('chat');
   let searchQuery = $state('');
@@ -1208,6 +1210,15 @@
           >{showMCP ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
         {#if showMCP}<MCPServers onClose={() => (showMCP = false)} />{/if}
+        <div class="setting-row">
+          <span>{i18n.t('dataSection')}</span>
+          <button
+            class="setting-button"
+            data-testid="open-data"
+            onclick={() => (showData = !showData)}
+          >{showData ? i18n.t('close') : i18n.t('manage')}</button>
+        </div>
+        {#if showData && ipc}<DataSettings {ipc} onClose={() => (showData = false)} />{/if}
       </section>
     {/if}
   </main>

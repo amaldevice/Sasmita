@@ -17,14 +17,18 @@ import type {
   Approval,
   ApprovalDecision,
   Attachment,
+  BackupResult,
   CompactionRecord,
   Conversation,
   ConversationDetail,
+  DataCounts,
+  DataUsage,
   GenerationTask,
   PasteMediaRequest,
   Project,
   ReportExport,
   ReportSection,
+  RestoreResult,
   Role,
   RunEvent,
   StartGenerationRequest,
@@ -82,6 +86,10 @@ export interface IPC {
   cancelGeneration(taskId: string): Promise<void>;
   getGenerationTask(taskId: string): Promise<GenerationTask>;
   listGenerationTasks(conversationId: string): Promise<GenerationTask[]>;
+  /** Settings › Data: usage and user-chosen backup/restore (#77). */
+  getDataUsage(): Promise<DataUsage>;
+  backupData(): Promise<BackupResult>;
+  restoreData(): Promise<RestoreResult>;
   /** Editing and export append immutable versions; approved work is preserved. */
   approveSection(taskId: string, sectionId: string): Promise<void>;
   regenerateSection(taskId: string, sectionId: string): Promise<void>;
@@ -146,6 +154,17 @@ const getGenerationTaskBinding = bind<[string], GenerationTask>(
 );
 const listGenerationTasksBinding = bind<[string], GenerationTask[]>(
   'shellService.ListGenerationTasks', (conversationID: string) => [conversationID],
+);
+// Data commands are declared locally: generated mygo.ts is refreshed by
+// `mygo generate`, but the shell owns the native file dialogs.
+const getDataUsageBinding = bind<[], DataUsage>(
+  'shellService.GetDataUsage', () => [],
+);
+const backupDataBinding = bind<[], BackupResult>(
+  'shellService.BackupData', () => [],
+);
+const restoreDataBinding = bind<[], RestoreResult>(
+  'shellService.RestoreData', () => [],
 );
 const approveSectionBinding = bind<[string, string], void>(
   'shellService.ApproveSection', (taskID: string, sectionID: string) => [taskID, sectionID],
@@ -301,6 +320,21 @@ export class MyGoIPC implements IPC {
     return listGenerationTasksBinding(conversationId);
   }
 
+  getDataUsage(): Promise<DataUsage> {
+    return getDataUsageBinding();
+  }
+
+  backupData(): Promise<BackupResult> {
+    return backupDataBinding();
+  }
+
+  async restoreData(): Promise<RestoreResult> {
+    const result = await restoreDataBinding();
+    // The Go side rebuilt its service graph over the swapped data directory;
+    // the renderer must reload to drop its own view of the old history.
+    return { ...result, reload: true };
+  }
+
   async approveSection(taskId: string, sectionId: string): Promise<void> {
     await approveSectionBinding(taskId, sectionId);
   }
@@ -331,6 +365,12 @@ interface StoredApproval {
   card: Approval;
 }
 
+interface StoredData {
+  usage: DataUsage;
+  lastBackup: BackupResult | null;
+  lastRestore: RestoreResult | null;
+}
+
 interface StoredState {
   conversations: Conversation[];
   details: Record<string, ConversationDetail>;
@@ -343,7 +383,11 @@ interface StoredState {
   reportExports: ReportExport[];
   mediaIdsByRun: Record<string, string[]>;
   mediaById: Record<string, Attachment>;
+  data: StoredData;
 }
+
+// The fake build reports a schema version; no migration SQL runs in seam 2.
+const FAKE_SCHEMA_VERSION = 18;
 
 // A 1x1 PNG stands in for the app-owned media:// route in fake mode. The DOM
 // only ever holds this tiny placeholder, never a full-size image as base64.
@@ -385,6 +429,16 @@ function seedState(): StoredState {
     reportExports: [],
     mediaIdsByRun: {},
     mediaById: {},
+    data: {
+      usage: {
+        historyBytes: 2 * 1024 * 1024,
+        artifactsBytes: 512 * 1024,
+        mediaBytes: 1024 * 1024,
+        totalBytes: 3 * 1024 * 1024 + 512 * 1024,
+      },
+      lastBackup: null,
+      lastRestore: null,
+    },
   };
 }
 
@@ -446,6 +500,7 @@ export class FakeIPC implements IPC {
             reportExports: parsed.reportExports ?? [],
             mediaIdsByRun: parsed.mediaIdsByRun ?? {},
             mediaById: parsed.mediaById ?? {},
+            data: parsed.data ?? seedState().data,
           }
         : seedState();
     } catch {
@@ -863,6 +918,48 @@ export class FakeIPC implements IPC {
     return this.state.generations
       .filter((task) => task.conversationId === conversationId)
       .map((task) => structuredClone(task));
+  }
+
+  async getDataUsage(): Promise<DataUsage> {
+    return structuredClone(this.state.data.usage);
+  }
+
+  async backupData(): Promise<BackupResult> {
+    const counts: DataCounts = {
+      conversations: this.state.conversations.length,
+      approvals: Object.keys(this.state.approvals).length,
+      artifacts: 1,
+      media: Object.keys(this.state.mediaById).length,
+    };
+    const result: BackupResult = {
+      path: `sasmita-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`,
+      bytes: this.state.data.usage.totalBytes,
+      schemaVersion: FAKE_SCHEMA_VERSION,
+      counts,
+    };
+    this.state.data.lastBackup = result;
+    this.save();
+    return structuredClone(result);
+  }
+
+  async restoreData(): Promise<RestoreResult> {
+    // The corrupt fixture exercises the plain refusal in seam 2 as well.
+    if (new URLSearchParams(location.search).get('corrupt') === '1') {
+      throw new Error('backup file is damaged or not a Sasmita backup');
+    }
+    const last = this.state.data.lastBackup;
+    const counts: DataCounts = last
+      ? structuredClone(last.counts)
+      : { conversations: 0, approvals: 0, artifacts: 0, media: 0 };
+    const result: RestoreResult = {
+      path: last?.path ?? '',
+      schemaVersion: last?.schemaVersion ?? FAKE_SCHEMA_VERSION,
+      counts,
+      reload: false,
+    };
+    this.state.data.lastRestore = result;
+    this.save();
+    return result;
   }
 
   private editableSection(taskId: string, sectionId: string): ReportSection {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
 	"github.com/amaldevice/sasmita/internal/artifacts"
+	"github.com/amaldevice/sasmita/internal/backup"
 	"github.com/amaldevice/sasmita/internal/configfile"
 	"github.com/amaldevice/sasmita/internal/desktop"
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -21,9 +22,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/model/adapters"
 	"github.com/amaldevice/sasmita/internal/model/adapters/openai"
-	"github.com/amaldevice/sasmita/internal/persistence/migrations"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
-	"github.com/amaldevice/sasmita/internal/persistence/sqlite"
 	"github.com/amaldevice/sasmita/internal/secrets"
 	"github.com/egoist/mygo"
 )
@@ -32,6 +31,7 @@ type shellService struct {
 	bindings    *desktop.Service
 	app         *appsvc.Service
 	attachments *media.Service
+	data        *backup.Service
 	mcp         *mcp.Manager
 	live        liveReporter
 	notifier    desktopNotifier
@@ -237,11 +237,15 @@ func setup(shell *shellService) error {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return err
 	}
-	db, err := sqlite.Open(dbPath)
+	// One service owns the live handle and all three data paths; backup and
+	// restore use it so a swap never leaves stale handles behind (#77).
+	data := backup.NewService(backup.Paths{
+		DB:        dbPath,
+		Artifacts: filepath.Join(filepath.Dir(dbPath), "artifacts"),
+		Media:     filepath.Join(filepath.Dir(dbPath), "media"),
+	})
+	db, err := data.Open()
 	if err != nil {
-		return err
-	}
-	if err := migrations.Migrate(db); err != nil {
 		return err
 	}
 	store := repositories.New(db)
@@ -335,9 +339,13 @@ func setup(shell *shellService) error {
 	bindings := desktop.NewServiceWithProviders(app, providerService)
 	bindings.SetUIDataDir(artifactsDir)
 	bindings.SetMedia(mediaService)
+	bindings.SetBackup(data)
+	// MCP servers are opt-in and only spawn a process once a tool is used.
+	// The manager is created above so its tool set can be wired into appCfg.
 	bindings.SetMCP(mcpManager)
 	shell.bindings = bindings
 	shell.app = app
+	shell.data = data
 	shell.mcp = mcpManager
 	return nil
 }
