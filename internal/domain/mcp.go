@@ -6,11 +6,19 @@ import (
 	"time"
 )
 
-// MCPTransport identifies how an MCP server is reached. This phase supports
-// STDIO only; Streamable HTTP is a later ticket.
+// MCPTransport identifies how an MCP server is reached: a local STDIO process
+// or a remote Streamable HTTP endpoint.
 type MCPTransport string
 
-const MCPTransportStdio MCPTransport = "stdio"
+const (
+	MCPTransportStdio MCPTransport = "stdio"
+	MCPTransportHTTP  MCPTransport = "http"
+)
+
+// Valid rejects an unknown transport so a typo fails closed at add/seed time.
+func (t MCPTransport) Valid() bool {
+	return t == MCPTransportStdio || t == MCPTransportHTTP
+}
 
 // Status values shown in the Settings section. "connected" is a live session
 // state; "enabled" means the server will connect lazily on first use.
@@ -27,7 +35,8 @@ type MCPServer struct {
 	ID                string
 	Name              string
 	Transport         MCPTransport
-	Command           string
+	Command           string // STDIO executable; empty for HTTP servers.
+	URL               string // Streamable HTTP endpoint; empty for STDIO servers.
 	Args              []string
 	EnvNames          []string
 	HeaderNames       []string
@@ -74,6 +83,8 @@ type MCPServerView struct {
 // AddMCPServerRequest carries values once, from IPC to the secret store.
 type AddMCPServerRequest struct {
 	Name              string
+	Transport         MCPTransport // empty defaults to STDIO
+	URL               string       // required for Streamable HTTP
 	Command           string
 	Args              []string
 	Env               map[string]string

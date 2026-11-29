@@ -17,6 +17,7 @@ type MCPServerDTO struct {
 	Name              string    `json:"name"`
 	Transport         string    `json:"transport"`
 	Command           string    `json:"command"`
+	URL               string    `json:"url,omitempty"`
 	Args              []string  `json:"args"`
 	EnvNames          []string  `json:"envNames"`
 	HeaderNames       []string  `json:"headerNames"`
@@ -56,6 +57,8 @@ type MCPServerViewDTO struct {
 
 type AddMCPServerRequestDTO struct {
 	Name              string            `json:"name"`
+	Transport         string            `json:"transport,omitempty"`
+	URL               string            `json:"url,omitempty"`
 	Command           string            `json:"command"`
 	Args              []string          `json:"args"`
 	Env               map[string]string `json:"env"`
@@ -93,7 +96,8 @@ func (s *Service) AddMCPServer(ctx context.Context, req AddMCPServerRequestDTO) 
 		return MCPServerViewDTO{}, errMCPUnavailable
 	}
 	server, err := s.mcp.Add(ctx, domain.AddMCPServerRequest{
-		Name: req.Name, Command: req.Command, Args: req.Args, Env: req.Env, Headers: req.Headers,
+		Name: req.Name, Transport: domain.MCPTransport(req.Transport), URL: req.URL,
+		Command: req.Command, Args: req.Args, Env: req.Env, Headers: req.Headers,
 		StartupTimeout: msDuration(req.StartupTimeoutMS), CallTimeout: msDuration(req.CallTimeoutMS),
 		IdleTimeout: msDuration(req.IdleTimeoutMS), Concurrency: req.Concurrency,
 		PermissionProfile: req.PermissionProfile,
@@ -146,7 +150,7 @@ func (s *Service) RemoveMCPServer(ctx context.Context, id string) error {
 func mcpServerDTO(server domain.MCPServer) MCPServerDTO {
 	return MCPServerDTO{
 		ID: server.ID, Name: server.Name, Transport: string(server.Transport),
-		Command: server.Command, Args: server.Args, EnvNames: server.EnvNames,
+		Command: server.Command, URL: server.URL, Args: server.Args, EnvNames: server.EnvNames,
 		HeaderNames: server.HeaderNames, Enabled: server.Enabled,
 		StartupTimeoutMS: int(server.StartupTimeout / time.Millisecond),
 		CallTimeoutMS:    int(server.CallTimeout / time.Millisecond),

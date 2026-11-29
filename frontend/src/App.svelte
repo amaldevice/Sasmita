@@ -115,6 +115,8 @@
   let modelId = $state('');
   let providerId = $state('');
   let sendNotice = $state('');
+  // Export reports the folder it wrote to; the Markdown lives there with links.
+  let exportPath = $state('');
   // A typed send-gate refusal keeps the modalities and the models that can
   // accept them so the composer can offer a one-click switch.
   let sendRefusal = $state<{ modalities: Modality[]; candidates: string[] } | null>(null);
@@ -560,6 +562,13 @@
     compactionSummary = record.summary;
   }
 
+  async function exportConversation() {
+    if (!ipc || !selectedId) return;
+    menuOpen = false;
+    const result = await ipc.exportConversation(selectedId);
+    if (result.path) exportPath = result.markdownPath;
+  }
+
   type ReportCreateRequest = {
     title: string;
     prompt: string;
@@ -867,6 +876,9 @@
                     <Icon name="expand" size={16} />{i18n.t('openFolder')}
                   </button>
                 {/if}
+                <button role="menuitem" data-testid="export-conversation" onclick={() => void exportConversation()}>
+                  <Icon name="file" size={16} />{i18n.t('exportConversation')}
+                </button>
                 <button role="menuitem" class="danger" data-testid="delete-button" onclick={askDelete}>
                   <Icon name="trash" size={16} />{i18n.t('deleteConversation')}
                 </button>
@@ -1045,6 +1057,9 @@
       <div class="dock" data-view={readingView}>
         {#if sendNotice && !sendRefusal}
           <p class="notice" data-testid="send-notice" role="status">{sendNotice}</p>
+        {/if}
+        {#if exportPath}
+          <p class="notice" data-testid="export-status" role="status">{i18n.t('exportDone')} <code>{exportPath}</code></p>
         {/if}
         {#if sendRefusal}
           <div class="send-refusal" data-testid="send-refusal" role="alert">

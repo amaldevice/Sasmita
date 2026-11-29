@@ -21,6 +21,7 @@ import type {
   CompactionRecord,
   Conversation,
   ConversationDetail,
+  ConversationExport,
   DataCounts,
   DataUsage,
   GenerationTask,
@@ -72,6 +73,8 @@ export interface IPC {
   listPendingApprovals(conversationId: string): Promise<Approval[]>;
   /** User-requested compaction; returns the stored structured summary. */
   compactConversation(conversationId: string): Promise<CompactionRecord>;
+  /** Native folder picker plus Markdown/media/artifact export. */
+  exportConversation(conversationId: string): Promise<ConversationExport>;
   /** args is the exact bound payload; an empty or changed value must be rejected. */
   resolveApproval(approvalId: string, decision: ApprovalDecision, args: string): Promise<void>;
   /** Bounded, read-only fetch of a large dataset referenced by a UI block. */
@@ -128,6 +131,9 @@ const resolveApprovalBinding = bind<[string, string, string], void>(
 );
 const compactConversationBinding = bind<[string], CompactionRecord>(
   'shellService.CompactConversation', (conversationID: string) => [conversationID],
+);
+const exportConversationBinding = bind<[string], ConversationExport>(
+  'shellService.ExportConversation', (conversationID: string) => [conversationID],
 );
 const deleteConversationBinding = bind<[string], void>(
   'shellService.DeleteConversation', (conversationID: string) => [conversationID],
@@ -278,6 +284,10 @@ export class MyGoIPC implements IPC {
     return compactConversationBinding(conversationId);
   }
 
+  exportConversation(conversationId: string): Promise<ConversationExport> {
+    return exportConversationBinding(conversationId);
+  }
+
   async getUIData(ref: string, limit: number): Promise<UIData> {
     const data = await shellService.getUIData(ref, limit);
     return { ref: data.ref, rows: (data.rows ?? []) as UIData['rows'], truncated: !!data.truncated };
@@ -381,6 +391,7 @@ interface StoredState {
   attachmentsByRun: Record<string, string[]>;
   generations: GenerationTask[];
   reportExports: ReportExport[];
+  conversationExports: ConversationExport[];
   mediaIdsByRun: Record<string, string[]>;
   mediaById: Record<string, Attachment>;
   data: StoredData;
@@ -427,6 +438,7 @@ function seedState(): StoredState {
     attachmentsByRun: {},
     generations: [],
     reportExports: [],
+    conversationExports: [],
     mediaIdsByRun: {},
     mediaById: {},
     data: {
@@ -498,6 +510,7 @@ export class FakeIPC implements IPC {
             attachmentsByRun: parsed.attachmentsByRun ?? {},
             generations: parsed.generations ?? [],
             reportExports: parsed.reportExports ?? [],
+            conversationExports: parsed.conversationExports ?? [],
             mediaIdsByRun: parsed.mediaIdsByRun ?? {},
             mediaById: parsed.mediaById ?? {},
             data: parsed.data ?? seedState().data,
@@ -682,6 +695,30 @@ export class FakeIPC implements IPC {
     }
     this.save();
     return record;
+  }
+
+  async exportConversation(conversationId: string): Promise<ConversationExport> {
+    const conversation = this.state.conversations.find((item) => item.id === conversationId);
+    if (!conversation) throw new Error(`conversation ${conversationId} not found`);
+    const detail = this.state.details[conversationId];
+    const messages = detail?.messages ?? [];
+    const mediaCount = new Set(messages.flatMap((m) => (m.media ?? []).map((item) => item.id))).size;
+    const taskIds = this.state.generations
+      .filter((task) => task.conversationId === conversationId)
+      .map((task) => task.id);
+    const artifactCount = this.state.reportExports.filter((item) =>
+      taskIds.some((id) => item.artifactId.endsWith(id)),
+    ).length;
+    const record: ConversationExport = {
+      conversationId,
+      path: conversationId,
+      markdownPath: `${conversationId}/conversation.md`,
+      mediaCount,
+      artifactCount,
+    };
+    this.state.conversationExports.push(record);
+    this.save();
+    return structuredClone(record);
   }
 
   async getRunSnapshot(runId: string): Promise<RunSnapshot> {

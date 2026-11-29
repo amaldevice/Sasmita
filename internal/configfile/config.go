@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -23,8 +25,42 @@ import (
 const EnvPath = "SASMITA_CONFIG"
 
 type File struct {
-	Providers map[string]Provider `json:"providers"`
+	Providers  map[string]Provider  `json:"providers"`
+	MCPServers map[string]MCPServer `json:"mcpServers"`
 }
+
+// MCPServer seeds a server the same way Provider seeds a profile: values are
+// named, never embedded. tokenEnv/envNames point at environment variables whose
+// values are copied into the Keychain; headers may hold only non-secret values
+// because credential headers are refused just as they are for providers.
+type MCPServer struct {
+	Name       string            `json:"name"`
+	Transport  string            `json:"transport"`
+	URL        string            `json:"url"`
+	Command    string            `json:"command"`
+	Args       []string          `json:"args"`
+	SecretRef  string            `json:"secretRef"`
+	TokenEnv   string            `json:"tokenEnv"`
+	HeaderName string            `json:"headerName"`
+	EnvNames   []string          `json:"envNames"`
+	Headers    map[string]string `json:"headers"`
+	// Raw credential fields exist only so Load can reject them with a clear
+	// message. Their values are never seeded.
+	Token  string `json:"token"`
+	APIKey string `json:"apiKey"`
+	Secret string `json:"secret"`
+}
+
+const (
+	defaultMCPStartupTimeout = 10 * time.Second
+	defaultMCPCallTimeout    = 30 * time.Second
+	defaultMCPIdleTimeout    = 60 * time.Second
+	defaultMCPConcurrency    = 2
+	defaultMCPProfile        = "read_only"
+	defaultMCPHeader         = "Authorization"
+)
+
+var mcpHeaderName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
 type Provider struct {
 	Name      string  `json:"name"`
@@ -115,7 +151,75 @@ func Load(path string) (*File, error) {
 			file.Providers[id] = provider
 		}
 	}
+	for id, server := range file.MCPServers {
+		if err := validateMCPServer(id, &server); err != nil {
+			return nil, err
+		}
+		file.MCPServers[id] = server
+	}
 	return &file, nil
+}
+
+// validateMCPServer normalizes defaults and enforces the no-raw-secret rule.
+// A server is either a STDIO command or an HTTP endpoint, never both.
+func validateMCPServer(id string, server *MCPServer) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("mcp server id is empty")
+	}
+	if strings.TrimSpace(server.Token) != "" || strings.TrimSpace(server.APIKey) != "" || strings.TrimSpace(server.Secret) != "" {
+		return fmt.Errorf("mcp server %s: raw secret is not allowed; use tokenEnv or envNames", id)
+	}
+	if err := domain.ValidateProviderHeaders(server.Headers); err != nil {
+		return fmt.Errorf("mcp server %s: %w", id, err)
+	}
+	server.URL, server.Command = strings.TrimSpace(server.URL), strings.TrimSpace(server.Command)
+	transport := strings.TrimSpace(server.Transport)
+	if transport == "" {
+		if server.Command == "" && server.URL != "" {
+			transport = string(domain.MCPTransportHTTP)
+		} else {
+			transport = string(domain.MCPTransportStdio)
+		}
+	}
+	if !domain.MCPTransport(transport).Valid() {
+		return fmt.Errorf("mcp server %s: unknown transport %q; use stdio or http", id, transport)
+	}
+	server.Transport = transport
+	switch domain.MCPTransport(transport) {
+	case domain.MCPTransportHTTP:
+		if server.Command != "" {
+			return fmt.Errorf("mcp server %s: http transport cannot have a command", id)
+		}
+		if !validMCPEndpoint(server.URL) {
+			return fmt.Errorf("mcp server %s: url must be an http(s) URL", id)
+		}
+		server.Args = nil
+	case domain.MCPTransportStdio:
+		if server.URL != "" {
+			return fmt.Errorf("mcp server %s: stdio transport cannot have a url", id)
+		}
+		if server.Command == "" {
+			return fmt.Errorf("mcp server %s: command is empty", id)
+		}
+	}
+	if strings.TrimSpace(server.Name) == "" {
+		server.Name = id
+	}
+	if strings.TrimSpace(server.HeaderName) == "" {
+		server.HeaderName = defaultMCPHeader
+	}
+	if !mcpHeaderName.MatchString(server.HeaderName) {
+		return fmt.Errorf("mcp server %s: invalid headerName %q", id, server.HeaderName)
+	}
+	if strings.TrimSpace(server.SecretRef) == "" {
+		server.SecretRef = "sasmita-mcp-" + id
+	}
+	return nil
+}
+
+func validMCPEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // Models returns configured model capabilities keyed by provider ID.
@@ -189,5 +293,88 @@ func Seed(ctx context.Context, file *File, store *repositories.Store, keyStore s
 			return fmt.Errorf("provider %s: %w", id, err)
 		}
 	}
+	mcpIDs := make([]string, 0, len(file.MCPServers))
+	for id := range file.MCPServers {
+		mcpIDs = append(mcpIDs, id)
+	}
+	sort.Strings(mcpIDs)
+	for _, id := range mcpIDs {
+		cfg := file.MCPServers[id]
+		env, headers := mcpSecretValues(cfg)
+		if len(env) > 0 || len(headers) > 0 {
+			if err := keyStore.Put(ctx, cfg.SecretRef, repositories.EncodeMCPSecret(env, headers)); err != nil {
+				return fmt.Errorf("mcp server %s: store credential: %w", id, err)
+			}
+		}
+		// Seeded servers start disabled and never overwrite one the user has
+		// edited or enabled in Settings.
+		_, err := store.GetMCPServer(ctx, id)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, domain.ErrMCPNotFound) {
+			return fmt.Errorf("mcp server %s: %w", id, err)
+		}
+		stamp := now()
+		server := &domain.MCPServer{
+			ID: id, Name: cfg.Name, Transport: domain.MCPTransport(cfg.Transport),
+			URL: cfg.URL, Command: cfg.Command, Args: append([]string(nil), cfg.Args...),
+			EnvNames: sortedSecretNames(env), HeaderNames: sortedSecretNames(headers),
+			SecretRef: cfg.SecretRef, Enabled: false,
+			StartupTimeout:    defaultMCPStartupTimeout,
+			CallTimeout:       defaultMCPCallTimeout,
+			IdleTimeout:       defaultMCPIdleTimeout,
+			Concurrency:       defaultMCPConcurrency,
+			PermissionProfile: defaultMCPProfile,
+			CreatedAt:         stamp, UpdatedAt: stamp,
+		}
+		if err := store.CreateMCPServer(ctx, server); err != nil {
+			return fmt.Errorf("mcp server %s: %w", id, err)
+		}
+	}
 	return nil
+}
+
+// mcpSecretValues builds the Keychain envelope from named environment values
+// and non-secret config headers. Nothing here is written to SQLite.
+func mcpSecretValues(cfg MCPServer) (map[string]string, map[string]string) {
+	env := make(map[string]string)
+	headers := make(map[string]string)
+	for name, value := range cfg.Headers {
+		headers[name] = value
+	}
+	transport := cfg.Transport
+	if transport == "" {
+		transport = string(domain.MCPTransportStdio)
+	}
+	headerName := cfg.HeaderName
+	if headerName == "" {
+		headerName = defaultMCPHeader
+	}
+	if token := strings.TrimSpace(cfg.TokenEnv); token != "" {
+		if value := os.Getenv(token); value != "" {
+			if transport == string(domain.MCPTransportHTTP) {
+				headers[headerName] = value
+			} else {
+				env[token] = value
+			}
+		}
+	}
+	if transport == string(domain.MCPTransportStdio) {
+		for _, name := range cfg.EnvNames {
+			if value := os.Getenv(name); value != "" {
+				env[name] = value
+			}
+		}
+	}
+	return env, headers
+}
+
+func sortedSecretNames(values map[string]string) []string {
+	out := make([]string, 0, len(values))
+	for name := range values {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }
