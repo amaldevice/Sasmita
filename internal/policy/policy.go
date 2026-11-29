@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
 )
 
@@ -44,10 +45,10 @@ type Request struct {
 	// Metadata from the registered tool spec. Empty for built-ins; MCP tools
 	// carry the server's profile and egress label so the same broker gates
 	// tools by origin instead of trusting a model-provided description.
-	Source            string
-	Egress            string
-	PermissionProfile string
-	Risk              string
+	Source            domain.ToolSource
+	Egress            domain.Egress
+	PermissionProfile domain.CapabilityProfile
+	Risk              domain.ToolRisk
 	// The active Mode's explicit tool set (ticket #83). EnforceToolset is true
 	// for user Modes; built-ins stay governed by the v1 TAD §15.3 matrix.
 	AllowedToolIDs []string
@@ -103,7 +104,7 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 		SQL       string `json:"sql"`
 	}
 	_ = json.Unmarshal(req.Arguments, &args)
-	d := func(outcome Outcome, reason, action, resource, impact string) Decision {
+	decisionWith := func(outcome Outcome, reason, action, resource, impact string) Decision {
 		return Decision{Outcome: outcome, Reason: reason, Action: action, Resource: resource, Impact: impact}
 	}
 
@@ -121,7 +122,7 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 			}
 		}
 		if !inSet {
-			return d(Deny, "tool is not in the active Mode's tool set", "Menjalankan tool", req.ToolID,
+			return decisionWith(Deny, "tool is not in the active Mode's tool set", "Menjalankan tool", req.ToolID,
 				"Ditolak: tool ini tidak ada dalam daftar tool Mode yang sedang dipakai.")
 		}
 	}
@@ -131,16 +132,16 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 	// a read-only local tool is bounded, a write-capable server needs approval,
 	// and data leaving the app needs explicit consent. Unknown profiles deny.
 	if req.Source == "mcp" {
-		profile := strings.TrimSpace(req.PermissionProfile)
+		profile := strings.TrimSpace(string(req.PermissionProfile))
 		if profile == "" {
 			profile = "read_only"
 		}
-		egress := strings.TrimSpace(req.Egress)
+		egress := strings.TrimSpace(string(req.Egress))
 		if egress == "" {
 			egress = "local" // STDIO child process
 		}
 		consent := func(reason string) Decision {
-			decision := d(Approval, reason, "Menjalankan tool MCP", req.ToolID,
+			decision := decisionWith(Approval, reason, "Menjalankan tool MCP", req.ToolID,
 				"Data akan dikirim ke server; berikan persetujuan hanya jika itu yang diinginkan.")
 			if hasGrant {
 				decision.Outcome, decision.Reason = Allow, "project grant covers this MCP server"
@@ -150,36 +151,36 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 		switch profile {
 		case "read_only":
 			if req.Risk == "write" {
-				return d(Deny, "server profile does not allow writes", "Menjalankan tool MCP", req.ToolID,
+				return decisionWith(Deny, "server profile does not allow writes", "Menjalankan tool MCP", req.ToolID,
 					"Ditolak: server ini hanya mengizinkan pembacaan.")
 			}
 			if egress == "network" {
 				return consent("private data would leave the app to an MCP server")
 			}
-			return d(Allow, "bounded read-only MCP tool", "Menjalankan tool MCP", req.ToolID,
+			return decisionWith(Allow, "bounded read-only MCP tool", "Menjalankan tool MCP", req.ToolID,
 				"Hanya membaca melalui server lokal; hasil dibatasi dan dianggap sebagai data.")
 		case "write", "external_write":
 			return consent("MCP server can change data or send it outside")
 		default:
-			return d(Deny, "MCP server permission profile is not recognized", "Menjalankan tool MCP", req.ToolID,
-				"Ditolak: profil izin server tidak dikenal.")
+			return decisionWith(Deny, "MCP server capability profile is not recognized", "Menjalankan tool MCP", req.ToolID,
+				"Ditolak: profil kemampuan server tidak dikenal.")
 		}
 	}
 
 	switch req.ToolID {
 	case "calculator":
-		return d(Allow, "bounded arithmetic", "Menghitung", "ekspresi aritmetika", "Hanya menghasilkan angka; tidak menyentuh berkas atau jaringan.")
+		return decisionWith(Allow, "bounded arithmetic", "Menghitung", "ekspresi aritmetika", "Hanya menghasilkan angka; tidak menyentuh berkas atau jaringan.")
 	case "search":
-		return d(Allow, "bounded read", "Mencari", "riwayat percakapan dan berkas proyek", "Hanya membaca; hasil dibatasi jumlah dan ukurannya.")
+		return decisionWith(Allow, "bounded read", "Mencari", "riwayat percakapan dan berkas proyek", "Hanya membaca; hasil dibatasi jumlah dan ukurannya.")
 	case "render_ui":
-		return d(Allow, "validated declarative block", "Menampilkan visual", "blok UI di percakapan ini", "Spesifikasi divalidasi; komponen asing atau rusak ditolak menjadi teks.")
+		return decisionWith(Allow, "validated declarative block", "Menampilkan visual", "blok UI di percakapan ini", "Spesifikasi divalidasi; komponen asing atau rusak ditolak menjadi teks.")
 	case "load_skill":
-		return d(Allow, "bounded catalog read", "Membaca keterampilan", "katalog keterampilan proyek", "Hanya membaca petunjuk; tidak menjalankan kode atau mengubah berkas.")
+		return decisionWith(Allow, "bounded catalog read", "Membaca keterampilan", "katalog keterampilan proyek", "Hanya membaca petunjuk; tidak menjalankan kode atau mengubah berkas.")
 	case "find_tools":
-		return d(Allow, "local index read", "Mencari tool", "indeks tool lokal", "Hanya membaca nama, deskripsi dan schema; tidak mengubah daftar tool.")
+		return decisionWith(Allow, "local index read", "Mencari tool", "indeks tool lokal", "Hanya membaca nama, deskripsi dan schema; tidak mengubah daftar tool.")
 	case "call_tool":
 		// The loop resolves this envelope to the real tool ID before policy.
-		return d(Deny, "meta-tool must be resolved to a real tool ID", "Menjalankan tool", req.ToolID, "Ditolak: keputusan harus diambil pada tool yang sebenarnya.")
+		return decisionWith(Deny, "meta-tool must be resolved to a real tool ID", "Menjalankan tool", req.ToolID, "Ditolak: keputusan harus diambil pada tool yang sebenarnya.")
 	case "create_artifact", "edit_artifact", "rewrite_artifact":
 		resource := strings.TrimSpace(args.ID)
 		if resource == "" {
@@ -188,7 +189,7 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 		if resource == "" {
 			resource = "artifact baru"
 		}
-		return d(Allow, "new immutable artifact version", "Menyimpan versi artifact", resource, "Membuat versi baru yang tidak dapat diubah; versi lama tetap tersimpan.")
+		return decisionWith(Allow, "new immutable artifact version", "Menyimpan versi artifact", resource, "Membuat versi baru yang tidak dapat diubah; versi lama tetap tersimpan.")
 	case "query_table":
 		// Read-only analysis of attached tabular data, only in Analis Data.
 		path := strings.TrimSpace(args.Path)
@@ -197,69 +198,69 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 			resource = "data dari run ini"
 		}
 		if req.Mode != ModeAnalisData {
-			return d(Deny, "query_table is not enabled in this Mode", "Membaca data", resource,
+			return decisionWith(Deny, "query_table is not enabled in this Mode", "Membaca data", resource,
 				"Ditolak: tool ini hanya tersedia di Mode Analis Data.")
 		}
 		if strings.TrimSpace(args.SQL) == "" && path == "" {
-			return d(Deny, "path or sql is required", "Membaca data", "(tidak ada berkas)",
+			return decisionWith(Deny, "path or sql is required", "Membaca data", "(tidak ada berkas)",
 				"Tidak ada berkas atau query yang akan dijalankan.")
 		}
 		if path != "" && !withinScope(path, req.Scope.Roots) {
-			return d(Deny, "path is outside the approved workspace", "Membaca data", path,
+			return decisionWith(Deny, "path is outside the approved workspace", "Membaca data", path,
 				"Ditolak karena berada di luar workspace yang disetujui.")
 		}
-		return d(Allow, "read-only tabular query", "Membaca dan menghitung data", resource,
+		return decisionWith(Allow, "read-only tabular query", "Membaca dan menghitung data", resource,
 			"Hanya SELECT yang diizinkan; berkas asli tidak diubah.")
 	case "read_project_file":
 		path := strings.TrimSpace(args.Path)
 		if path == "" {
-			return d(Deny, "path is required", "Membaca berkas", "(tidak ada berkas)", "Tidak ada berkas yang akan dibaca.")
+			return decisionWith(Deny, "path is required", "Membaca berkas", "(tidak ada berkas)", "Tidak ada berkas yang akan dibaca.")
 		}
 		if !withinScope(path, req.Scope.Roots) {
-			return d(Deny, "path is outside the approved workspace", "Membaca berkas", path, "Ditolak karena berada di luar workspace yang disetujui.")
+			return decisionWith(Deny, "path is outside the approved workspace", "Membaca berkas", path, "Ditolak karena berada di luar workspace yang disetujui.")
 		}
-		return d(Allow, "read within approved workspace", "Membaca berkas", path, "Hanya membaca isi berkas ke dalam jawaban; berkas tidak diubah.")
+		return decisionWith(Allow, "read within approved workspace", "Membaca berkas", path, "Hanya membaca isi berkas ke dalam jawaban; berkas tidak diubah.")
 	case "read_document":
 		// Read-only extraction of text already inside the run's project and
 		// attachment scope: no approval, and the result stays data (TAD §20).
 		path := strings.TrimSpace(args.Path)
 		if path == "" {
-			return d(Deny, "path is required", "Membaca dokumen", "(tidak ada dokumen)", "Tidak ada dokumen yang akan dibaca.")
+			return decisionWith(Deny, "path is required", "Membaca dokumen", "(tidak ada dokumen)", "Tidak ada dokumen yang akan dibaca.")
 		}
 		if !withinScope(path, req.Scope.Roots) {
-			return d(Deny, "path is outside the approved workspace", "Membaca dokumen", path, "Ditolak karena berada di luar workspace yang disetujui.")
+			return decisionWith(Deny, "path is outside the approved workspace", "Membaca dokumen", path, "Ditolak karena berada di luar workspace yang disetujui.")
 		}
-		return d(Allow, "read within approved workspace", "Membaca dokumen", path, "Hanya mengekstrak teks sebagai data; dokumen tidak diubah dan tidak perlu persetujuan.")
+		return decisionWith(Allow, "read within approved workspace", "Membaca dokumen", path, "Hanya mengekstrak teks sebagai data; dokumen tidak diubah dan tidak perlu persetujuan.")
 	case "write_artifact":
 		resource := strings.TrimSpace(args.Name)
 		if resource == "" {
 			resource = "artifact baru"
 		}
 		if args.Overwrite {
-			d := d(Approval, "overwrite of an existing user file", "Menimpa artifact", resource, "Isi lama akan diganti; berikan persetujuan hanya jika itu yang diinginkan.")
+			d := decisionWith(Approval, "overwrite of an existing user file", "Menimpa artifact", resource, "Isi lama akan diganti; berikan persetujuan hanya jika itu yang diinginkan.")
 			if hasGrant {
 				d.Outcome, d.Reason = Allow, "project grant covers this overwrite"
 			}
 			return d
 		}
-		return d(Allow, "new reversible artifact", "Menyimpan artifact", resource, "Membuat artifact baru di workspace; berkas yang ada tidak ditimpa.")
+		return decisionWith(Allow, "new reversible artifact", "Menyimpan artifact", resource, "Membuat artifact baru di workspace; berkas yang ada tidak ditimpa.")
 	case "shell", "run_script":
 		if req.Mode != ModeCoding {
-			return d(Deny, "shell execution is only available in Coding Mode", "Menjalankan perintah", short(args.Command), "Tidak dijalankan: Mode ini tidak mengizinkan shell.")
+			return decisionWith(Deny, "shell execution is only available in Coding Mode", "Menjalankan perintah", short(args.Command), "Tidak dijalankan: Mode ini tidak mengizinkan shell.")
 		}
-		return d(Approval, "shell execution requires per-command approval", "Menjalankan perintah", short(args.Command), "Perintah dapat mengubah berkas di workspace; izin ini tidak bisa dibuat selamanya.")
+		return decisionWith(Approval, "shell execution requires per-command approval", "Menjalankan perintah", short(args.Command), "Perintah dapat mengubah berkas di workspace; izin ini tidak bisa dibuat selamanya.")
 	case "install_dependencies", "publish", "send_email", "purchase", "external_write":
-		d := d(Approval, "external side effect", "Mengirim ke luar aplikasi", req.ToolID, "Data akan keluar dari aplikasi; tidak bisa dibatalkan setelah dikirim.")
+		d := decisionWith(Approval, "external side effect", "Mengirim ke luar aplikasi", req.ToolID, "Data akan keluar dari aplikasi; tidak bisa dibatalkan setelah dikirim.")
 		if hasGrant {
 			d.Outcome, d.Reason = Allow, "project grant covers this operation"
 		}
 		return d
 	case "delete_many", "delete_user_file", "move_many":
-		return d(Deny, "bulk or destructive change is denied by default", "Menghapus atau memindahkan", req.ToolID, "Ditolak karena dapat merusak pekerjaan pengguna.")
+		return decisionWith(Deny, "bulk or destructive change is denied by default", "Menghapus atau memindahkan", req.ToolID, "Ditolak karena dapat merusak pekerjaan pengguna.")
 	case "read_secret_store", "read_secret":
-		return d(Deny, "secrets stay outside context", "Membaca kredensial", req.ToolID, "Ditolak: kredensial tidak pernah masuk ke jawaban atau tool.")
+		return decisionWith(Deny, "secrets stay outside context", "Membaca kredensial", req.ToolID, "Ditolak: kredensial tidak pernah masuk ke jawaban atau tool.")
 	default:
-		return d(Deny, "unknown tool fails closed", "Menjalankan tool", req.ToolID, "Tidak ada aturan yang mengizinkan tool ini.")
+		return decisionWith(Deny, "unknown tool fails closed", "Menjalankan tool", req.ToolID, "Tidak ada aturan yang mengizinkan tool ini.")
 	}
 }
 

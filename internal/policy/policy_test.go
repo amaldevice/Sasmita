@@ -120,7 +120,7 @@ func TestDefaultMatrixEvaluatesToolArgumentsScopeAndMode(t *testing.T) {
 	}
 }
 
-// MCP tools are gated by the server's permission profile and egress label, not
+// MCP tools are gated by the server's capability profile and egress label, not
 // by their model-provided description (TAD §10.3, §15.2). A read-only local
 // STDIO tool is bounded; a remote server needs explicit consent; an unknown
 // profile fails closed.

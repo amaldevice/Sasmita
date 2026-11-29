@@ -180,6 +180,12 @@ func artifactValidationReason(err error) (string, bool) {
 	return "", false
 }
 
+// failedToolResult records a refused or failed call in the result blocks so the
+// assistant/user pairing stays intact in canonical history (GLOSSARY.md).
+func failedToolResult(blocks []json.RawMessage, callID, reason string) []json.RawMessage {
+	return append(blocks, toolResultBlock(callID, reason))
+}
+
 func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, blocks []json.RawMessage, emit func(domain.AgentSignal)) error {
 	rawByID := make(map[string]json.RawMessage, len(blocks))
 	for _, raw := range blocks {
@@ -205,7 +211,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: reason}
 			emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
 			assistantBlocks = append(assistantBlocks, toolUseBlock(call, rawByID[call.ID]))
-			resultBlocks = append(resultBlocks, toolResultBlock(call.ID, "error: "+reason))
+			resultBlocks = failedToolResult(resultBlocks, call.ID, "error: "+reason)
 			continue
 		}
 		// A meta-tool call is resolved to the real tool before policy, approval
@@ -219,24 +225,26 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			if err != nil {
 				activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: err.Error()}
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-				resultBlocks = append(resultBlocks, toolResultBlock(call.ID, "error: "+err.Error()))
+				resultBlocks = failedToolResult(resultBlocks, call.ID, "error: "+err.Error())
 				continue
 			}
 			effective, viaMeta = real, true
 			l.engine.cfg.Discovery.Note(l.req.ConversationID, real.Name)
 		}
-		risk := "unknown"
-		var source, egress, profile string
+		risk := domain.ToolRisk("unknown")
+		var source domain.ToolSource
+		var egress domain.Egress
+		var profile domain.CapabilityProfile
 		if l.engine.cfg.Tools != nil {
 			if spec, ok := l.engine.cfg.Tools.Spec(effective.Name); ok {
-				risk = string(spec.Risk)
-				source, egress, profile = spec.Source, spec.Egress, spec.PermissionProfile
+				risk = domain.ToolRisk(spec.Risk)
+				source, egress, profile = domain.ToolSource(spec.Source), domain.Egress(spec.Egress), domain.CapabilityProfile(spec.PermissionProfile)
 			}
 		}
 		emit(domain.AgentSignal{
 			Kind: domain.AgentToolProposed,
 			Tool: domain.ToolActivity{
-				CallID: call.ID, Name: effective.Name, Risk: risk, Input: effective.Input,
+				CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
 				Executed: false,
 			},
 		})
@@ -267,11 +275,11 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 					reason = "tool was not approved"
 				}
 				activity := domain.ToolActivity{
-					CallID: call.ID, Name: effective.Name, Risk: risk, Input: effective.Input,
+					CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
 					Executed: false, Error: reason,
 				}
 				emit(domain.AgentSignal{Kind: domain.AgentToolDenied, Tool: activity})
-				resultBlocks = append(resultBlocks, toolResultBlock(call.ID, "denied: "+reason))
+				resultBlocks = failedToolResult(resultBlocks, call.ID, "denied: "+reason)
 				continue
 			}
 		}
@@ -281,12 +289,12 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		if isArtifactTool(effective.Name) {
 			if rev := l.revisionFor(effective); rev.attempts >= artifacts.MaxReviseAttempts {
 				activity := domain.ToolActivity{
-					CallID: call.ID, Name: effective.Name, Risk: risk, Input: effective.Input,
+					CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
 					Executed: false, Error: "artifact revision limit reached: " + rev.reason,
 				}
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-				resultBlocks = append(resultBlocks, toolResultBlock(call.ID,
-					fmt.Sprintf("artifact revision limit reached after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, rev.reason)))
+				resultBlocks = failedToolResult(resultBlocks, call.ID,
+					fmt.Sprintf("artifact revision limit reached after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, rev.reason))
 				continue
 			}
 		}
@@ -299,7 +307,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			out, err = l.engine.cfg.Tools.Execute(ctx, call)
 		}
 		activity := domain.ToolActivity{
-			CallID: call.ID, Name: effective.Name, Risk: risk, Input: effective.Input,
+			CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
 			Executed: err == nil, DurationMS: time.Since(started).Milliseconds(),
 		}
 		if err != nil {
@@ -322,16 +330,16 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 							Ref: rev.ref, Reason: reason, Attempts: rev.attempts,
 						},
 					})
-					resultBlocks = append(resultBlocks, toolResultBlock(call.ID,
-						fmt.Sprintf("artifact validation failed after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, reason)))
+					resultBlocks = failedToolResult(resultBlocks, call.ID,
+						fmt.Sprintf("artifact validation failed after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, reason))
 				} else {
-					resultBlocks = append(resultBlocks, toolResultBlock(call.ID,
-						fmt.Sprintf("artifact validation failed (attempt %d of %d): %s. Revise the source and try again.", rev.attempts, artifacts.MaxReviseAttempts, reason)))
+					resultBlocks = failedToolResult(resultBlocks, call.ID,
+						fmt.Sprintf("artifact validation failed (attempt %d of %d): %s. Revise the source and try again.", rev.attempts, artifacts.MaxReviseAttempts, reason))
 				}
 				continue
 			}
 			emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-			resultBlocks = append(resultBlocks, toolResultBlock(call.ID, "error: "+err.Error()))
+			resultBlocks = failedToolResult(resultBlocks, call.ID, "error: "+err.Error())
 			continue
 		}
 		activity.Output, activity.Summary = out.Output, out.Summary

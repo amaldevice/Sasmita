@@ -39,10 +39,10 @@ type ApprovalRequest struct {
 	Arguments      json.RawMessage
 	ScopeRoots     []string
 	// Tool source metadata (empty for built-ins, "mcp" for MCP tools).
-	Source            string
-	Egress            string
-	PermissionProfile string
-	Risk              string
+	Source            domain.ToolSource
+	Egress            domain.Egress
+	PermissionProfile domain.CapabilityProfile
+	Risk              domain.ToolRisk
 	// Active Mode tool-set enforcement is applied at every call (ticket #83).
 	AllowedToolIDs []string
 	EnforceToolset bool

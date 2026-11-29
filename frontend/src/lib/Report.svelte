@@ -3,6 +3,7 @@
   // cancel and the enforced budget (#86), plus per-section revision and a
   // versioned export that preserves approved work (#87).
   import { i18n } from './i18n.svelte';
+  import Icon from './Icon.svelte';
   import type { GenerationTask, SectionState } from './types';
 
   type OutlineDraft = { title: string; requirements: string };
@@ -138,7 +139,7 @@
               aria-label={i18n.t('reportRequirements')}
             />
             <button type="button" data-testid="report-remove-outline" aria-label={i18n.t('reportCancel')} onclick={() => removeEntry(index)}>
-              <span aria-hidden="true">×</span>
+              <Icon name="close" size={16} />
             </button>
           </div>
         {/each}
