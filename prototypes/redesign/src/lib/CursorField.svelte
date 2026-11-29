@@ -1,7 +1,8 @@
 <script lang="ts">
   // Home background that answers the pointer: a violet bloom trails slowly, a gold light follows
-  // closer, and a dot field lights up under it. No WebGL (the one WebGL slot belongs to artifacts):
-  // two transformed layers and one mask, and the rAF loop sleeps as soon as the light settles.
+  // closer, a dot field lights up under it, and the brand lines catch the light where it passes.
+  // No WebGL (the one WebGL slot belongs to artifacts): transformed layers and masks only, and the
+  // rAF loop sleeps as soon as the light settles.
   function field(host: HTMLDivElement) {
     const bloom = host.querySelector<HTMLElement>('.bloom')!;
     const spark = host.querySelector<HTMLElement>('.spark')!;
@@ -54,6 +55,13 @@
   <div class="dots"></div>
   <div class="bloom"></div>
   <div class="spark"></div>
+  <div class="horizon-glow"></div>
+  {#each ['base', 'shine', 'sheen'] as layer (layer)}
+    <svg class="lines {layer}" viewBox="0 0 1000 600" preserveAspectRatio="none">
+      <path class="v" pathLength="1" d="M-40 720 Q380 380 1040 330" />
+      <path class="g" pathLength="1" d="M-40 612 Q500 500 1040 612" />
+    </svg>
+  {/each}
 </div>
 
 <style>
@@ -79,6 +87,30 @@
     width: 240px; height: 240px; margin: -120px 0 0 -120px;
     background: radial-gradient(closest-side, var(--glow-gold), transparent);
     opacity: 0.35;
+  }
+
+  /* Brand lines (A's arc, B's horizon). The base layer is always faint; the shine layer is the
+     same lines brighter and thicker, revealed only around the light, so the lines catch it. */
+  .lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .lines path { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; }
+  .base .v { stroke: var(--violet); stroke-width: 1.2; opacity: 0.4; filter: drop-shadow(0 0 10px var(--glow-a)); }
+  .base .g { stroke: var(--gold); stroke-width: 1.2; opacity: 0.55; filter: drop-shadow(0 -2px 10px var(--glow-gold)); }
+  .shine {
+    -webkit-mask-image: radial-gradient(220px circle at var(--mx, 50%) var(--my, 40%), #000, transparent);
+    mask-image: radial-gradient(220px circle at var(--mx, 50%) var(--my, 40%), #000, transparent);
+  }
+  .shine path { stroke-width: 2; }
+  .shine .v { stroke: color-mix(in oklab, var(--violet-ink) 70%, white); filter: drop-shadow(0 0 6px var(--violet)) drop-shadow(0 0 18px var(--violet)); }
+  .shine .g { stroke: color-mix(in oklab, var(--gold) 60%, white); filter: drop-shadow(0 0 6px var(--gold)) drop-shadow(0 0 20px var(--gold)); }
+  /* A sheen runs along both lines once when home opens, then rests. */
+  .sheen path { stroke-width: 2; stroke-dasharray: 0.14 1.3; stroke-dashoffset: 0.14; animation: sheen 2600ms 500ms var(--ease) both; }
+  .sheen .v { stroke: color-mix(in oklab, var(--violet-ink) 60%, white); filter: drop-shadow(0 0 8px var(--violet)); }
+  .sheen .g { stroke: color-mix(in oklab, var(--gold) 55%, white); filter: drop-shadow(0 0 8px var(--gold)); animation-delay: 800ms; }
+  @keyframes sheen { from { stroke-dashoffset: 0.14; opacity: 1; } 90% { opacity: 1; } to { stroke-dashoffset: -1.16; opacity: 0; } }
+  .horizon-glow {
+    position: absolute; left: 50%; bottom: -30%; width: 120%; height: 50%; translate: -50% 0;
+    background: radial-gradient(50% 50% at 50% 50%, var(--glow-a), transparent);
+    opacity: 0.6;
   }
   @keyframes fade-in { from { opacity: 0; } }
 </style>
