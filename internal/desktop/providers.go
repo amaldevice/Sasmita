@@ -10,28 +10,37 @@ import (
 
 // ProviderProfileDTO deliberately has no credential or secret-reference field:
 // neither may ever cross IPC (TAD §15.6).
+// Auth and Headers are request shape, not credentials: validation refuses any
+// credential header, so they may be shown and edited in Settings.
 type ProviderProfileDTO struct {
-	ID          string    `json:"id"`
-	Kind        string    `json:"kind"`
-	DisplayName string    `json:"displayName"`
-	BaseURL     string    `json:"baseUrl"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	ID          string            `json:"id"`
+	Kind        string            `json:"kind"`
+	DisplayName string            `json:"displayName"`
+	BaseURL     string            `json:"baseUrl"`
+	Auth        string            `json:"auth"`
+	Headers     map[string]string `json:"headers"`
+	CreatedAt   time.Time         `json:"createdAt"`
+	UpdatedAt   time.Time         `json:"updatedAt"`
 }
 
 type AddProviderProfileRequestDTO struct {
-	Kind        string `json:"kind"`
-	DisplayName string `json:"displayName"`
-	BaseURL     string `json:"baseUrl"`
-	APIKey      string `json:"apiKey"`
+	Kind        string            `json:"kind"`
+	DisplayName string            `json:"displayName"`
+	BaseURL     string            `json:"baseUrl"`
+	APIKey      string            `json:"apiKey"`
+	Auth        string            `json:"auth"`
+	Headers     map[string]string `json:"headers"`
 }
 
+// UpdateProviderProfileRequestDTO: a nil Auth or Headers keeps the stored value.
 type UpdateProviderProfileRequestDTO struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind"`
-	DisplayName string `json:"displayName"`
-	BaseURL     string `json:"baseUrl"`
-	APIKey      string `json:"apiKey"`
+	ID          string            `json:"id"`
+	Kind        string            `json:"kind"`
+	DisplayName string            `json:"displayName"`
+	BaseURL     string            `json:"baseUrl"`
+	APIKey      string            `json:"apiKey"`
+	Auth        *string           `json:"auth"`
+	Headers     map[string]string `json:"headers"`
 }
 
 type CapabilitiesDTO struct {
@@ -59,6 +68,7 @@ func (s *Service) AddProviderProfile(ctx context.Context, req AddProviderProfile
 	p, err := s.providers.AddProviderProfile(ctx, domain.AddProviderProfileRequest{
 		Kind: domain.ProviderKind(req.Kind), DisplayName: req.DisplayName,
 		BaseURL: req.BaseURL, APIKey: req.APIKey,
+		Auth: domain.AuthScheme(req.Auth), Headers: req.Headers,
 	})
 	if err != nil {
 		return ProviderProfileDTO{}, err
@@ -88,6 +98,7 @@ func (s *Service) UpdateProviderProfile(ctx context.Context, req UpdateProviderP
 	p, err := s.providers.UpdateProviderProfile(ctx, domain.UpdateProviderProfileRequest{
 		ID: req.ID, Kind: domain.ProviderKind(req.Kind), DisplayName: req.DisplayName,
 		BaseURL: req.BaseURL, APIKey: req.APIKey,
+		Auth: authPtr(req.Auth), Headers: req.Headers,
 	})
 	if err != nil {
 		return ProviderProfileDTO{}, err
@@ -134,9 +145,18 @@ func (s *Service) TestConnection(ctx context.Context, profileID string) (Connect
 	return ConnectionResultDTO{OK: result.OK, Message: result.Message}, nil
 }
 
+func authPtr(auth *string) *domain.AuthScheme {
+	if auth == nil {
+		return nil
+	}
+	scheme := domain.AuthScheme(*auth)
+	return &scheme
+}
+
 func providerProfileDTO(p domain.ProviderProfile) ProviderProfileDTO {
 	return ProviderProfileDTO{
 		ID: p.ID, Kind: string(p.Kind), DisplayName: p.DisplayName,
-		BaseURL: p.BaseURL, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		BaseURL: p.BaseURL, Auth: string(p.Auth), Headers: p.Headers,
+		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }

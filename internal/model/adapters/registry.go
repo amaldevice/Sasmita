@@ -12,14 +12,26 @@ import (
 
 var ErrUnknownProvider = errors.New("unknown provider kind")
 
-// New builds the adapter for a profile kind. Credentials are passed in only at
-// request time from the secret store; they are never persisted with the profile.
-func New(kind, baseURL, apiKey, providerID string) (model.ModelProvider, error) {
-	switch kind {
+// Config is everything a profile contributes to an adapter. APIKey comes from
+// the secret store at request time and is never persisted with the profile.
+type Config struct {
+	Kind       string
+	BaseURL    string
+	APIKey     string
+	ProviderID string
+	// Auth is a model.Auth* scheme; empty uses the wire format's default.
+	Auth string
+	// Headers are extra, non-secret request headers.
+	Headers map[string]string
+}
+
+// New builds the adapter for a profile kind.
+func New(cfg Config) (model.ModelProvider, error) {
+	switch cfg.Kind {
 	case model.ProviderOpenAICompatible:
-		return openai.Adapter{BaseURL: baseURL, APIKey: apiKey, ProviderID: providerID}, nil
+		return openai.Adapter{BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, ProviderID: cfg.ProviderID, Auth: cfg.Auth, Headers: cfg.Headers}, nil
 	case model.ProviderAnthropicCompatible:
-		return anthropic.Adapter{BaseURL: baseURL, APIKey: apiKey, ProviderID: providerID}, nil
+		return anthropic.Adapter{BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, ProviderID: cfg.ProviderID, Auth: cfg.Auth, Headers: cfg.Headers}, nil
 	default:
 		return nil, ErrUnknownProvider
 	}

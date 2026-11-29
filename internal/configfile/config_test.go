@@ -133,3 +133,46 @@ func TestSeedCreatesMissingProfileAndCopiesEnvKey(t *testing.T) {
 		t.Fatalf("seed overwrote user edit: %+v", again)
 	}
 }
+
+func TestLoadAndSeedAuthAndHeaders(t *testing.T) {
+	path := writeConfig(t, `{
+	  "providers": {
+	    "azure": {
+	      "baseUrl": "https://res.openai.azure.com/openai/v1",
+	      "auth": "api-key",
+	      "headers": {"X-Title": "Sasmita"}
+	    }
+	  }
+	}`)
+	file, err := configfile.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := repositories.New(db)
+	if err := configfile.Seed(context.Background(), file, store, &memorySecrets{values: map[string]string{}}, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.GetProviderProfile(context.Background(), "azure")
+	if err != nil || p.Auth != "api-key" || p.Headers["X-Title"] != "Sasmita" {
+		t.Fatalf("seeded profile = %+v (err %v)", p, err)
+	}
+}
+
+func TestLoadRejectsUnknownAuthAndCredentialHeaders(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown auth":         `{"providers":{"x":{"baseUrl":"https://x.test/v1","auth":"basic"}}}`,
+		"key in Authorization": `{"providers":{"x":{"baseUrl":"https://x.test/v1","headers":{"Authorization":"Bearer sk-1"}}}}`,
+	} {
+		if _, err := configfile.Load(writeConfig(t, body)); err == nil {
+			t.Errorf("%s: config was accepted", name)
+		}
+	}
+}

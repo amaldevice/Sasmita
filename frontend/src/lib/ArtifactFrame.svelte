@@ -92,5 +92,5 @@
   .code { margin: 0; padding: 12px; max-height: 160px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
   .note { margin: 0; color: var(--mute); font-size: 12px; }
   .store { align-self: flex-start; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-size: 12px; }
-  .error { margin: 0; color: var(--attn); font-size: 12px; }
+  .error { margin: 0; color: var(--danger); font-size: 12px; }
 </style>

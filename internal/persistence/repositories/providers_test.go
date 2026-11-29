@@ -74,6 +74,48 @@ func TestProviderProfileCRUD(t *testing.T) {
 	}
 }
 
+func TestProviderProfileKeepsAuthAndHeaders(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := repositories.New(db)
+
+	p := profile("azure")
+	p.Auth, p.Headers = domain.AuthAPIKey, map[string]string{"X-Title": "Sasmita"}
+	if err := store.CreateProviderProfile(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetProviderProfile(ctx, "azure")
+	if err != nil || got.Auth != domain.AuthAPIKey || got.Headers["X-Title"] != "Sasmita" {
+		t.Fatalf("round trip = %+v (err %v)", got, err)
+	}
+
+	got.Auth, got.Headers = domain.AuthDefault, nil
+	if err := store.UpdateProviderProfile(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := store.GetProviderProfile(ctx, "azure")
+	if err != nil || cleared.Auth != domain.AuthDefault || cleared.Headers != nil {
+		t.Fatalf("cleared = %+v (err %v)", cleared, err)
+	}
+
+	// A profile written before migration 015 reads back with defaults.
+	if _, err := db.Exec(`INSERT INTO provider_profiles(id, provider_id, display_name, base_url, secret_ref, created_at, updated_at)
+		VALUES('old', 'openai-compatible', 'Old', 'https://x.test', 'ref', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	old, err := store.GetProviderProfile(ctx, "old")
+	if err != nil || old.Auth != domain.AuthDefault || old.Headers != nil {
+		t.Fatalf("legacy row = %+v (err %v)", old, err)
+	}
+}
+
 // The schema must have nowhere to put a raw key: only an opaque reference.
 func TestProviderProfilesTableHasNoKeyColumn(t *testing.T) {
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))

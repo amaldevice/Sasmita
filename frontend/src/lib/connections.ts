@@ -1,6 +1,8 @@
 import { bind } from 'mygo-runtime';
 
 export type ProviderKind = 'openai-compatible' | 'anthropic-compatible';
+/** Header that carries the key; '' is the kind's default (mirrors domain.AuthScheme). */
+export type AuthScheme = '' | 'bearer' | 'x-api-key' | 'api-key';
 export type CapabilityState = 'unknown' | 'supported' | 'unsupported';
 
 export interface ProviderProfile {
@@ -8,6 +10,9 @@ export interface ProviderProfile {
   kind: ProviderKind;
   displayName: string;
   baseUrl: string;
+  auth: AuthScheme;
+  /** Extra, non-secret request headers. Go refuses credential headers. */
+  headers: Record<string, string> | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -32,7 +37,27 @@ export interface AddProfileInput {
   kind: ProviderKind;
   displayName: string;
   baseUrl: string;
+  /** Empty for a local server that needs no key. */
   apiKey: string;
+  auth: AuthScheme;
+  headers: Record<string, string>;
+}
+
+/**
+ * Parses "Name: value" lines into headers. Blank lines are skipped; a line
+ * without a name or colon returns null so the form can say which input is wrong.
+ */
+export function parseHeaderLines(text: string): Record<string, string> | null {
+  const headers: Record<string, string> = {};
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const colon = line.indexOf(':');
+    const name = colon > 0 ? line.slice(0, colon).trim() : '';
+    if (!name) return null;
+    headers[name] = line.slice(colon + 1).trim();
+  }
+  return headers;
 }
 
 /** Typed bridge to the Go connection commands (mirrors desktop/providers.go). */
@@ -90,6 +115,8 @@ function baseline(): StoredState {
     kind: 'anthropic-compatible',
     displayName,
     baseUrl,
+    auth: '',
+    headers: null,
     createdAt: now,
     updatedAt: now,
   });
@@ -139,6 +166,8 @@ export class FakeConnectionIPC implements ConnectionIPC {
       kind: input.kind,
       displayName: input.displayName,
       baseUrl: input.baseUrl,
+      auth: input.auth,
+      headers: Object.keys(input.headers).length ? input.headers : null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

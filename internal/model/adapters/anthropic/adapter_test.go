@@ -233,3 +233,27 @@ func TestStableRequestPrefixIsByteExactPrefix(t *testing.T) {
 		t.Fatalf("golden prefix broken\nturn 1: %s\nturn 2: %s", p1, p2)
 	}
 }
+
+// Some Anthropic-compatible gateways read the key from Authorization: Bearer.
+// The version header and extra profile headers still go out with it.
+func TestStreamHonorsAuthSchemeAndExtraHeaders(t *testing.T) {
+	var headers http.Header
+	srv := anthropicServer(t, nil, &headers)
+	defer srv.Close()
+
+	adapter := anthropic.Adapter{
+		BaseURL: srv.URL, APIKey: "gw-key", ProviderID: "gw",
+		Auth: model.AuthBearer, Headers: map[string]string{"anthropic-beta": "tools-2024"},
+	}
+	if err := adapter.Stream(t.Context(), model.StreamRequest{
+		Model: "claude-test", Messages: []model.Message{{Role: "user", Content: "Hi"}},
+	}, func(model.StreamEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	if headers.Get("Authorization") != "Bearer gw-key" || headers.Get("X-Api-Key") != "" {
+		t.Fatalf("credential headers = %v", headers)
+	}
+	if headers.Get("Anthropic-Version") == "" || headers.Get("Anthropic-Beta") != "tools-2024" {
+		t.Fatalf("version/extra headers = %v", headers)
+	}
+}

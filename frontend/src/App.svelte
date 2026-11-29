@@ -8,6 +8,7 @@
   import { installArtifactNavigationGuard } from './lib/ArtifactNavigation';
   import { createArtifactIPC, fixtureArtifactData, type ArtifactRecord } from './lib/artifacts';
   import Composer from './lib/Composer.svelte';
+  import CursorField from './lib/CursorField.svelte';
   import Connections from './lib/Connections.svelte';
   import Diagnostics from './lib/Diagnostics.svelte';
   import { createConnectionIPC, type ModelInfo, type ProviderProfile } from './lib/connections';
@@ -16,6 +17,7 @@
   import Icon from './lib/Icon.svelte';
   import Onboarding from './lib/Onboarding.svelte';
   import Sidebar from './lib/Sidebar.svelte';
+  import Spark from './lib/Spark.svelte';
   import { i18n } from './lib/i18n.svelte';
   import { createIPC, type IPC } from './lib/ipc';
   import { DEFAULT_FORMATS, readingMode, type AnswerFormat } from './lib/layouts';
@@ -94,11 +96,15 @@
   let format = $state<AnswerFormat>(DEFAULT_FORMATS.chat);
   let panelArtifact = $state<ArtifactRecord | null>(null);
   let panelState = $state<'side' | 'fullscreen'>('side');
+  let menuOpen = $state(false);
+  // Opening the side panel tucks the sidebar into the rail; closing restores it.
+  let collapsedBeforePanel = false;
   // Injected once at mount; not reactive state (the shell never swaps it).
   let modeIPC: ModeIPC | null = null;
   let connectionIPC: ReturnType<typeof createConnectionIPC> | null = null;
 
   let readingView = $derived(readingMode(view));
+  let isEmpty = $derived((!detail || detail.messages.length === 0) && !run.answer && !run.streaming);
   let spotArtifact = $derived.by(() => {
     if (!run.artifactRef) return null;
     const id = run.artifactRef.replace(/^artifact:\/\//, '').split(/[?#/]/)[0];
@@ -220,11 +226,31 @@
     }
   });
 
+  function openPanel(artifact: ArtifactRecord) {
+    if (!panelArtifact) {
+      collapsedBeforePanel = collapsed;
+      collapsed = true;
+    }
+    panelArtifact = artifact;
+    panelState = 'side';
+  }
+
+  function closePanel() {
+    if (!panelArtifact) return;
+    panelArtifact = null;
+    panelState = 'side';
+    collapsed = collapsedBeforePanel;
+  }
+
   function shortcut(event: KeyboardEvent) {
+    if (event.key === 'Escape' && menuOpen) {
+      menuOpen = false;
+      return;
+    }
     if (event.key === 'Escape' && panelArtifact) {
       event.preventDefault();
       if (panelState === 'fullscreen') panelState = 'side';
-      else panelArtifact = null;
+      else closePanel();
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.key === '\\') {
@@ -239,6 +265,7 @@
     collapsed = next === 'baca';
     format = DEFAULT_FORMATS[readingMode(next)];
     panelArtifact = null;
+    panelState = 'side';
   }
 
   async function select(id: string) {
@@ -381,6 +408,7 @@
   }
 
   function startRename() {
+    menuOpen = false;
     if (!detail) return;
     renameDraft = detail.conversation.title;
     renaming = true;
@@ -408,7 +436,7 @@
   }
 </script>
 
-<svelte:window onkeydown={shortcut} />
+<svelte:window onkeydown={shortcut} onclick={() => (menuOpen = false)} />
 
 <div class="shell">
   <Sidebar
@@ -422,9 +450,12 @@
     onselect={(id) => void select(id)}
   />
 
-  <main class="panel">
+  <main class={['panel', { hidden: panelArtifact && panelState === 'fullscreen' }]}>
+    {#if (view === 'chat' || view === 'baca') && isEmpty}
+      <CursorField />
+    {/if}
     {#if view === 'chat' || view === 'baca'}
-      <header>
+      <header class="top">
         <div class="title-block">
           <h1>{detail?.conversation.title ?? i18n.t('newChat')}</h1>
           <span class="mode">{modeLabel(modes.find((m) => m.id === modeId), i18n.locale)}</span>
@@ -442,20 +473,16 @@
               onclick={() => setReadingView('baca')}
             >{i18n.t('bacaView')}</button>
           </div>
-          {#if hasFolder}
-            <button class="text-button" data-testid="open-folder" title={i18n.t('openFolder')}>
-              <Icon name="folder" size={15} />
-              <span>{i18n.t('openFolder')}</span>
-            </button>
-          {/if}
-          <button class="text-button" data-testid="rename-button" onclick={startRename}>{i18n.t('rename')}</button>
-          <button class="text-button" data-testid="move-button" onclick={() => { moving = !moving; renaming = false; }}>
-            {i18n.t('move')}
-          </button>
+          <div class="segmented icons format-bar" role="group" aria-label={i18n.t('readingFormat')}>
+            <button data-testid="format-one" aria-pressed={format === 'one'} aria-label={i18n.t('formatOne')} title={i18n.t('formatOne')} onclick={() => (format = 'one')}><Icon name="layoutOne" size={16} /></button>
+            <button data-testid="format-two-below" aria-pressed={format === 'twoBelow'} aria-label={i18n.t('formatTwoBelow')} title={i18n.t('formatTwoBelow')} onclick={() => (format = 'twoBelow')}><Icon name="layoutTwo" size={16} /></button>
+            <button data-testid="format-side-by-side" aria-pressed={format === 'sideBySide'} aria-label={i18n.t('formatSideBySide')} title={i18n.t('formatSideBySide')} onclick={() => (format = 'sideBySide')}><Icon name="layoutSide" size={16} /></button>
+          </div>
           <select
             class="provider-select"
             data-testid="provider-select"
             aria-label={i18n.t('provider')}
+            title={i18n.t('provider')}
             value={providerId}
             onchange={(event) => void selectProfile(event.currentTarget.value)}
           >
@@ -470,18 +497,42 @@
             title={i18n.t('theme')}
             onclick={() => theme.toggle()}
           >
-            <Icon name={theme.theme === 'dark' ? 'sun' : 'moon'} size={16} />
+            <Icon name={theme.theme === 'dark' ? 'sun' : 'moon'} size={17} />
           </button>
-          <button class="icon-button lang" data-testid="toggle-language" aria-label={i18n.t('language')} onclick={() => i18n.toggle()}>
+          <button class="icon-button lang" data-testid="toggle-language" aria-label={i18n.t('language')} title={i18n.t('language')} onclick={() => i18n.toggle()}>
             {i18n.locale === 'id' ? 'EN' : 'ID'}
           </button>
+          <div class="menu-wrap">
+            <button
+              class="icon-button"
+              data-testid="conversation-menu"
+              aria-label={i18n.t('conversationActions')}
+              title={i18n.t('conversationActions')}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onclick={(event) => { event.stopPropagation(); menuOpen = !menuOpen; }}
+            ><Icon name="dots" size={18} /></button>
+            {#if menuOpen}
+              <div class="menu" role="menu">
+                <button role="menuitem" data-testid="rename-button" onclick={startRename}><Icon name="pencil" size={16} />{i18n.t('rename')}</button>
+                <button role="menuitem" data-testid="move-button" onclick={() => { moving = !moving; renaming = false; menuOpen = false; }}>
+                  <Icon name="folder" size={16} />{i18n.t('move')}
+                </button>
+                {#if hasFolder}
+                  <button role="menuitem" data-testid="open-folder" onclick={() => (menuOpen = false)}>
+                    <Icon name="expand" size={16} />{i18n.t('openFolder')}
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
         </div>
       </header>
 
       {#if renaming}
         <form class="inline-edit" onsubmit={saveRename}>
           <input data-testid="rename-input" bind:value={renameDraft} aria-label={i18n.t('rename')} />
-          <button type="submit" data-testid="rename-save">{i18n.t('save')}</button>
+          <button type="submit" class="primary" data-testid="rename-save">{i18n.t('save')}</button>
           <button type="button" data-testid="rename-cancel" onclick={() => (renaming = false)}>{i18n.t('cancel')}</button>
         </form>
       {/if}
@@ -493,7 +544,7 @@
               <option value={project.id}>{project.name}</option>
             {/each}
           </select>
-          <button data-testid="move-save" onclick={() => void saveMove()}>{i18n.t('save')}</button>
+          <button class="primary" data-testid="move-save" onclick={() => void saveMove()}>{i18n.t('save')}</button>
           <button data-testid="move-cancel" onclick={() => (moving = false)}>{i18n.t('cancel')}</button>
         </div>
       {/if}
@@ -503,20 +554,8 @@
           <InterruptedRun run={interrupted} onContinue={() => void continueRun()} />
         {/if}
 
-        {#if run.approval}
-          {@const approval = run.approval}
-          <ApprovalCard {approval} onresolve={(decision) => void resolveApproval(approval, decision)} />
-        {/if}
-
         <div class="reading-column" data-testid="reading-column" data-view={readingView} data-format={format}>
-          <div class="format-bar" role="group" aria-label={i18n.t('readingFormat')}>
-            <span class="format-label">{i18n.t('readingFormat')}</span>
-            <button data-testid="format-one" aria-pressed={format === 'one'} onclick={() => (format = 'one')}>{i18n.t('formatOne')}</button>
-            <button data-testid="format-two-below" aria-pressed={format === 'twoBelow'} onclick={() => (format = 'twoBelow')}>{i18n.t('formatTwoBelow')}</button>
-            <button data-testid="format-side-by-side" aria-pressed={format === 'sideBySide'} onclick={() => (format = 'sideBySide')}>{i18n.t('formatSideBySide')}</button>
-          </div>
-
-          {#if (!detail || detail.messages.length === 0) && !run.answer}
+          {#if isEmpty}
             <EmptyState prompts={examplePrompts} onsuggest={(text) => void send(text)} />
           {/if}
 
@@ -531,14 +570,14 @@
                   </div>
                 {/if}
                 <article
-                  class="message"
+                  class="message answer"
                   data-testid="assistant-answer"
                   role="group"
+                  aria-label="Sasmita"
                   onmouseenter={() => (hoveredAnswer = message.id)}
                   onmouseleave={() => (hoveredAnswer = '')}
                 >
                   <h2 class="answer-title" data-testid="answer-title">{i18n.t('answer')}</h2>
-                  <div class="role">Sasmita</div>
                   <p>{message.text}</p>
                   <Usage
                     usage={message.usage ?? null}
@@ -548,8 +587,7 @@
                 </article>
               </div>
             {:else}
-              <article class="message user" data-testid="user-message" role="group">
-                <div class="role">{i18n.t('you')}</div>
+              <article class="message user" data-testid="user-message" role="group" aria-label={i18n.t('you')}>
                 <p>{message.text}</p>
               </article>
             {/if}
@@ -557,19 +595,24 @@
 
           {#if spotArtifact}
             <div class="inline-spot" data-testid="artifact-inline-spot">
-              <span>{spotArtifact.title}</span>
-              <button class="text-button" data-testid="open-beside-chat" onclick={() => { panelArtifact = spotArtifact; panelState = 'side'; }}>
-                <Icon name="expand" size={14} />
+              <span class="spot-icon"><Icon name="grid" size={18} /></span>
+              <span class="spot-title">{spotArtifact.title}</span>
+              <button class="spot-open" data-testid="open-beside-chat" onclick={() => spotArtifact && openPanel(spotArtifact)}>
+                <Icon name="canvas" size={15} />
                 {i18n.t('openInSidePanel')}
               </button>
             </div>
           {/if}
 
           {#if run.streaming}
+            <Activity status={run.status} cancelling={run.cancelling} steps={run.steps} elapsedSeconds={run.elapsedSeconds} onCancel={() => void cancel()} />
             <div class="answer-group" data-testid="answer-group" data-format={format}>
               {#if run.visualPending}
                 <div class="visual-skeleton" data-testid="visual-skeleton" role="status" aria-label={i18n.t('buildingVisual')}>
-                  <span></span><span></span><span></span>
+                  <span class="sk-status"><Spark size={13} live />{i18n.t('buildingVisual')}</span>
+                  <span class="sk vis"></span>
+                  <span class="sk" style:width="70%"></span>
+                  <span class="sk" style:width="45%"></span>
                 </div>
               {/if}
               {#if run.blocks.length > 0}
@@ -580,15 +623,18 @@
                 </div>
               {/if}
               {#if run.answer}
-                <article class="message streaming" data-testid="streaming-answer">
+                <article class="message answer streaming" data-testid="streaming-answer">
                   <h2 class="answer-title" data-testid="answer-title">{i18n.t('answer')}</h2>
-                  <div class="role">Sasmita</div>
                   <p>{run.answer}</p>
                   <Usage usage={run.usage} alwaysShow={usageSettings.alwaysShow} />
                 </article>
               {/if}
             </div>
-            <Activity status={run.status} cancelling={run.cancelling} steps={run.steps} elapsedSeconds={run.elapsedSeconds} onCancel={() => void cancel()} />
+          {/if}
+
+          {#if run.approval}
+            {@const approval = run.approval}
+            <ApprovalCard {approval} onresolve={(decision) => void resolveApproval(approval, decision)} />
           {/if}
 
           {#if run.error}
@@ -597,29 +643,33 @@
         </div>
       </div>
 
-      {#if sendNotice}
-        <p class="error" data-testid="send-notice" role="status">{sendNotice}</p>
-      {/if}
-
-      <Composer
-        bind:value={draft}
-        onsubmit={send}
-        {modes}
-        {models}
-        {modeId}
-        {modelId}
-        estimate={estimateSelection}
-        onselect={selectChoice}
-        {attachments}
-        onattach={attachFiles}
-        onremoveattachment={removeAttachment}
-      />
+      <div class="dock" data-view={readingView}>
+        {#if sendNotice}
+          <p class="notice" data-testid="send-notice" role="status">{sendNotice}</p>
+        {/if}
+        <Composer
+          bind:value={draft}
+          onsubmit={send}
+          {modes}
+          {models}
+          {modeId}
+          {modelId}
+          estimate={estimateSelection}
+          onselect={selectChoice}
+          {attachments}
+          onattach={attachFiles}
+          onremoveattachment={removeAttachment}
+          working={run.streaming}
+          oncancel={() => void cancel()}
+        />
+      </div>
     {:else if view === 'search'}
       <section class="view" data-testid="search-view">
         <h1>{i18n.t('searchConversations')}</h1>
         <form class="search-form" onsubmit={(e) => { e.preventDefault(); void search(); }}>
+          <span class="search-icon"><Icon name="search" size={17} /></span>
           <input data-testid="search-input" bind:value={searchQuery} aria-label={i18n.t('searchConversations')} />
-          <button type="submit" data-testid="search-submit">{i18n.t('search')}</button>
+          <button type="submit" class="primary" data-testid="search-submit">{i18n.t('search')}</button>
         </form>
         <div class="results" data-testid="search-results">
           {#each searchResults as result (result.conversationId + result.snippet)}
@@ -638,7 +688,7 @@
         <h1>{i18n.t('projects')}</h1>
         {#each projects as project (project.id)}
           <div class="project-row" data-testid="project-row">
-            <span>{project.name}</span>
+            <span class="project-name"><Icon name="folder" size={17} />{project.name}</span>
             <span class="num">{i18n.formatNumber(conversations.filter((c) => c.projectId === project.id).length)}</span>
           </div>
         {/each}
@@ -647,7 +697,7 @@
         {/if}
       </section>
     {:else if view === 'artifacts'}
-      <section class="view" data-testid="artifacts-view">
+      <section class="view wide" data-testid="artifacts-view">
         <h1>{i18n.t('artifacts')}</h1>
         <ArtifactLibrary
           {artifacts}
@@ -665,33 +715,33 @@
         <div class="setting-row">
           <span>{i18n.t('theme')}</span>
           <div class="segmented">
-            <button data-testid="theme-dark" class:active={theme.theme === 'dark'} onclick={() => theme.set('dark')}>{i18n.t('dark')}</button>
-            <button data-testid="theme-light" class:active={theme.theme === 'light'} onclick={() => theme.set('light')}>{i18n.t('light')}</button>
+            <button data-testid="theme-dark" class={{ active: theme.theme === 'dark' }} aria-pressed={theme.theme === 'dark'} onclick={() => theme.set('dark')}><Icon name="moon" size={15} />{i18n.t('dark')}</button>
+            <button data-testid="theme-light" class={{ active: theme.theme === 'light' }} aria-pressed={theme.theme === 'light'} onclick={() => theme.set('light')}><Icon name="sun" size={15} />{i18n.t('light')}</button>
           </div>
         </div>
         <div class="setting-row">
           <span>{i18n.t('language')}</span>
           <div class="segmented">
-            <button data-testid="lang-id" class:active={i18n.locale === 'id'} onclick={() => i18n.set('id')}>{i18n.t('indonesian')}</button>
-            <button data-testid="lang-en" class:active={i18n.locale === 'en'} onclick={() => i18n.set('en')}>{i18n.t('english')}</button>
+            <button data-testid="lang-id" class={{ active: i18n.locale === 'id' }} aria-pressed={i18n.locale === 'id'} onclick={() => i18n.set('id')}>{i18n.t('indonesian')}</button>
+            <button data-testid="lang-en" class={{ active: i18n.locale === 'en' }} aria-pressed={i18n.locale === 'en'} onclick={() => i18n.set('en')}>{i18n.t('english')}</button>
           </div>
         </div>
         <div class="setting-row">
           <span>{i18n.t('alwaysShowUsage')}</span>
           <button
-            class="connections-button"
+            class="switch"
             data-testid="toggle-always-usage"
             aria-pressed={usageSettings.alwaysShow}
             onclick={() => usageSettings.toggle()}
-          >{usageSettings.alwaysShow ? i18n.t('enabled') : i18n.t('disabled')}</button>
+          ><span class="knob" aria-hidden="true"></span><span class="switch-text">{usageSettings.alwaysShow ? i18n.t('enabled') : i18n.t('disabled')}</span></button>
         </div>
         <div class="setting-row">
           <span>{i18n.t('compact')}</span>
           <button
-            class="connections-button"
+            class="setting-button"
             data-testid="compact-button"
             onclick={() => void compactNow()}
-          >{i18n.t('compact')}</button>
+          >{i18n.t('compactNow')}</button>
         </div>
         {#if compactionSummary}
           <p class="compaction-note" data-testid="compaction-status">{compactionSummary}</p>
@@ -699,7 +749,7 @@
         <div class="setting-row">
           <span>{i18n.t('diagnostics')}</span>
           <button
-            class="connections-button"
+            class="setting-button"
             data-testid="open-diagnostics"
             onclick={() => (showDiagnostics = !showDiagnostics)}
           >{showDiagnostics ? i18n.t('close') : i18n.t('open')}</button>
@@ -708,10 +758,10 @@
         <div class="setting-row">
           <span>{i18n.t('providerConnections')}</span>
           <button
-            class="connections-button"
+            class="setting-button"
             data-testid="open-connections"
             onclick={() => (showConnections = !showConnections)}
-          >{showConnections ? i18n.t('close') : i18n.t('connections')}</button>
+          >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
         {#if showConnections}<Connections onClose={() => (showConnections = false)} />{/if}
       </section>
@@ -726,21 +776,24 @@
       aria-label={panelArtifact.title}
     >
       <div class="panel-bar">
-        <span>{panelArtifact.title}</span>
-        <div class="actions">
-          <button
-            class="text-button"
-            data-testid="artifact-fullscreen"
-            aria-pressed={panelState === 'fullscreen'}
-            onclick={() => (panelState = panelState === 'fullscreen' ? 'side' : 'fullscreen')}
-          >{panelState === 'fullscreen' ? i18n.t('exitFullScreen') : i18n.t('fullScreen')}</button>
-          <button
-            class="icon-button"
-            data-testid="artifact-close"
-            aria-label={i18n.t('close')}
-            onclick={() => (panelArtifact = null)}
-          ><Icon name="close" size={16} /></button>
-        </div>
+        <span class="panel-icon"><Icon name="grid" size={16} /></span>
+        <span class="panel-title">{panelArtifact.title}</span>
+        <span class="grow"></span>
+        <button
+          class="icon-button"
+          data-testid="artifact-fullscreen"
+          aria-pressed={panelState === 'fullscreen'}
+          aria-label={panelState === 'fullscreen' ? i18n.t('exitFullScreen') : i18n.t('fullScreen')}
+          title={panelState === 'fullscreen' ? `${i18n.t('exitFullScreen')} (Esc)` : i18n.t('fullScreen')}
+          onclick={() => (panelState = panelState === 'fullscreen' ? 'side' : 'fullscreen')}
+        ><Icon name={panelState === 'fullscreen' ? 'shrink' : 'expand'} size={16} /></button>
+        <button
+          class="icon-button"
+          data-testid="artifact-close"
+          aria-label={i18n.t('close')}
+          title={i18n.t('close')}
+          onclick={closePanel}
+        ><Icon name="close" size={17} /></button>
       </div>
       <div class="panel-body">
         <ArtifactFrame artifact={panelArtifact} />
@@ -754,74 +807,130 @@
 </div>
 
 <style>
-  .shell { display: flex; gap: 8px; height: 100vh; padding: 8px; background: var(--ground); }
-  .panel { display: flex; flex: 1; min-width: 0; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; }
-  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
-  .title-block { display: flex; align-items: baseline; gap: 12px; flex: 1 1 160px; min-width: 0; }
-  h1 { margin: 0; font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mode { color: var(--mute); font-size: 13px; white-space: nowrap; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
-  .text-button, .icon-button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 6px; color: var(--mute); font-size: 13px; }
-  .icon-button { padding: 7px; }
-  .icon-button.lang { font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; }
-  .provider-select { max-width: 140px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--mute); font-size: 12px; }
-  .text-button:hover, .icon-button:hover { background: var(--raise); color: var(--text); }
-  .connections-button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); }
-  .connections-button:hover { background: var(--raise); }
-  .inline-edit { display: flex; gap: 8px; padding: 10px 24px; border-bottom: 1px solid var(--line); }
+  .shell { display: flex; height: 100vh; background: var(--ground); }
+  .panel { position: relative; isolation: isolate; display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: clip; }
+  .panel.hidden { visibility: hidden; }
+
+  .top { height: 56px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px 0 22px; }
+  .title-block { display: flex; align-items: baseline; gap: 10px; flex: 1 1 120px; min-width: 0; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mode { color: var(--faint); font-size: 13px; white-space: nowrap; }
+  .actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; }
+  .icon-button {
+    width: 34px; height: 34px; display: grid; place-items: center; flex: none;
+    border-radius: var(--r-control); color: var(--mute);
+    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+  }
+  .icon-button:hover:not(:disabled) { color: var(--text); }
+  .icon-button.lang { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.04em; }
+  .provider-select {
+    max-width: 150px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px;
+    background: transparent; color: var(--mute); font-size: 13px;
+  }
+  .provider-select:hover { border-color: var(--line-strong); color: var(--text); }
+
+  .segmented { display: inline-flex; flex: none; padding: 3px; gap: 2px; border-radius: 12px; background: color-mix(in oklab, var(--surface) 70%, transparent); border: 1px solid var(--line); }
+  .segmented button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 9px; color: var(--mute); font-size: 13px; white-space: nowrap; }
+  .segmented.icons button { width: 30px; padding: 0; justify-content: center; }
+  .segmented button[aria-pressed='true'], .segmented button.active { background: var(--raise); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.18); }
+
+  .menu-wrap { position: relative; }
+  .menu {
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 220px; padding: 6px;
+    background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card);
+    box-shadow: var(--shadow); transform-origin: top right; animation: pop 160ms var(--ease-out);
+  }
+  .menu button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 14px; text-align: left; }
+  .menu button :global(svg) { color: var(--mute); }
+
+  .inline-edit { display: flex; gap: 8px; width: min(720px, 100% - 48px); margin: 0 auto 8px; }
   .inline-edit input, .inline-edit select, .search-form input {
-    flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+    flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-control);
     background: var(--surface); color: var(--text); font: inherit;
   }
-  .inline-edit button, .search-form button { padding: 8px 14px; border-radius: 6px; background: var(--raise); color: var(--text); }
-  .thread { flex: 1; overflow-y: auto; padding: 24px; }
-  .message { position: relative; max-width: 760px; margin: 0 0 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-  .message.user { margin-left: auto; background: var(--raise); }
-  .message.streaming { border-color: var(--flow); }
-  .answer-title { margin: 0 0 12px; font-size: 30px; font-weight: 700; line-height: 1.2; }
-  .reading-column[data-view='baca'] .answer-title { font-size: 40px; }
-  .role { margin-bottom: 6px; color: var(--mute); font-size: 12px; }
-  .message p { white-space: pre-wrap; line-height: 1.6; }
-  .error { color: var(--attn); }
-  .panel > :global(form.composer) { margin: 0 24px 24px; }
-  .view { flex: 1; overflow-y: auto; padding: 24px; max-width: 760px; width: 100%; margin: 0 auto; }
-  .search-form { display: flex; gap: 8px; margin-bottom: 16px; }
-  .results { display: flex; flex-direction: column; gap: 6px; }
-  .result { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
-  .result:hover { background: var(--raise); }
-  .result-title { color: var(--text); font-weight: 600; }
-  .result-snippet { color: var(--mute); font-size: 13px; }
-  .empty-note { color: var(--mute); }
-  .compaction-note { margin: 8px 0 16px; color: var(--mute); font-size: 13px; }
-  .project-row, .setting-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--line); }
-  .project-row .num { color: var(--mute); font-size: 13px; }
-  .segmented { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-  .segmented button { padding: 7px 12px; color: var(--mute); white-space: nowrap; }
-  .segmented button.active { background: var(--raise); color: var(--text); }
-  .view-switch button { font-size: 13px; }
-  .view-switch button[aria-pressed='true'] { background: var(--raise); color: var(--text); }
-  .reading-column { width: 100%; max-width: 760px; margin: 0 auto; }
+  .inline-edit button, .search-form button { height: 38px; padding: 0 14px; border-radius: var(--r-control); border-color: var(--line-strong); color: var(--text); }
+  button.primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
+  button.primary:hover:not(:disabled) { background: var(--ink-btn); }
+
+  .thread { flex: 1; overflow-y: auto; padding: 8px 24px 28px; }
+  .reading-column { width: 100%; max-width: 720px; margin: 0 auto; }
   .reading-column[data-view='baca'] { max-width: 1040px; }
-  .format-bar { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-bottom: 16px; }
-  .format-label { margin-right: 4px; color: var(--mute); font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
-  .format-bar button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--mute); font-size: 13px; }
-  .format-bar button[aria-pressed='true'] { background: var(--raise); color: var(--text); }
-  .answer-group { display: grid; grid-template-columns: 1fr; gap: 14px; margin-bottom: 20px; }
+
+  .message { margin: 0 0 22px; animation: rise 360ms var(--ease-out) both; }
+  .message p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; }
+  .message.user { display: flex; justify-content: flex-end; }
+  .message.user p { max-width: 78%; padding: 10px 16px; border-radius: 18px; background: var(--raise); font-size: 15.5px; line-height: 1.55; }
+  .answer p { color: color-mix(in oklab, var(--text) 90%, var(--mute)); max-width: 68ch; }
+  .answer-title { margin: 4px 0 10px; font: 400 30px/1.15 var(--serif); letter-spacing: -0.01em; }
+  .reading-column[data-view='baca'] .answer-title { font-size: 42px; }
+  .reading-column[data-view='baca'] .answer p { font-size: 17px; }
+
+  .error { color: var(--danger); }
+  .dock { flex: none; width: min(720px, 100% - 48px); margin: 0 auto; padding-bottom: 18px; }
+  .dock[data-view='baca'] { width: min(1040px, 100% - 48px); }
+  .notice { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
+
+  .answer-group { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 8px; }
   .answer-group[data-format='sideBySide'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .visual-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .visual-grid { display: grid; grid-template-columns: 1fr; gap: 12px; animation: rise 460ms var(--ease-out) both; }
   .visual-grid[data-format='twoBelow'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .visual-skeleton { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--flow); border-radius: 10px; background: var(--surface); }
-  .visual-skeleton span { height: 12px; border-radius: 6px; background: var(--raise); animation: skeleton 1.2s ease-in-out infinite alternate; }
-  .visual-skeleton span:nth-child(2) { width: 70%; }
-  .visual-skeleton span:nth-child(3) { width: 45%; }
-  @keyframes skeleton { from { opacity: 0.4; } to { opacity: 1; } }
-  .inline-spot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--mute); font-size: 13px; }
-  .artifact-panel {
-    position: fixed; z-index: 20; top: 8px; right: 8px; bottom: 8px;
-    width: min(560px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 8px;
-    padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
+  .visual-skeleton { display: flex; flex-direction: column; gap: 10px; }
+  .sk-status { display: inline-flex; align-items: center; gap: 8px; color: var(--mute); font-size: 13.5px; }
+  .sk {
+    display: block; height: 13px; border-radius: 8px;
+    background: linear-gradient(90deg, var(--surface) 0%, var(--raise) 50%, var(--surface) 100%) 0 0 / 200% 100%;
+    animation: shimmer 1.6s linear infinite;
   }
-  .artifact-panel[data-state='fullscreen'] { inset: 8px; width: auto; }
-  .panel-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-  .panel-body { flex: 1; min-height: 0; overflow-y: auto; }
+  .sk.vis { height: 132px; border-radius: var(--r-card); }
+
+  .inline-spot {
+    display: flex; align-items: center; gap: 12px; margin-bottom: 22px; padding: 10px 10px 10px 12px;
+    border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface);
+    animation: rise 360ms var(--ease-out) both;
+  }
+  .spot-icon { width: 38px; height: 38px; display: grid; place-items: center; flex: none; border-radius: 10px; background: var(--violet-wash); color: var(--accent); }
+  .spot-title { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spot-open { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-color: var(--line-strong); border-radius: 999px; color: var(--text); font-size: 13px; }
+
+  .view { flex: 1; overflow-y: auto; padding: 36px 24px; max-width: 720px; width: 100%; margin: 0 auto; }
+  .view.wide { max-width: 1040px; }
+  .view h1 { margin: 0 0 20px; font: 400 34px/1.15 var(--serif); letter-spacing: -0.01em; white-space: normal; }
+  .search-form { position: relative; display: flex; gap: 8px; margin-bottom: 16px; }
+  .search-form input { padding-left: 38px; }
+  .search-icon { position: absolute; left: 12px; top: 10px; color: var(--faint); pointer-events: none; }
+  .results { display: flex; flex-direction: column; gap: 2px; }
+  .result { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: var(--r-control); text-align: left; }
+  .result-title { color: var(--text); font-weight: 500; }
+  .result-snippet { color: var(--mute); font-size: 13.5px; }
+  .empty-note { color: var(--mute); }
+  .compaction-note { margin: 8px 0 16px; color: var(--mute); font-size: 13.5px; }
+  .project-row, .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 60px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .project-name { display: inline-flex; align-items: center; gap: 10px; }
+  .project-name :global(svg) { color: var(--mute); }
+  .project-row .num { color: var(--mute); font-size: 13px; }
+  .setting-button { height: 34px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); white-space: nowrap; }
+  .switch { position: relative; width: 40px; height: 24px; flex: none; padding: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 160ms var(--ease-out); }
+  .switch:hover:not(:disabled) { background: var(--line-strong); }
+  .switch[aria-pressed='true'], .switch[aria-pressed='true']:hover:not(:disabled) { background: var(--violet); }
+  .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 200ms var(--ease-out); }
+  .switch[aria-pressed='true'] .knob { transform: translateX(16px); }
+  .switch-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  .artifact-panel {
+    width: min(48%, 640px); min-width: 380px; flex: none; display: flex; flex-direction: column;
+    background: var(--side); border-left: 1px solid var(--line);
+    animation: slide 360ms var(--ease-out) both;
+  }
+  .artifact-panel[data-state='fullscreen'] { position: fixed; inset: 0 0 0 64px; z-index: 25; width: auto; min-width: 0; border-left-color: var(--line); }
+  .panel-bar { height: 56px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--line); }
+  .panel-icon { display: grid; color: var(--accent); }
+  .panel-title { min-width: 0; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .grow { flex: 1; }
+  .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; }
+  .panel-body > :global(*) { flex: 1; }
+  @keyframes slide { from { opacity: 0; transform: translateX(32px); } }
+
+  @media (max-width: 900px) {
+    .format-bar, .provider-select { display: none; }
+  }
 </style>

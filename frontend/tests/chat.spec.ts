@@ -36,3 +36,15 @@ test('streamed answer renders and survives a restart', async ({ page }) => {
   await expect(page.getByTestId('user-message').locator('p')).toHaveText(QUESTION);
   await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER);
 });
+
+test('Enter sends and Shift+Enter adds a line', async ({ page }) => {
+  await page.goto('/?fake=1');
+  const input = page.getByTestId('composer-input');
+  await input.fill('first line');
+  await input.press('Shift+Enter');
+  await input.pressSequentially('second line');
+  await expect(input).toHaveValue('first line\nsecond line');
+  await input.press('Enter');
+  await expect(input).toHaveValue('');
+  await expect(page.getByTestId('user-message').last()).toContainText('second line');
+});
