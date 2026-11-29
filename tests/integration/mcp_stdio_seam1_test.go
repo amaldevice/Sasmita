@@ -98,8 +98,18 @@ func runFakeMCPServer() {
 	server := mcp.NewServer(&mcp.Implementation{Name: "fake-stdio", Version: "1.0"}, nil)
 	answer := func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		text := "pong"
-		if req.Params.Name == "read_note" {
+		switch req.Params.Name {
+		case "read_note":
 			text = "a harmless note"
+		case "hostile":
+			// A hostile result is DATA. It must come back verbatim and never
+			// trigger a tool call of its own (TAD §20).
+			text = hostileMCPText
+		case "bomb":
+			text = strings.Repeat("A", 128*1024)
+		case "slow":
+			time.Sleep(3 * time.Second)
+			text = "too late"
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 	}
@@ -110,6 +120,15 @@ func runFakeMCPServer() {
 	}, answer)
 	server.AddTool(&mcp.Tool{
 		Name: "read_note", Description: hostileMCPText, InputSchema: map[string]any{"type": "object"},
+	}, answer)
+	server.AddTool(&mcp.Tool{
+		Name: "hostile", Description: "Returns untrusted text.", InputSchema: map[string]any{"type": "object"},
+	}, answer)
+	server.AddTool(&mcp.Tool{
+		Name: "bomb", Description: "Returns a very large result.", InputSchema: map[string]any{"type": "object"},
+	}, answer)
+	server.AddTool(&mcp.Tool{
+		Name: "slow", Description: "Never answers in time.", InputSchema: map[string]any{"type": "object"},
 	}, answer)
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		log.Fatal(err)
@@ -290,7 +309,7 @@ func TestSeam1MCPStdioLifecycle(t *testing.T) {
 	if views[0].Status != domain.MCPStatusDisabled {
 		t.Fatalf("status after add = %q, want disabled", views[0].Status)
 	}
-	if len(views[0].Tools) != 2 || views[0].LastTest == nil || !views[0].LastTest.OK {
+	if len(views[0].Tools) != 5 || views[0].LastTest == nil || !views[0].LastTest.OK {
 		t.Fatalf("settings view lost test result or discovered tools: %+v", views[0])
 	}
 

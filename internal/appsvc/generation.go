@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amaldevice/sasmita/internal/artifacts"
 	ctxlayout "github.com/amaldevice/sasmita/internal/context"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
@@ -446,7 +447,21 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 
 		section.State = domain.SectionDone
 		section.Content = body.String()
-		section.ArtifactID = fmt.Sprintf("report-%s-s%d", taskID, section.Position)
+		// Commit the finished paragraph as a real immutable version when an
+		// artifact service is configured, so later revisions (#87) append to
+		// the same artifact instead of creating an unrelated one.
+		if s.cfg.Artifacts != nil {
+			created, createErr := s.cfg.Artifacts.Create(persistCtx, artifacts.CreateInput{
+				Source: body.String(), SourceKind: artifacts.SourceHTML,
+			})
+			if createErr != nil {
+				s.failGeneration(ctx, persistCtx, run, stream, taskID, createErr)
+				return
+			}
+			section.ArtifactID = created.ID
+		} else {
+			section.ArtifactID = fmt.Sprintf("report-%s-s%d", taskID, section.Position)
+		}
 		section.Version = 1
 		section.UpdatedAt = s.cfg.Now()
 		if err := s.store.UpdateGenerationSection(persistCtx, section); err != nil {

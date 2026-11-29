@@ -120,6 +120,10 @@ func (s *shellService) MoveConversation(ctx context.Context, conversationID, pro
 	return s.bindings.MoveConversation(ctx, conversationID, projectID)
 }
 
+func (s *shellService) DeleteConversation(ctx context.Context, conversationID string) error {
+	return s.bindings.DeleteConversation(ctx, conversationID)
+}
+
 func (s *shellService) SearchConversations(ctx context.Context, query string, limit int) ([]desktop.SearchResultDTO, error) {
 	return s.bindings.SearchConversations(ctx, query, limit)
 }
@@ -245,6 +249,11 @@ func setup(shell *shellService) error {
 		return err
 	}
 	store := repositories.New(db)
+	keyStore := secrets.NewKeychain()
+	// MCP servers are opt-in and only spawn a process once a tool is used. The
+	// manager is created before the app service so its cached tools can join
+	// the discovery index before the provider tool list is frozen.
+	mcpManager := mcp.NewManager(mcp.ManagerConfig{Store: store, Secrets: keyStore})
 	// Tier 2 artifacts: payloads live next to the DB; metadata is mirrored into
 	// it. The read-only scheme handler must be registered before any window.
 	artifactStore := artifacts.NewStore(filepath.Join(filepath.Dir(dbPath), "artifacts"))
@@ -281,12 +290,12 @@ func setup(shell *shellService) error {
 	artifactsDir := filepath.Join(os.TempDir(), "sasmita-artifacts")
 	appCfg := appConfig(adapter, modelRef, artifactsDir, artifactService)
 	appCfg.Media = mediaStore
+	appCfg.MCPTools = mcpManager
 	app := appsvc.New(store, appCfg)
 	// Runs left active by a previous process cannot still be executing here.
 	if _, err := app.RecoverStaleRuns(context.Background()); err != nil {
 		return err
 	}
-	keyStore := secrets.NewKeychain()
 	configPath := configfile.ResolvePath(filepath.Dir(dbPath))
 	file, err := configfile.Load(configPath)
 	if err != nil {
@@ -311,6 +320,15 @@ func setup(shell *shellService) error {
 		}
 	}
 	app.SetLimitedSupportModels(limitedModels)
+	// Configured modality capabilities win over provider metadata in the send
+	// gate. Live values are added later when ListModels is called in Settings.
+	configuredCaps := make(map[string]model.ModelCapabilities)
+	for _, infos := range configuredModels {
+		for _, info := range infos {
+			configuredCaps[info.ID] = info.Capabilities
+		}
+	}
+	app.SetConfiguredModelCapabilities(configuredCaps)
 	providerService := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{
 		Secrets: keyStore,
 		Models:  configuredModels,
@@ -323,7 +341,7 @@ func setup(shell *shellService) error {
 	bindings.SetMedia(mediaService)
 	bindings.SetBackup(data)
 	// MCP servers are opt-in and only spawn a process once a tool is used.
-	mcpManager := mcp.NewManager(mcp.ManagerConfig{Store: store, Secrets: keyStore})
+	// The manager is created above so its tool set can be wired into appCfg.
 	bindings.SetMCP(mcpManager)
 	shell.bindings = bindings
 	shell.app = app

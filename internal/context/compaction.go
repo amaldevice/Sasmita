@@ -53,6 +53,9 @@ type Summary struct {
 	Plan          []string `json:"plan"`
 	OpenQuestions []string `json:"openQuestions"`
 	Notes         []string `json:"notes,omitempty"`
+	// Media holds one-line descriptions of media in the folded range. It is
+	// derived from canonical history, not from the summarizing model (#67).
+	Media []string `json:"media,omitempty"`
 }
 
 // ParseSummary reads the fixed keys from provider text. Unstructured text is
@@ -69,7 +72,7 @@ func ParseSummary(text string) Summary {
 }
 
 func allEmpty(s Summary) bool {
-	for _, group := range [][]string{s.Goal, s.Constraints, s.Decisions, s.Facts, s.Files, s.Tools, s.Plan, s.OpenQuestions, s.Notes} {
+	for _, group := range [][]string{s.Goal, s.Constraints, s.Decisions, s.Facts, s.Files, s.Tools, s.Plan, s.OpenQuestions, s.Notes, s.Media} {
 		if len(group) > 0 {
 			return false
 		}
@@ -80,13 +83,20 @@ func allEmpty(s Summary) bool {
 // Render produces the structured summary message placed after the system
 // instruction and before the kept user turns.
 func (s Summary) Render() string {
-	sections := []struct {
+	type section struct {
 		name  string
 		items []string
-	}{
+	}
+	sections := []section{
 		{"goal", s.Goal}, {"constraints", s.Constraints}, {"decisions", s.Decisions},
 		{"facts", s.Facts}, {"files", s.Files}, {"tools", s.Tools},
 		{"plan", s.Plan}, {"openQuestions", s.OpenQuestions}, {"notes", s.Notes},
+	}
+	// The media section is derived from canonical history rather than the
+	// model, and is emitted only when media was folded. Summaries without media
+	// keep their existing byte-stable shape.
+	if len(s.Media) > 0 {
+		sections = append(sections, section{"media", s.Media})
 	}
 	var b strings.Builder
 	b.WriteString("compaction summary")
@@ -135,13 +145,15 @@ func (c Compactor) Compact(ctx context.Context, conversationID, modelRef, runID 
 	if c.NewID != nil {
 		newID = c.NewID
 	}
+	summary := ParseSummary(text.String())
+	summary.Media = FoldedMedia(omitted)
 	record := domain.Compaction{
 		ID:                newID(),
 		ConversationID:    conversationID,
 		RunID:             runID,
 		ModelRef:          modelRef,
 		CreatedAt:         now(),
-		Summary:           ParseSummary(text.String()).Render(),
+		Summary:           summary.Render(),
 		KeptMessageIDs:    ids(kept),
 		OmittedMessageIDs: ids(omitted),
 		EstimatedTokens:   c.EstimateTokens(history),
@@ -176,6 +188,21 @@ func randomCompactionID() string {
 		return strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
 	return "cmp-" + hex.EncodeToString(b[:])
+}
+
+// FoldedMedia returns one-line descriptions of the media parts in the folded
+// range. They stand in for media the compacted context can no longer show;
+// canonical history keeps the parts and the media store keeps the bytes (#67).
+func FoldedMedia(omitted []domain.Message) []string {
+	var out []string
+	for _, m := range omitted {
+		for _, part := range m.Content {
+			if domain.IsMedia(part) {
+				out = append(out, part.MediaDescription())
+			}
+		}
+	}
+	return out
 }
 
 func ids(messages []domain.Message) []string {
