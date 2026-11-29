@@ -54,7 +54,7 @@ func (b Builder) Build(conversationID, modelRef, runID string, history []domain.
 		out := model.Message{Role: string(m.Role)}
 		rawParts := 0
 		for _, p := range m.Content {
-			if len(p.Raw) > 0 || p.Type == "image" {
+			if len(p.Raw) > 0 || p.Type == "image" || p.Type == "audio" || p.Type == "video" {
 				rawParts++
 			}
 		}
@@ -66,15 +66,15 @@ func (b Builder) Build(conversationID, modelRef, runID string, history []domain.
 					out.Blocks = append(out.Blocks, append(json.RawMessage(nil), p.Raw...))
 					continue
 				}
-				if p.Type == "image" {
-					// A neutral image reference: the adapter resolves the bytes
-					// from the media store and writes the provider's wire shape.
+				if p.Type == "image" || p.Type == "audio" || p.Type == "video" {
+					// A neutral media reference: the adapter resolves the stored
+					// bytes and writes the provider's wire shape.
 					block, _ := model.MarshalDeterministic(struct {
 						Type    string `json:"type"`
 						MediaID string `json:"mediaId"`
 						Mime    string `json:"mime"`
 						Name    string `json:"name"`
-					}{Type: "image", MediaID: p.MediaID, Mime: p.MIME, Name: p.Name})
+					}{Type: p.Type, MediaID: p.MediaID, Mime: p.MIME, Name: p.Name})
 					out.Blocks = append(out.Blocks, block)
 					continue
 				}

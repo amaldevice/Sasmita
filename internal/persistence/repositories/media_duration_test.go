@@ -26,6 +26,15 @@ func TestMediaDurationRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := repositories.New(db)
+	now := time.Now().UTC()
+	if err := store.CreateProject(ctx, &domain.Project{ID: "p1", Name: "Media", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateConversation(ctx, &domain.Conversation{
+		ID: "conv-1", ProjectID: "p1", Title: "Media", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	item := &domain.MediaItem{
 		ID: "abcdef", Hash: "abcdef", Kind: "video", MIME: "video/mp4",
 		Size: 10, Name: "clip.mp4", ConversationID: "conv-1", CreatedAt: time.Now().UTC(),

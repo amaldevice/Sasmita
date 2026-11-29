@@ -74,8 +74,6 @@ func (s *Service) ImportPaths(ctx context.Context, conversationID string, paths 
 						DurationSeconds: item.DurationSeconds,
 					})
 					continue
-				} else if errors.As(videoErr, &rejection) {
-					return nil, videoErr
 				}
 				if looksAudioName(path) {
 					return nil, &Rejection{Code: CodeAudioUnsupported}

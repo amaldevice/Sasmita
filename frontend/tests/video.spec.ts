@@ -46,8 +46,12 @@ test('the same video flow uses English copy when the language is English', async
   await page.goto('/?fake=1&video=1');
   await page.getByTestId('toggle-language').click();
   await expect(page.getByTestId('attach-button')).toHaveAttribute('aria-label', 'Attach');
-  await attachSendAndPlay(page, 'What is in this recording?');
-  await expect(page.getByTestId('bubble-video-poster')).toHaveAttribute('aria-label', 'Play video');
+  await page.getByTestId('attach-button').click();
+  await page.getByTestId('composer-input').fill('What is in this recording?');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('bubble-video-poster')).toHaveAttribute('aria-label', /Play video/);
+  await page.getByTestId('bubble-video-poster').click();
+  await expect(page.getByTestId('bubble-video-player')).toHaveCount(1);
 });
 
 test('refused formats and oversized videos get plain ID/EN errors', async ({ page }) => {

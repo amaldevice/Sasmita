@@ -2,10 +2,13 @@ package integration_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -22,7 +25,12 @@ import (
 	"github.com/amaldevice/sasmita/internal/persistence/sqlite"
 )
 
-func sendGateMedia(t *testing.T, store *repositories.Store, id, kind, mime, convID string) {
+func gateMediaID(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(sum[:])
+}
+
+func sendGateMedia(t *testing.T, store *repositories.Store, mediaDir, id, kind, mime, convID string) {
 	t.Helper()
 	item := &domain.MediaItem{
 		ID: id, Hash: id, Kind: kind, MIME: mime, Name: id + ".bin",
@@ -31,9 +39,18 @@ func sendGateMedia(t *testing.T, store *repositories.Store, id, kind, mime, conv
 	if err := store.CreateMediaItem(context.Background(), item); err != nil {
 		t.Fatal(err)
 	}
+	// The adapter resolves media bytes from the content-addressed store; a
+	// supported or unknown modality must reach the provider on the wire.
+	path := filepath.Join(mediaDir, id[:2], id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("seam-media-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func newSendGateService(t *testing.T, srvURL string, configured map[string]model.ModelCapabilities) (*appsvc.Service, string, *repositories.Store) {
+func newSendGateService(t *testing.T, srvURL string, configured map[string]model.ModelCapabilities) (*appsvc.Service, string, *repositories.Store, string) {
 	t.Helper()
 	dir := t.TempDir()
 	db, err := sqlite.Open(filepath.Join(dir, "sasmita.db"))
@@ -50,15 +67,16 @@ func newSendGateService(t *testing.T, srvURL string, configured map[string]model
 	if err := store.CreateConversation(context.Background(), conv); err != nil {
 		t.Fatal(err)
 	}
+	mediaDir := filepath.Join(dir, "media")
 	svc := appsvc.New(store, appsvc.Config{
 		Provider:     openai.Adapter{BaseURL: srvURL, ProviderID: "openai"},
-		Media:        media.NewStore(filepath.Join(dir, "media"), store),
+		Media:        media.NewStore(mediaDir, store),
 		DefaultModel: "model-no-audio", CoalesceSize: 8, NewID: newIDGenerator(),
 	})
 	if configured != nil {
 		svc.SetConfiguredModelCapabilities(configured)
 	}
-	return svc, conv.ID, store
+	return svc, conv.ID, store, mediaDir
 }
 
 func sendGateProvider(t *testing.T, requests *atomic.Int32) *httptest.Server {
@@ -85,12 +103,13 @@ func TestSeam1SendGateRefusesUnsupportedAudioBeforeProviderRequest(t *testing.T)
 			VideoInput: model.CapabilitySupported,
 		},
 	}
-	svc, convID, store := newSendGateService(t, srv.URL, caps)
-	sendGateMedia(t, store, "audio-item", "audio", "audio/mpeg", convID)
+	svc, convID, store, mediaDir := newSendGateService(t, srv.URL, caps)
+	audioID := gateMediaID("audio")
+	sendGateMedia(t, store, mediaDir, audioID, "audio", "audio/mpeg", convID)
 
 	_, err := svc.StartRun(ctx, domain.StartRunRequest{
 		ConversationID: convID, Text: "Ringkas rekaman ini", ModelRef: "model-no-audio",
-		ModeID: "chat", MediaIDs: []string{"audio-item"},
+		ModeID: "chat", MediaIDs: []string{audioID},
 	})
 	if !errors.Is(err, domain.ErrUnsupportedMedia) {
 		t.Fatalf("StartRun error = %v, want the typed unsupported-media refusal", err)
@@ -122,8 +141,9 @@ func TestSeam1SendGateConfiguredWinsAndSupportedOrUnknownProceed(t *testing.T) {
 		"model-with-audio": {AudioInput: model.CapabilitySupported},
 		"model-unknown":    {},
 	}
-	svc, convID, store := newSendGateService(t, srv.URL, caps)
-	sendGateMedia(t, store, "audio-item", "audio", "audio/mpeg", convID)
+	svc, convID, store, mediaDir := newSendGateService(t, srv.URL, caps)
+	audioID := gateMediaID("audio")
+	sendGateMedia(t, store, mediaDir, audioID, "audio", "audio/mpeg", convID)
 
 	// Live metadata must not override a value declared in the JSON config.
 	svc.SetDiscoveredModelCapabilities(map[string]model.ModelCapabilities{
@@ -131,7 +151,7 @@ func TestSeam1SendGateConfiguredWinsAndSupportedOrUnknownProceed(t *testing.T) {
 	})
 	_, err := svc.StartRun(ctx, domain.StartRunRequest{
 		ConversationID: convID, Text: "transcribe", ModelRef: "model-no-audio",
-		ModeID: "chat", MediaIDs: []string{"audio-item"},
+		ModeID: "chat", MediaIDs: []string{audioID},
 	})
 	if !errors.Is(err, domain.ErrUnsupportedMedia) {
 		t.Fatalf("StartRun error = %v, want configured refusal to win over live metadata", err)
@@ -140,7 +160,7 @@ func TestSeam1SendGateConfiguredWinsAndSupportedOrUnknownProceed(t *testing.T) {
 	for _, modelRef := range []string{"model-with-audio", "model-unknown"} {
 		h, err := svc.StartRun(ctx, domain.StartRunRequest{
 			ConversationID: convID, Text: "transcribe", ModelRef: modelRef,
-			ModeID: "chat", MediaIDs: []string{"audio-item"},
+			ModeID: "chat", MediaIDs: []string{audioID},
 		})
 		if err != nil {
 			t.Fatalf("StartRun(%s) = %v, want supported/unknown to proceed", modelRef, err)
@@ -169,14 +189,17 @@ func TestSeam1SendGateNamesEveryUnsupportedModality(t *testing.T) {
 			VideoInput: model.CapabilityUnsupported,
 		},
 	}
-	svc, convID, store := newSendGateService(t, srv.URL, caps)
-	sendGateMedia(t, store, "image-item", "image", "image/png", convID)
-	sendGateMedia(t, store, "audio-item", "audio", "audio/mpeg", convID)
-	sendGateMedia(t, store, "video-item", "video", "video/mp4", convID)
+	svc, convID, store, mediaDir := newSendGateService(t, srv.URL, caps)
+	imageID := gateMediaID("image")
+	audioID := gateMediaID("audio")
+	videoID := gateMediaID("video")
+	sendGateMedia(t, store, mediaDir, imageID, "image", "image/png", convID)
+	sendGateMedia(t, store, mediaDir, audioID, "audio", "audio/mpeg", convID)
+	sendGateMedia(t, store, mediaDir, videoID, "video", "video/mp4", convID)
 
 	_, err := svc.StartRun(ctx, domain.StartRunRequest{
 		ConversationID: convID, Text: "compare these", ModelRef: "model-images",
-		ModeID: "chat", MediaIDs: []string{"image-item", "audio-item", "video-item"},
+		ModeID: "chat", MediaIDs: []string{imageID, audioID, videoID},
 	})
 	if !errors.Is(err, domain.ErrUnsupportedMedia) {
 		t.Fatalf("StartRun error = %v, want the typed unsupported-media refusal", err)

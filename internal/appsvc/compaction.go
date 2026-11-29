@@ -70,7 +70,15 @@ func mediaAcceptance(kind domain.ProviderKind) modes.MediaAcceptance {
 	switch kind {
 	case "":
 		return nil
-	case domain.ProviderOpenAICompatible, domain.ProviderAnthropicCompatible:
+	case domain.ProviderOpenAICompatible:
+		// The OpenAI-compatible wire format carries all three native media
+		// kinds (#66 input_audio #71, video_url #72). The send gate already
+		// rejected modalities the selected model cannot accept.
+		return func(mediaKind string) bool {
+			return mediaKind == "image" || mediaKind == "audio" || mediaKind == "video"
+		}
+	case domain.ProviderAnthropicCompatible:
+		// Anthropic-compatible models accept images only (#67, #68).
 		return func(mediaKind string) bool { return mediaKind == "image" }
 	default:
 		return func(string) bool { return false }

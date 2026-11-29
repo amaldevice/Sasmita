@@ -145,6 +145,13 @@ func (s *Store) Import(ctx context.Context, path, conversationID string) (domain
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return domain.MediaItem{}, err
 	}
+	if info.Size() > MaxImageBytes {
+		// Audio has its own larger cap and is sniffed below. Every other
+		// oversized file is refused before any decode (ticket #66).
+		if _, audioErr := SniffAudio(header[:n]); audioErr != nil {
+			return domain.MediaItem{}, &Rejection{Code: CodeTooLarge}
+		}
+	}
 	mime, sniffErr := Sniff(header[:n])
 	if sniffErr != nil {
 		// Ticket #71: audio takes the same content-addressed path but keeps its

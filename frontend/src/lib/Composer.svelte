@@ -50,18 +50,7 @@
   const ready = $derived(value.trim().length > 0);
   const hasMedia = $derived(attachments.some((item) => item.kind !== 'document'));
 
-  // The chip shows what was picked: name, stored size and, for audio, the
-  // duration recorded at import (ticket #71). No bytes are held in the DOM.
-  function formatSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-
-  function formatDuration(seconds: number): string {
-    const total = Math.round(seconds);
-    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-  }
+  // Chip formatting is shared with the video bubble; no bytes are held in the DOM.
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
