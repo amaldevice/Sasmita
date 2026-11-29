@@ -1,0 +1,15 @@
+# Tanpa provider bawaan: BYOK atau server lokal yang terdeteksi
+
+#63 membuka keputusan default provider untuk pengguna tanpa kunci. Kami memutuskan tidak menyertakan provider, akun, atau kunci bersama: pengguna memakai kunci sendiri untuk endpoint OpenAI-compatible atau Anthropic-compatible, atau memilih server lokal yang terdeteksi saat first run. Probe singkat di loopback menawarkan Ollama dan llama.cpp; LM Studio dipakai sebagai profil OpenAI-compatible tanpa kunci. Kunci masuk macOS Keychain, SQLite hanya menyimpan reference. Tanpa profil, run tidak dimulai dan pesan mengarahkan ke onboarding atau Settings.
+
+## Considered Options
+
+- Provider bawaan dengan kunci aplikasi bersama: praktis, tapi kuota, ToS, biaya, dan egress melekat pada akun bersama; ditolak untuk distribusi OSS.
+- Tier gratis yang disertakan: mengikat UX pada kuota dan kebijakan pihak ketiga yang bisa berubah; ditolak sebagai default.
+- Lokal saja: privat dan tanpa biaya, tetapi Mac 8 GB tidak selalu punya server atau model yang mampu menangani attachment; ditolak sebagai satu-satunya jalur.
+
+## Consequences
+
+- Onboarding (ID/EN) menawarkan server lokal sebagai "terdeteksi, belum diuji" atau jalur "Pakai API"; bila tidak ada yang terdeteksi, teks mengarahkan ke API, bukan ke akun Sasmita atau kredit gratis. Label egress tetap hanya untuk provider remote.
+- File konfigurasi tetap menolak `apiKey` mentah: hanya `secretRef` dan `apiKeyEnv` yang disalin ke Keychain. Profil lokal tidak memerlukan kunci dan tidak mengirim header credential.
+- Kebijakan ini tidak mengubah adapter: pengguna yang sudah punya profil tetap memakai adapter Anthropic-compatible atau OpenAI-compatible yang sama.

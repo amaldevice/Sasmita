@@ -30,6 +30,10 @@ type ModelCapabilities struct {
 type ModelInfo struct {
 	ID           string            `json:"id"`
 	Capabilities ModelCapabilities `json:"capabilities"`
+	// LimitedSupport marks a model that failed the S3 gate: it loses the
+	// find_tools/call_tool meta-tools and the visual-first instruction. It is
+	// reported by config or provider metadata, never inferred from the name.
+	LimitedSupport bool `json:"limitedSupport"`
 }
 
 // ModelLister is an optional provider capability used by the profile UI.
