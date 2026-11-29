@@ -137,6 +137,12 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	if err != nil {
 		return nil, err
 	}
+	// Media sent to a non-loopback profile leaves the Mac. Resolve the label
+	// now so the run records it before any provider request (TAD §15).
+	egressProvider := ""
+	if len(req.MediaIDs) > 0 {
+		egressProvider = s.remoteProviderLabel(ctx, req.ProviderID)
+	}
 	if _, err := s.store.GetConversation(ctx, req.ConversationID); err != nil {
 		return nil, err
 	}
@@ -210,6 +216,12 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	if err := s.emit(ctx, stream, run.ID, domain.EventRunQueued,
 		domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunQueued)}); err != nil {
 		return nil, err
+	}
+	if egressProvider != "" {
+		if err := s.emit(ctx, stream, run.ID, domain.EventRunEgress,
+			domain.EgressPayload{Envelope: envelope(), Provider: egressProvider}); err != nil {
+			return nil, err
+		}
 	}
 
 	// A disconnected frontend must not kill an in-flight run; CancelRun is the
