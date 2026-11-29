@@ -1,6 +1,7 @@
 package policy_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/amaldevice/sasmita/internal/policy"
@@ -111,6 +112,79 @@ func TestDefaultMatrixEvaluatesToolArgumentsScopeAndMode(t *testing.T) {
 			got := engine.Evaluate(tc.req, false)
 			if got.Outcome != tc.want {
 				t.Fatalf("outcome = %q, want %q (reason %q)", got.Outcome, tc.want, got.Reason)
+			}
+			if got.Action == "" || got.Resource == "" || got.Impact == "" {
+				t.Fatalf("decision is missing plain-language fields: %+v", got)
+			}
+		})
+	}
+}
+
+// MCP tools are gated by the server's permission profile and egress label, not
+// by their model-provided description (TAD §10.3, §15.2). A read-only local
+// STDIO tool is bounded; a remote server needs explicit consent; an unknown
+// profile fails closed.
+func TestMCPToolPolicyBindsToProfileAndEgress(t *testing.T) {
+	engine := policy.New()
+	cases := []struct {
+		name       string
+		req        policy.Request
+		grant      bool
+		want       policy.Outcome
+		wantImpact string
+	}{
+		{
+			name: "read-only local MCP tool is allowed",
+			req: policy.Request{
+				ToolID: "ping", Arguments: []byte(`{}`), Mode: policy.ModeChat,
+				Source: "mcp", Egress: "local", PermissionProfile: "read_only", Risk: "read_only",
+			},
+			want: policy.Allow,
+		},
+		{
+			name: "write-profile MCP tool needs the approval card",
+			req: policy.Request{
+				ToolID: "ping", Arguments: []byte(`{}`), Mode: policy.ModeChat,
+				Source: "mcp", Egress: "local", PermissionProfile: "write", Risk: "read_only",
+			},
+			want:       policy.Approval,
+			wantImpact: "persetujuan",
+		},
+		{
+			name: "sending private data to a remote MCP server needs explicit consent",
+			req: policy.Request{
+				ToolID: "ping", Arguments: []byte(`{}`), Mode: policy.ModeChat,
+				Source: "mcp", Egress: "network", PermissionProfile: "read_only", Risk: "read_only",
+			},
+			want:       policy.Approval,
+			wantImpact: "dikirim",
+		},
+		{
+			name: "a project grant covers an approved MCP server",
+			req: policy.Request{
+				ToolID: "ping", Arguments: []byte(`{}`), Mode: policy.ModeChat,
+				Source: "mcp", Egress: "local", PermissionProfile: "write", Risk: "read_only",
+			},
+			grant: true,
+			want:  policy.Allow,
+		},
+		{
+			name: "unknown permission profile fails closed",
+			req: policy.Request{
+				ToolID: "ping", Arguments: []byte(`{}`), Mode: policy.ModeChat,
+				Source: "mcp", Egress: "local", PermissionProfile: "trusted", Risk: "read_only",
+			},
+			want: policy.Deny,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := engine.Evaluate(tc.req, tc.grant)
+			if got.Outcome != tc.want {
+				t.Fatalf("outcome = %q, want %q (reason %q)", got.Outcome, tc.want, got.Reason)
+			}
+			if tc.wantImpact != "" && !strings.Contains(strings.ToLower(got.Impact), tc.wantImpact) {
+				t.Fatalf("approval impact = %q, want it to contain %q", got.Impact, tc.wantImpact)
 			}
 			if got.Action == "" || got.Resource == "" || got.Impact == "" {
 				t.Fatalf("decision is missing plain-language fields: %+v", got)

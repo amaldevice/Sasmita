@@ -245,6 +245,11 @@ func setup(shell *shellService) error {
 		return err
 	}
 	store := repositories.New(db)
+	keyStore := secrets.NewKeychain()
+	// MCP servers are opt-in and only spawn a process once a tool is used. The
+	// manager is created before the app service so its cached tools can join
+	// the discovery index before the provider tool list is frozen.
+	mcpManager := mcp.NewManager(mcp.ManagerConfig{Store: store, Secrets: keyStore})
 	// Tier 2 artifacts: payloads live next to the DB; metadata is mirrored into
 	// it. The read-only scheme handler must be registered before any window.
 	artifactStore := artifacts.NewStore(filepath.Join(filepath.Dir(dbPath), "artifacts"))
@@ -281,12 +286,12 @@ func setup(shell *shellService) error {
 	artifactsDir := filepath.Join(os.TempDir(), "sasmita-artifacts")
 	appCfg := appConfig(adapter, modelRef, artifactsDir, artifactService)
 	appCfg.Media = mediaStore
+	appCfg.MCPTools = mcpManager
 	app := appsvc.New(store, appCfg)
 	// Runs left active by a previous process cannot still be executing here.
 	if _, err := app.RecoverStaleRuns(context.Background()); err != nil {
 		return err
 	}
-	keyStore := secrets.NewKeychain()
 	configPath := configfile.ResolvePath(filepath.Dir(dbPath))
 	file, err := configfile.Load(configPath)
 	if err != nil {
@@ -321,8 +326,6 @@ func setup(shell *shellService) error {
 	bindings := desktop.NewServiceWithProviders(app, providerService)
 	bindings.SetUIDataDir(artifactsDir)
 	bindings.SetMedia(mediaService)
-	// MCP servers are opt-in and only spawn a process once a tool is used.
-	mcpManager := mcp.NewManager(mcp.ManagerConfig{Store: store, Secrets: keyStore})
 	bindings.SetMCP(mcpManager)
 	shell.bindings = bindings
 	shell.app = app

@@ -13,8 +13,10 @@ import (
 // (TAD §9.3, §10.1; GLOSSARY "active context").
 //
 // targetProvider is a domain.ProviderKind; an empty value preserves every raw
-// block for adapters that do not declare their wire format.
-func ActiveHistory(history []domain.Message, mode Mode, targetProvider domain.ProviderKind) []domain.Message {
+// block for adapters that do not declare their wire format. A MediaAcceptance
+// decides which media kinds the target can carry; a nil value preserves every
+// media part.
+func ActiveHistory(history []domain.Message, mode Mode, targetProvider domain.ProviderKind, accepts MediaAcceptance) []domain.Message {
 	out := make([]domain.Message, 0, len(history)+1)
 	if mode.Instructions != "" {
 		out = append(out, domain.Message{
@@ -28,6 +30,14 @@ func ActiveHistory(history []domain.Message, mode Mode, targetProvider domain.Pr
 			if len(part.Raw) > 0 && isForeignBlock(part.Raw, targetProvider) {
 				continue
 			}
+			// Media the target cannot accept becomes one text line in the
+			// derived view. The canonical message is never written to (#67).
+			if domain.IsMedia(part) && accepts != nil && !accepts(part.Type) {
+				part = domain.ContentPart{
+					Type: "text",
+					Text: part.MediaDescription() + " (not supported by this model)",
+				}
+			}
 			part.Raw = append(json.RawMessage(nil), part.Raw...)
 			view.Content = append(view.Content, part)
 		}
@@ -38,6 +48,10 @@ func ActiveHistory(history []domain.Message, mode Mode, targetProvider domain.Pr
 	}
 	return out
 }
+
+// MediaAcceptance reports whether a target can natively carry a media kind.
+// A nil acceptance preserves every media part.
+type MediaAcceptance func(kind string) bool
 
 // isForeignBlock detects blocks the target provider cannot replay. Anthropic
 // thinking/signature blocks are not valid on an OpenAI-compatible wire request;

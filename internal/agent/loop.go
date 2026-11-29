@@ -226,9 +226,11 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			l.engine.cfg.Discovery.Note(l.req.ConversationID, real.Name)
 		}
 		risk := "unknown"
+		var source, egress, profile string
 		if l.engine.cfg.Tools != nil {
 			if spec, ok := l.engine.cfg.Tools.Spec(effective.Name); ok {
 				risk = string(spec.Risk)
+				source, egress, profile = spec.Source, spec.Egress, spec.PermissionProfile
 			}
 		}
 		emit(domain.AgentSignal{
@@ -249,6 +251,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 				ConversationID: l.req.ConversationID, CallID: call.ID, ToolID: effective.Name,
 				Mode: l.req.Mode, ProjectID: l.req.ProjectID,
 				Arguments: effective.Input, ScopeRoots: l.req.ScopeRoots,
+				Source: source, Egress: egress, PermissionProfile: profile, Risk: risk,
 				OnPending: func(a *domain.Approval) error {
 					emit(domain.AgentSignal{Kind: domain.AgentApprovalRequired, Approval: a})
 					return nil
