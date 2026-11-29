@@ -108,6 +108,42 @@ func TestMigrateFromEmptyAndIdempotent(t *testing.T) {
 	}
 }
 
+// Ticket #83: user Modes live in their own table; the built-in catalog stays
+// in Go and is never written to SQLite.
+func TestUserModesMigration(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	columns, err := db.Query(`PRAGMA table_info(user_modes)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer columns.Close()
+	found := map[string]bool{}
+	for columns.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt any
+		if err := columns.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		found[name] = true
+	}
+	for _, name := range []string{
+		"id", "name", "instructions", "tool_ids_json", "skill_ids_json",
+		"workspace", "permission_profile", "context_policy", "created_at", "updated_at",
+	} {
+		if !found[name] {
+			t.Errorf("user_modes column %q was not created", name)
+		}
+	}
+}
+
 // A fresh database must apply every ticket migration exactly once, in
 // filename order, and end at the highest known version (TAD §13.4).
 func TestMigrateAppliesAllFilesExactlyOnce(t *testing.T) {

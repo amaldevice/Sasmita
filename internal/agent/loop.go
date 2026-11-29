@@ -252,6 +252,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 				Mode: l.req.Mode, ProjectID: l.req.ProjectID,
 				Arguments: effective.Input, ScopeRoots: l.req.ScopeRoots,
 				Source: source, Egress: egress, PermissionProfile: profile, Risk: risk,
+				AllowedToolIDs: l.req.AllowedToolIDs, EnforceToolset: l.req.EnforceToolset,
 				OnPending: func(a *domain.Approval) error {
 					emit(domain.AgentSignal{Kind: domain.AgentApprovalRequired, Approval: a})
 					return nil

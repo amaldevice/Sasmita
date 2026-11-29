@@ -32,6 +32,7 @@
   import { mediaVisibility } from './lib/mediaVisibility';
   import { createModeIPC, modeLabel, type Mode, type ModeIPC } from './lib/modes';
   import MCPServers from './lib/MCPServers.svelte';
+  import ModeEditor from './lib/ModeEditor.svelte';
   import { notifyOnApproval } from './lib/notifications.svelte';
   import { ChatRun } from './lib/run.svelte';
   import { theme } from './lib/theme.svelte';
@@ -83,6 +84,7 @@
 
   let showConnections = $state(false);
   let showMCP = $state(false);
+  let showModes = $state(false);
   let collapsed = $state(false);
   let view = $state<ShellView>('chat');
   let searchQuery = $state('');
@@ -114,8 +116,9 @@
   let menuOpen = $state(false);
   // Opening the side panel tucks the sidebar into the rail; closing restores it.
   let collapsedBeforePanel = false;
-  // Injected once at mount; not reactive state (the shell never swaps it).
-  let modeIPC: ModeIPC | null = null;
+  // Injected once at mount. Reactive so Settings can open the Mode editor
+  // after the IPC bridge is available (the shell never swaps it).
+  let modeIPC = $state<ModeIPC | null>(null);
   let connectionIPC: ReturnType<typeof createConnectionIPC> | null = null;
 
   let readingView = $derived(readingMode(view));
@@ -1034,6 +1037,22 @@
           >{showMCP ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
         {#if showMCP}<MCPServers onClose={() => (showMCP = false)} />{/if}
+        <div class="setting-row">
+          <span>{i18n.t('customModes')}</span>
+          <button
+            class="setting-button"
+            data-testid="open-modes"
+            onclick={() => (showModes = !showModes)}
+          >{showModes ? i18n.t('close') : i18n.t('manage')}</button>
+        </div>
+        {#if showModes && modeIPC}
+          <ModeEditor
+            ipc={modeIPC}
+            {modes}
+            onChanged={(list) => (modes = list)}
+            onClose={() => (showModes = false)}
+          />
+        {/if}
       </section>
     {/if}
   </main>
