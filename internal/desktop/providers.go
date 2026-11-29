@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/model"
 )
 
 // ProviderProfileDTO deliberately has no credential or secret-reference field:
@@ -45,7 +46,9 @@ type UpdateProviderProfileRequestDTO struct {
 
 type CapabilitiesDTO struct {
 	Tools         string `json:"tools"`
-	Vision        string `json:"vision"`
+	Vision        string `json:"vision"` // images
+	AudioInput    string `json:"audioInput"`
+	VideoInput    string `json:"videoInput"`
 	ContextWindow *int64 `json:"contextWindow"`
 }
 
@@ -123,15 +126,23 @@ func (s *Service) ListModels(ctx context.Context, profileID string) ([]ModelInfo
 		return nil, err
 	}
 	out := make([]ModelInfoDTO, 0, len(models))
+	discovered := make(map[string]model.ModelCapabilities, len(models))
 	for _, m := range models {
 		out = append(out, ModelInfoDTO{
 			ID: m.ID,
 			Capabilities: CapabilitiesDTO{
 				Tools: string(m.Capabilities.Tools), Vision: string(m.Capabilities.Vision),
+				AudioInput: string(m.Capabilities.AudioInput), VideoInput: string(m.Capabilities.VideoInput),
 				ContextWindow: m.Capabilities.ContextWindow,
 			},
 			LimitedSupport: m.LimitedSupport,
 		})
+		discovered[m.ID] = m.Capabilities
+	}
+	// The send gate can now use provider-reported capabilities without making
+	// a request during a run. Configured values still win inside the appsvc.
+	if s.svc != nil {
+		s.svc.SetDiscoveredModelCapabilities(discovered)
 	}
 	return out, nil
 }

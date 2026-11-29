@@ -18,7 +18,10 @@ func (a approvalGateAdapter) Authorize(ctx context.Context, req agent.ApprovalRe
 	result, err := a.coordinator.Authorize(ctx, runtime.ApprovalRequest{
 		RunID: req.RunID, CheckpointID: req.CheckpointID, ConversationID: req.ConversationID,
 		CallID: req.CallID, ToolID: req.ToolID, Mode: req.Mode, ProjectID: req.ProjectID,
-		Arguments: req.Arguments, ScopeRoots: req.ScopeRoots, OnPending: req.OnPending,
+		Arguments: req.Arguments, ScopeRoots: req.ScopeRoots,
+		Source: req.Source, Egress: req.Egress,
+		PermissionProfile: req.PermissionProfile, Risk: req.Risk,
+		OnPending: req.OnPending,
 	})
 	return agent.ApprovalResult{Allowed: result.Allowed, Denied: result.Denied, Reason: result.Reason}, err
 }

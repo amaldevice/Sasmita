@@ -105,6 +105,20 @@ func (s *Store) MediaBytes(id string) ([]byte, string, error) {
 	return data, item.MIME, nil
 }
 
+// Remove deletes the content-addressed bytes of one media item. The metadata
+// row must be removed first; a hash still referenced by another conversation
+// must never be passed here (ticket #76).
+func (s *Store) Remove(id string) error {
+	if !validID(id) {
+		return domain.ErrNotFound
+	}
+	err := os.Remove(s.path(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (s *Store) Get(ctx context.Context, id string) (domain.MediaItem, error) {
 	item, err := s.store.GetMediaItem(ctx, id)
 	if err != nil {

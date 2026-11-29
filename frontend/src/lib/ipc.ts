@@ -10,6 +10,7 @@ import uiReplay from '../fixtures/ui-blocks.json';
 import visualReplay from '../fixtures/visual-first.json';
 import { shellService } from '../mygo';
 import { isActiveStatus, latestSeq } from './activity';
+import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
@@ -21,6 +22,7 @@ import type {
   ConversationDetail,
   ConversationExport,
   GenerationTask,
+  PasteMediaRequest,
   Project,
   ReportExport,
   ReportSection,
@@ -48,10 +50,17 @@ export interface IPC {
   getConversation(conversationId: string): Promise<ConversationDetail>;
   renameConversation(conversationId: string, title: string): Promise<Conversation>;
   moveConversation(conversationId: string, projectId: string): Promise<Conversation>;
+  /** Explicit user action: remove one conversation and everything it owns. */
+  deleteConversation(conversationId: string): Promise<void>;
   searchConversations(query: string, limit: number): Promise<SearchResult[]>;
   listProjects(): Promise<Project[]>;
   /** Native picker plus import; returns typed media/document descriptors. */
   pickAttachments(conversationId?: string): Promise<Attachment[]>;
+  /**
+   * Paste/drop image bytes into the same import path as the picker. The
+   * payload is bounded; raw bytes are never persisted or put in the DOM.
+   */
+  attachMedia(conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]>;
   startRun(req: StartRunRequest, onEvent: (event: RunEvent) => void): Promise<RunHandle>;
   cancelRun(runId: string): Promise<void>;
   listRuns(conversationId: string): Promise<RunRecord[]>;
@@ -89,6 +98,23 @@ export interface IPC {
 const pickAttachmentsBinding = bind<[string], Attachment[]>(
   'shellService.PickAttachments', (conversationID: string) => [conversationID],
 );
+const attachMediaBinding = bind<[PasteMediaRequest], Attachment[]>(
+  'shellService.AttachMedia', (req: PasteMediaRequest) => [req],
+);
+
+/** Bound clipboard/drop payload; mirrors media.MaxImageBytes on the Go side. */
+export const MAX_PASTE_BYTES = 20 * 1024 * 1024;
+
+// Chunked so a large clipboard image never overflows fromCharCode's argument
+// limit. The encoded string exists only for the duration of the IPC call.
+function encodeBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
 const listPendingApprovalsBinding = bind<[string], Approval[]>(
   'shellService.ListPendingApprovals', (conversationID: string) => [conversationID],
 );
@@ -100,6 +126,9 @@ const compactConversationBinding = bind<[string], CompactionRecord>(
 );
 const exportConversationBinding = bind<[string], ConversationExport>(
   'shellService.ExportConversation', (conversationID: string) => [conversationID],
+);
+const deleteConversationBinding = bind<[string], void>(
+  'shellService.DeleteConversation', (conversationID: string) => [conversationID],
 );
 // Generated mygo.ts is refreshed by `mygo generate`; these long-form bindings
 // are declared locally for the same typed bridge (ticket #86).
@@ -198,6 +227,10 @@ export class MyGoIPC implements IPC {
     return shellService.moveConversation(conversationId, projectId);
   }
 
+  async deleteConversation(conversationId: string): Promise<void> {
+    await deleteConversationBinding(conversationId);
+  }
+
   async searchConversations(query: string, limit: number): Promise<SearchResult[]> {
     return shellService.searchConversations(query, limit);
   }
@@ -208,6 +241,11 @@ export class MyGoIPC implements IPC {
 
   pickAttachments(conversationId = ''): Promise<Attachment[]> {
     return pickAttachmentsBinding(conversationId);
+  }
+
+  async attachMedia(conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]> {
+    if (bytes.byteLength > MAX_PASTE_BYTES) throw new Error('image_too_large');
+    return attachMediaBinding({ conversationId, name, data: encodeBase64(bytes) });
   }
 
   getRunSnapshot(runId: string): Promise<RunSnapshot> {
@@ -326,6 +364,12 @@ const fakeImage: Attachment = {
   id: 'media-image-1', kind: 'image', mime: 'image/png', name: 'whiteboard.png',
   size: 1024, width: 640, height: 480, previewUrl: FAKE_PREVIEW,
 };
+const fakeAudio: Attachment = {
+  id: 'media-audio-1', kind: 'audio', mime: 'audio/mpeg', name: 'voice-note.mp3', size: 2048,
+};
+const fakeVideo: Attachment = {
+  id: 'media-video-1', kind: 'video', mime: 'video/mp4', name: 'screen-recording.mp4', size: 4096,
+};
 
 function seedState(): StoredState {
   const now = new Date().toISOString();
@@ -356,6 +400,33 @@ function seedState(): StoredState {
   };
 }
 
+/** Mirrors the Go send gate for seam 2. Missing metadata stays unknown. */
+function fakeSendGate(req: StartRunRequest, media: Attachment[]): void {
+  let stored: { models?: Record<string, ModelInfo[]> } = {};
+  try {
+    const raw = localStorage.getItem(CONNECTIONS_STORAGE_KEY);
+    if (raw) stored = JSON.parse(raw) as typeof stored;
+  } catch {
+    return;
+  }
+  const list = stored.models?.[req.providerId ?? ''] ?? [];
+  const model = list.find((info) => info.id === (req.modelRef || list[0]?.id));
+  if (!model) return;
+  const refused: Modality[] = [];
+  const seen = new Set<Modality>();
+  for (const item of media) {
+    if (item.kind === 'document') continue;
+    const modality = item.kind;
+    if (!seen.has(modality) && capabilityOf(model, modality) === 'unsupported') {
+      seen.add(modality);
+      refused.push(modality);
+    }
+  }
+  if (refused.length > 0) {
+    throw new Error(`media_unsupported model=${model.id} modalities=${refused.join(',')}`);
+  }
+}
+
 /**
  * Fake IPC for seam 2. It replays a recorded RunEvent JSON stream verbatim and
  * persists the resulting runs in localStorage so a reload behaves like an
@@ -368,6 +439,7 @@ export class FakeIPC implements IPC {
   private listeners = new Map<string, (event: RunEvent) => void>();
   private decisions = new Map<string, (decision: ApprovalDecision) => void>();
   private nextRun = 1;
+  private nextMedia = 1;
 
   constructor() {
     try {
@@ -465,6 +537,31 @@ export class FakeIPC implements IPC {
     return this.state.conversations.find((c) => c.id === conversationId)!;
   }
 
+  async deleteConversation(conversationId: string): Promise<void> {
+    const runIds = this.state.runs
+      .filter((run) => run.conversationId === conversationId)
+      .map((run) => run.runId);
+    this.state.conversations = this.state.conversations.filter((c) => c.id !== conversationId);
+    delete this.state.details[conversationId];
+    for (const runId of runIds) {
+      delete this.state.snapshots[runId];
+      delete this.state.attachmentsByRun[runId];
+      delete this.state.mediaIdsByRun[runId];
+    }
+    this.state.runs = this.state.runs.filter((run) => run.conversationId !== conversationId);
+    this.state.approvals = Object.fromEntries(
+      Object.entries(this.state.approvals).filter(([, approval]) => approval.conversationId !== conversationId),
+    );
+    const removedExports = new Set(
+      this.state.generations
+        .filter((task) => task.conversationId === conversationId)
+        .map((task) => `export-${task.id}`),
+    );
+    this.state.reportExports = this.state.reportExports.filter((item) => !removedExports.has(item.artifactId));
+    this.state.generations = this.state.generations.filter((task) => task.conversationId !== conversationId);
+    this.save();
+  }
+
   async searchConversations(query: string, limit: number): Promise<SearchResult[]> {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (terms.length === 0) return [];
@@ -492,10 +589,34 @@ export class FakeIPC implements IPC {
       this.save();
       return [fakeImage];
     }
+    if (params.get('audio') === '1') {
+      this.state.mediaById[fakeAudio.id] = fakeAudio;
+      this.save();
+      return [fakeAudio];
+    }
+    if (params.get('video') === '1') {
+      this.state.mediaById[fakeVideo.id] = fakeVideo;
+      this.save();
+      return [fakeVideo];
+    }
     return [{
       id: 'note.txt', kind: 'document', mime: 'text/plain', name: 'note.txt',
       size: 16, path: 'note.txt',
     }];
+  }
+
+  async attachMedia(_conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]> {
+    if (bytes.byteLength > MAX_PASTE_BYTES) throw new Error('image_too_large');
+    // Fake mode keeps only the opaque ID, the name and the tiny preview; the
+    // pasted bytes are never written to localStorage or into the DOM.
+    const id = `media-paste-${Date.now()}-${this.nextMedia++}`;
+    const attachment: Attachment = {
+      id, kind: 'image', mime: 'image/png', name: name || 'clipboard.png',
+      size: bytes.byteLength, previewUrl: FAKE_PREVIEW,
+    };
+    this.state.mediaById[id] = attachment;
+    this.save();
+    return [attachment];
   }
 
   async compactConversation(conversationId: string): Promise<CompactionRecord> {
@@ -648,6 +769,7 @@ export class FakeIPC implements IPC {
 
     const mediaIds = [...(req.mediaIds ?? [])];
     const media = mediaIds.map((id) => this.state.mediaById[id]).filter((a): a is Attachment => !!a);
+    fakeSendGate(req, media); // before any run or message is stored
     detail.messages = [
       ...detail.messages,
       {

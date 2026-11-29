@@ -187,11 +187,17 @@ type Bindings interface {
 	GetConversation(ctx context.Context, conversationID string) (ConversationDetailDTO, error)
 	RenameConversation(ctx context.Context, conversationID, title string) (ConversationDTO, error)
 	MoveConversation(ctx context.Context, conversationID, projectID string) (ConversationDTO, error)
+	// DeleteConversation is an explicit user action; it removes the conversation
+	// and every row and file it owns (ticket #76).
+	DeleteConversation(ctx context.Context, conversationID string) error
 	SearchConversations(ctx context.Context, query string, limit int) ([]SearchResultDTO, error)
 	ListProjects(ctx context.Context) ([]ProjectDTO, error)
 	// ImportAttachments imports picked media and returns typed DTOs. Documents
 	// keep their path; raw bytes never cross this boundary.
 	ImportAttachments(ctx context.Context, conversationID string, paths []string) ([]AttachmentDTO, error)
+	// AttachMedia imports a bounded clipboard/drop byte payload through the
+	// same media store path as the picker; raw bytes never cross IPC.
+	AttachMedia(ctx context.Context, req PasteMediaRequestDTO) ([]AttachmentDTO, error)
 	StartRun(ctx context.Context, req StartRunRequestDTO) (RunHandleDTO, error)
 	CancelRun(ctx context.Context, runID string) error
 	ResumeRun(ctx context.Context, runID string) (RunHandleDTO, error)
@@ -324,6 +330,10 @@ func (s *Service) MoveConversation(ctx context.Context, conversationID, projectI
 		return ConversationDTO{}, err
 	}
 	return conversationDTO(*conv), nil
+}
+
+func (s *Service) DeleteConversation(ctx context.Context, conversationID string) error {
+	return s.svc.DeleteConversation(ctx, conversationID)
 }
 
 func (s *Service) SearchConversations(ctx context.Context, query string, limit int) ([]SearchResultDTO, error) {

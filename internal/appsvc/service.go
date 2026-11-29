@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,6 +82,16 @@ type Config struct {
 	// LimitedSupportModels are model IDs that failed the S3 gate (from config
 	// or provider metadata). Such a run loses meta-tools and visual-first.
 	LimitedSupportModels map[string]bool
+	// MCPTools registers discovered MCP tools into the registry before the
+	// discovery index is frozen. The shell wires this from mcp.Manager; nil
+	// keeps the built-in tool list unchanged.
+	MCPTools MCPToolRegistrar
+}
+
+// MCPToolRegistrar is the narrow capability appsvc needs from the MCP manager.
+// Keeping it an interface avoids coupling the application service to the SDK.
+type MCPToolRegistrar interface {
+	RegisterTools(registry *tools.Registry) error
 }
 
 type Service struct {
@@ -99,6 +110,13 @@ type Service struct {
 
 	limitedMu      sync.RWMutex
 	limitedSupport map[string]bool
+
+	// Capabilities declared in the JSON config win over provider metadata.
+	// discovered holds values read from ListModels at settings time so the
+	// send gate can use live metadata without making a request during a run.
+	capabilityMu   sync.RWMutex
+	configuredCaps map[string]model.ModelCapabilities
+	discoveredCaps map[string]model.ModelCapabilities
 }
 
 // SetProviderResolver wires profile-based adapter resolution. The shell that
@@ -126,6 +144,46 @@ func (s *Service) isLimitedSupport(modelRef string) bool {
 	s.limitedMu.RLock()
 	defer s.limitedMu.RUnlock()
 	return s.limitedSupport[modelRef]
+}
+
+// SetConfiguredModelCapabilities seeds capabilities from the JSON config.
+// Configured values are authoritative for the send gate and in the model list.
+func (s *Service) SetConfiguredModelCapabilities(caps map[string]model.ModelCapabilities) {
+	copied := copyCapabilities(caps)
+	s.capabilityMu.Lock()
+	s.configuredCaps = copied
+	s.capabilityMu.Unlock()
+}
+
+// SetDiscoveredModelCapabilities records capabilities read from provider
+// metadata. It never overrides a configured model.
+func (s *Service) SetDiscoveredModelCapabilities(caps map[string]model.ModelCapabilities) {
+	copied := copyCapabilities(caps)
+	s.capabilityMu.Lock()
+	for id := range s.configuredCaps {
+		delete(copied, id)
+	}
+	s.discoveredCaps = copied
+	s.capabilityMu.Unlock()
+}
+
+func copyCapabilities(caps map[string]model.ModelCapabilities) map[string]model.ModelCapabilities {
+	out := make(map[string]model.ModelCapabilities, len(caps))
+	for id, cap := range caps {
+		out[id] = cap
+	}
+	return out
+}
+
+// capabilitiesFor returns the capability profile the send gate uses. A model
+// with no recorded capabilities has every modality unknown, which proceeds.
+func (s *Service) capabilitiesFor(modelRef string) model.ModelCapabilities {
+	s.capabilityMu.RLock()
+	defer s.capabilityMu.RUnlock()
+	if caps, ok := s.configuredCaps[modelRef]; ok {
+		return caps
+	}
+	return s.discoveredCaps[modelRef]
 }
 
 func New(store *repositories.Store, cfg Config) *Service {
@@ -166,6 +224,13 @@ func New(store *repositories.Store, cfg Config) *Service {
 			// query_table is discovery-only: it stays out of the provider
 			// tool list and is gated by Mode in discovery and policy.
 			tools.RegisterQueryTable(registry, cfg.Tables)
+			// MCP tools join the same index as built-ins. A broken server cache
+			// must not stop the app from serving the built-in tools.
+			if cfg.MCPTools != nil {
+				if err := cfg.MCPTools.RegisterTools(registry); err != nil {
+					log.Printf("MCP tool registration: %v", err)
+				}
+			}
 			disc = discovery.New(registry, discovery.DispatcherConfig{})
 			cfg.Tools = registry.Definitions()
 		}

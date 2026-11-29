@@ -143,10 +143,21 @@ export interface UIData {
   truncated: boolean;
 }
 
-/** Typed attach result: an opaque media ID for images, a path for documents. */
+/**
+ * Bounded byte payload for a pasted or dropped image. Data is base64 so it
+ * crosses the JSON IPC bridge safely; the Go side writes it to a temp file
+ * and imports through the same media store path as the native picker.
+ */
+export interface PasteMediaRequest {
+  conversationId: string;
+  name: string;
+  data: string;
+}
+
+/** Typed attach result: an opaque media ID for media, a path for documents. */
 export interface Attachment {
   id: string;
-  kind: 'image' | 'document';
+  kind: 'image' | 'audio' | 'video' | 'document';
   mime: string;
   name: string;
   size: number;
