@@ -46,6 +46,7 @@
   import { recordUsageEvent } from './lib/usage';
   import { usageSettings } from './lib/usage-settings.svelte';
   import Usage from './lib/Usage.svelte';
+  import VideoBubble from './lib/VideoBubble.svelte';
   import type {
     Approval,
     ApprovalDecision,
@@ -410,6 +411,8 @@
     if (message.includes('audio_unsupported')) return i18n.t('audioUnsupported');
     if (message.includes('image_heic')) return i18n.t('heicNotSupported');
     if (message.includes('image_too_large')) return i18n.t('imageTooLarge');
+    if (message.includes('video_too_large')) return i18n.t('videoTooLarge');
+    if (message.includes('video_unsupported')) return i18n.t('videoUnsupported');
     return i18n.t('imageUnsupported');
   }
 
@@ -463,7 +466,7 @@
     }
   }
 
-  async function attachImageBytes(file: File) {
+  async function attachFileBytes(file: File) {
     if (!ipc) return;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -475,12 +478,14 @@
   }
 
   async function attachDroppedFiles(files: File[]) {
-    const images = files.filter((file) => file.type.startsWith('image/'));
-    if (images.length === 0) {
+    const media = files.filter(
+      (file) => file.type.startsWith('image/') || file.type === 'video/mp4' || file.type === 'video/webm',
+    );
+    if (media.length === 0) {
       sendNotice = i18n.t('imageUnsupported');
       return;
     }
-    for (const file of images) await attachImageBytes(file);
+    for (const file of media) await attachFileBytes(file);
   }
 
   function removeAttachment(id: string) {
@@ -1004,6 +1009,9 @@
                         aria-label={`${i18n.t('audioPlayer')}: ${audio.name}`}
                       ></audio>
                     {/each}
+                    {#each message.media.filter((item) => item.kind === 'video') as video (video.id)}
+                      <VideoBubble attachment={video} />
+                    {/each}
                   </div>
                 {/if}
                 <p>{message.text}</p>
@@ -1107,7 +1115,7 @@
           {egressLabel}
           onattach={attachFiles}
           onremoveattachment={removeAttachment}
-          onpastefile={(file) => void attachImageBytes(file)}
+          onpastefile={(file) => void attachFileBytes(file)}
           ondropfiles={(files) => void attachDroppedFiles(files)}
           working={run.streaming}
           oncancel={() => void cancel()}

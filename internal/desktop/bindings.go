@@ -311,7 +311,7 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 			if part.Type == "ui_block" && len(part.Raw) > 0 {
 				blocks = append(blocks, append(json.RawMessage(nil), part.Raw...))
 			}
-			if domain.IsMedia(part) {
+			if domain.IsMedia(part) && (part.Type == "image" || part.Type == "audio" || part.Type == "video") {
 				mediaDTOs = append(mediaDTOs, AttachmentDTO{
 					ID: part.MediaID, Kind: part.Type, MIME: part.MIME, Name: part.Name,
 					Size: part.Size, Width: part.Width, Height: part.Height,

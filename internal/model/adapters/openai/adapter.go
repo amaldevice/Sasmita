@@ -154,10 +154,11 @@ func EncodeRequest(req model.StreamRequest) ([]byte, error) {
 }
 
 // wireMessageOf keeps plain text as a JSON string and replays stored provider
-// blocks verbatim. Neutral image, tool_use and tool_result blocks are mapped to
-// the OpenAI wire fields so a tool-enabled conversation can continue across
-// turns. Image bytes are read from the media store at encode time, so the data
-// URL is deterministic from stored bytes and the canonical prefix stays stable.
+// blocks verbatim. Neutral image, video, tool_use and tool_result blocks are
+// mapped to the OpenAI wire fields so a tool-enabled conversation can continue
+// across turns. Media bytes are read from the media store at encode time, so
+// the data URL is deterministic from stored bytes and the canonical prefix
+// stays stable.
 func wireMessageOf(m model.Message, media model.MediaSource) (wireMessage, error) {
 	wm := wireMessage{Role: m.Role}
 	if len(m.Blocks) == 0 {
@@ -219,6 +220,22 @@ func wireMessageOf(m model.Message, media model.MediaSource) (wireMessage, error
 			part.InputAudio.Data = base64.StdEncoding.EncodeToString(data)
 			part.InputAudio.Format = format
 			block, err := model.MarshalDeterministic(part)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			normal = append(normal, block)
+		case "video":
+			if media == nil {
+				return wireMessage{}, fmt.Errorf("video part %q has no media source", probe.MediaID)
+			}
+			data, mime, err := media.MediaBytes(probe.MediaID)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			if mime == "" {
+				mime = probe.Mime
+			}
+			block, err := videoPart(data, mime)
 			if err != nil {
 				return wireMessage{}, err
 			}

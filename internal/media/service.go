@@ -12,16 +12,18 @@ import (
 // Attachment is the store-neutral result of importing a picked file. Images
 // carry an opaque media ID; documents keep their path and existing tool flow.
 type Attachment struct {
-	ID              string
-	Kind            string
-	MIME            string
-	Name            string
-	Size            int64
-	Width           int
-	Height          int
+	ID       string
+	Kind     string
+	MIME     string
+	Name     string
+	Size     int64
+	Width    int
+	Height   int
+	Path     string
+	MediaRef string // media://<id> for media, empty for documents
+	// DurationSeconds is the container-reported duration of a video (ticket #72),
+	// and is recorded for audio as well (ticket #71).
 	DurationSeconds float64
-	Path            string
-	MediaRef        string // media://<id> for media, empty for documents
 }
 
 // Service classifies picked files by content and imports only media.
@@ -59,6 +61,21 @@ func (s *Service) ImportPaths(ctx context.Context, conversationID string, paths 
 				var rejection *Rejection
 				if errors.As(sniffErr, &rejection) && rejection.Code == CodeHEIC {
 					return nil, sniffErr
+				}
+				// Video is imported through the store as well (ticket #72).
+				if _, videoErr := SniffVideo(header[:n]); videoErr == nil {
+					item, err := s.Store.ImportVideo(ctx, path, conversationID)
+					if err != nil {
+						return nil, err
+					}
+					out = append(out, Attachment{
+						ID: item.ID, Kind: "video", MIME: item.MIME, Name: item.Name,
+						Size: item.Size, MediaRef: Scheme + "://" + item.ID,
+						DurationSeconds: item.DurationSeconds,
+					})
+					continue
+				} else if errors.As(videoErr, &rejection) {
+					return nil, videoErr
 				}
 				if looksAudioName(path) {
 					return nil, &Rejection{Code: CodeAudioUnsupported}

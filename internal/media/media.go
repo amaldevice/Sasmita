@@ -124,7 +124,7 @@ func (s *Store) Get(ctx context.Context, id string) (domain.MediaItem, error) {
 	if err != nil {
 		return domain.MediaItem{}, err
 	}
-	return *item, nil
+	return s.withDuration(ctx, *item)
 }
 
 // Import copies one file into the media store and records its metadata. A file

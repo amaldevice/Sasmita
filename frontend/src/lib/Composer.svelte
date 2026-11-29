@@ -5,6 +5,7 @@
   import ModeSwitch from './ModeSwitch.svelte';
   import type { Mode, SwitchEstimate } from './modes';
   import type { Attachment } from './types';
+  import { formatDuration, formatSize } from './videoFormat';
 
   type Choice = 'mode' | 'model';
 
@@ -162,7 +163,7 @@
           {/if}
           <span class="file-name">{attachment.name}</span>
           <span class="file-meta" data-testid="attachment-meta">
-            {formatSize(attachment.size)}{#if attachment.kind === 'audio' && attachment.durationSeconds != null && attachment.durationSeconds > 0} · {i18n.t('duration')} {formatDuration(attachment.durationSeconds)}{/if}
+            {formatSize(attachment.size)}{#if attachment.kind === 'audio' && attachment.durationSeconds != null && attachment.durationSeconds > 0} · {i18n.t('duration')} {formatDuration(attachment.durationSeconds)}{/if}{#if attachment.kind === 'video'} · {formatDuration(attachment.durationSeconds)}{/if}
           </span>
           <button
             type="button"
@@ -289,6 +290,7 @@
   .file-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--violet-wash); color: var(--accent); }
   .thumb { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; background: var(--raise); }
   .file-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-meta { color: var(--faint); font-size: 11px; white-space: nowrap; }
   .file-remove { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); }
   .file-remove:hover:not(:disabled) { background: var(--line); color: var(--text); }
   .egress { display: inline-flex; align-items: center; font-size: 12.5px; color: var(--mute); }

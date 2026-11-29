@@ -14,13 +14,14 @@ import (
 // opaque ID and a preview URL; documents carry their path for the tool flow.
 // Raw bytes and full-size base64 never cross this boundary.
 type AttachmentDTO struct {
-	ID              string  `json:"id"`
-	Kind            string  `json:"kind"`
-	MIME            string  `json:"mime"`
-	Name            string  `json:"name"`
-	Size            int64   `json:"size"`
-	Width           int     `json:"width,omitempty"`
-	Height          int     `json:"height,omitempty"`
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	MIME   string `json:"mime"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	// DurationSeconds is set for video (ticket #72) and audio attachments.
 	DurationSeconds float64 `json:"durationSeconds,omitempty"`
 	PreviewURL      string  `json:"previewUrl,omitempty"`
 	Path            string  `json:"path,omitempty"`

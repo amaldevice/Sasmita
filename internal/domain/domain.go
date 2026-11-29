@@ -68,6 +68,7 @@ type ContentPart struct {
 	Height  int    `json:"height,omitempty"`
 	Size    int64  `json:"size,omitempty"`
 	// DurationSeconds travels with audio/video media parts (ticket #71).
+	// DurationSeconds accompanies an audio or video part (ticket #72).
 	DurationSeconds float64 `json:"durationSeconds,omitempty"`
 }
 

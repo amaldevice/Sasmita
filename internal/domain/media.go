@@ -20,6 +20,8 @@ type MediaItem struct {
 	Height int
 	// DurationSeconds is recorded for audio (ticket #71) and reused by video.
 	// It is zero for images and documents, and NULL for pre-#71 rows.
+	// It is the container-reported duration of audio/video and is never
+	// derived by decoding frames (ticket #72).
 	DurationSeconds float64
 	Name            string
 	ConversationID  string
