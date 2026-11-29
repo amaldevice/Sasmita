@@ -55,12 +55,28 @@ export interface UIData {
   truncated: boolean;
 }
 
+/** Typed attach result: an opaque media ID for images, a path for documents. */
+export interface Attachment {
+  id: string;
+  kind: 'image' | 'document';
+  mime: string;
+  name: string;
+  size: number;
+  width?: number;
+  height?: number;
+  /** App-owned read-only media route; never full-size base64. */
+  previewUrl?: string;
+  path?: string;
+}
+
 export interface Message {
   id: string;
   conversationId: string;
   role: Role;
   text: string;
   blocks?: UIBlock[];
+  /** Image descriptors derived from canonical image parts (ticket #66). */
+  media?: Attachment[];
   createdAt: string;
   /** Attached when the answer's run recorded usage; absent otherwise. */
   usage?: UsageData;
@@ -93,6 +109,7 @@ export interface StartRunRequest {
   modeId: string;
   providerId?: string;
   attachments?: string[];
+  mediaIds?: string[];
 }
 
 // Mirrors domain.RunEvent in internal/domain/events.go. Tags are fixed by TAD §14.2.

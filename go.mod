@@ -6,6 +6,7 @@ toolchain go1.27.3
 
 require (
 	github.com/cloudwego/eino v0.9.23
+	golang.org/x/image v0.46.0
 	modernc.org/sqlite v1.63.0
 )
 

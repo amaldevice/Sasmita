@@ -17,6 +17,7 @@ import (
 	ctxlayout "github.com/amaldevice/sasmita/internal/context"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/genui"
+	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/policy"
@@ -48,7 +49,10 @@ type Config struct {
 	WorkspaceRoots []string
 	AttachedFiles  []string
 	ToolOutputCap  int
-	Agent          agent.Engine
+	// Media is the app-owned image store. Image parts reference IDs there;
+	// adapters resolve bytes only when encoding active context.
+	Media *media.Store
+	Agent agent.Engine
 	// Policy and Approvals wire the TAD §15.3 engine into the agent tool loop.
 	// A nil Policy gets the default matrix; nil Approvals gets a SQLite-backed
 	// coordinator sharing the store passed to New.
@@ -130,7 +134,7 @@ func New(store *repositories.Store, cfg Config) *Service {
 			cfg.Tools = registry.Definitions()
 		}
 		cfg.Agent = agent.New(agent.Config{
-			Provider: cfg.Provider, Tools: registry, GenUI: gen, NewID: cfg.NewID,
+			Provider: cfg.Provider, Media: cfg.Media, Tools: registry, GenUI: gen, NewID: cfg.NewID,
 			States: store, Approvals: approvalGateAdapter{coordinator: cfg.Approvals},
 			Discovery: disc,
 		})
@@ -145,7 +149,7 @@ func New(store *repositories.Store, cfg Config) *Service {
 	if aware, ok := cfg.Provider.(model.ProviderKindAware); ok {
 		kind = domain.ProviderKind(aware.ProviderKind())
 	}
-	builder := ctxlayout.Builder{Tools: cfg.Tools}
+	builder := ctxlayout.Builder{Tools: cfg.Tools, Media: cfg.Media}
 	return &Service{
 		store:   store,
 		cfg:     cfg,

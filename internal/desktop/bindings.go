@@ -14,6 +14,7 @@ import (
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
 	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/onboarding"
 	"github.com/amaldevice/sasmita/internal/usage"
 )
@@ -73,9 +74,12 @@ type MessageDTO struct {
 	Role           string            `json:"role"`
 	Text           string            `json:"text"`
 	Blocks         []json.RawMessage `json:"blocks,omitempty"`
-	CreatedAt      time.Time         `json:"createdAt"`
-	RunID          string            `json:"runId,omitempty"`
-	Usage          *UsageDTO         `json:"usage,omitempty"`
+	// Media holds image preview descriptors derived from canonical image parts.
+	// It never contains image bytes.
+	Media     []AttachmentDTO `json:"media,omitempty"`
+	CreatedAt time.Time       `json:"createdAt"`
+	RunID     string          `json:"runId,omitempty"`
+	Usage     *UsageDTO       `json:"usage,omitempty"`
 }
 
 // UsageRowDTO is one per-model or per-day line in Settings › Diagnostics.
@@ -116,6 +120,7 @@ type StartRunRequestDTO struct {
 	ModeID         string   `json:"modeId"`
 	ProviderID     string   `json:"providerId,omitempty"`
 	Attachments    []string `json:"attachments,omitempty"`
+	MediaIDs       []string `json:"mediaIds,omitempty"`
 }
 
 // RunHandleDTO is a Go-side binding handle. A shell adapter drains Events into
@@ -181,6 +186,9 @@ type Bindings interface {
 	MoveConversation(ctx context.Context, conversationID, projectID string) (ConversationDTO, error)
 	SearchConversations(ctx context.Context, query string, limit int) ([]SearchResultDTO, error)
 	ListProjects(ctx context.Context) ([]ProjectDTO, error)
+	// ImportAttachments imports picked media and returns typed DTOs. Documents
+	// keep their path; raw bytes never cross this boundary.
+	ImportAttachments(ctx context.Context, conversationID string, paths []string) ([]AttachmentDTO, error)
 	StartRun(ctx context.Context, req StartRunRequestDTO) (RunHandleDTO, error)
 	CancelRun(ctx context.Context, runID string) error
 	ResumeRun(ctx context.Context, runID string) (RunHandleDTO, error)
@@ -211,6 +219,7 @@ type Service struct {
 	providers  *appsvc.ProviderService
 	localProbe onboarding.Probe
 	uiDataDir  string
+	media      *media.Service
 }
 
 // SetUIDataDir configures the read-only artifact directory used by the bounded
@@ -269,15 +278,23 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 	messages := make([]MessageDTO, 0, len(detail.Messages))
 	for _, m := range detail.Messages {
 		var blocks []json.RawMessage
+		var mediaDTOs []AttachmentDTO
 		for _, part := range m.Content {
 			if part.Type == "ui_block" && len(part.Raw) > 0 {
 				blocks = append(blocks, append(json.RawMessage(nil), part.Raw...))
 			}
+			if part.Type == "image" && part.MediaID != "" {
+				mediaDTOs = append(mediaDTOs, AttachmentDTO{
+					ID: part.MediaID, Kind: "image", MIME: part.MIME, Name: part.Name,
+					Size: part.Size, Width: part.Width, Height: part.Height,
+					PreviewURL: "media://" + part.MediaID,
+				})
+			}
 		}
 		messages = append(messages, MessageDTO{
 			ID: m.ID, ConversationID: m.ConversationID, Role: string(m.Role),
-			Text: m.Text(), Blocks: blocks, CreatedAt: m.CreatedAt, RunID: m.RunID,
-			Usage: usageDTO(m.Usage),
+			Text: m.Text(), Blocks: blocks, Media: mediaDTOs,
+			CreatedAt: m.CreatedAt, RunID: m.RunID, Usage: usageDTO(m.Usage),
 		})
 	}
 	return ConversationDetailDTO{Conversation: conversationDTO(detail.Conversation), Messages: messages}, nil
@@ -337,6 +354,7 @@ func (s *Service) StartRun(ctx context.Context, req StartRunRequestDTO) (RunHand
 		ModeID:         req.ModeID,
 		ProviderID:     req.ProviderID,
 		Attachments:    req.Attachments,
+		MediaIDs:       req.MediaIDs,
 	})
 	if err != nil {
 		return RunHandleDTO{}, err

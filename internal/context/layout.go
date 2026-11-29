@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 
 	"github.com/amaldevice/sasmita/internal/domain"
-	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/model"
+	"github.com/amaldevice/sasmita/internal/modes"
 )
 
 // StaticSystemPrompt contains no per-request state: no date, cwd, git state or
@@ -28,6 +28,9 @@ func SessionKey(conversationID string) string {
 // construction, so later tool discovery cannot change serialized request bytes.
 type Builder struct {
 	Tools []model.ToolDefinition
+	// Media resolves canonical image parts to stored bytes when an adapter
+	// encodes the request. It is nil for text-only commands.
+	Media model.MediaSource
 }
 
 // Build returns the append-only request layout
@@ -40,7 +43,7 @@ func (b Builder) Build(conversationID, modelRef, runID string, history []domain.
 		out := model.Message{Role: string(m.Role)}
 		rawParts := 0
 		for _, p := range m.Content {
-			if len(p.Raw) > 0 {
+			if len(p.Raw) > 0 || p.Type == "image" {
 				rawParts++
 			}
 		}
@@ -50,6 +53,18 @@ func (b Builder) Build(conversationID, modelRef, runID string, history []domain.
 			for _, p := range m.Content {
 				if len(p.Raw) > 0 {
 					out.Blocks = append(out.Blocks, append(json.RawMessage(nil), p.Raw...))
+					continue
+				}
+				if p.Type == "image" {
+					// A neutral image reference: the adapter resolves the bytes
+					// from the media store and writes the provider's wire shape.
+					block, _ := model.MarshalDeterministic(struct {
+						Type    string `json:"type"`
+						MediaID string `json:"mediaId"`
+						Mime    string `json:"mime"`
+						Name    string `json:"name"`
+					}{Type: "image", MediaID: p.MediaID, Mime: p.MIME, Name: p.Name})
+					out.Blocks = append(out.Blocks, block)
 					continue
 				}
 				block, _ := model.MarshalDeterministic(struct {
@@ -68,5 +83,6 @@ func (b Builder) Build(conversationID, modelRef, runID string, history []domain.
 		PromptCacheKey: SessionKey(conversationID),
 		ConversationID: conversationID,
 		RunID:          runID,
+		Media:          b.Media,
 	}
 }

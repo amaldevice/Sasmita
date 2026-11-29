@@ -37,6 +37,7 @@
   import type {
     Approval,
     ApprovalDecision,
+    Attachment,
     Conversation,
     ConversationDetail,
     Project,
@@ -54,7 +55,7 @@
   let selectedId = $state('');
   let detail = $state<ConversationDetail | null>(null);
   let draft = $state('');
-  let attachments = $state<string[]>([]);
+  let attachments = $state<Attachment[]>([]);
   let run = $state(new ChatRun());
   let runs = $state<RunRecord[]>([]);
   let badges = $state<Record<string, SidebarBadge>>({});
@@ -332,14 +333,28 @@
     else modelId = value;
   }
 
-  async function attachFiles() {
-    if (!ipc) return;
-    const picked = await ipc.pickAttachments();
-    attachments = [...new Set([...attachments, ...picked])];
+  // Go returns stable rejection codes; the UI owns the plain-language copy.
+  function attachErrorNotice(cause: unknown): string {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (message.includes('image_heic')) return i18n.t('heicNotSupported');
+    if (message.includes('image_too_large')) return i18n.t('imageTooLarge');
+    return i18n.t('imageUnsupported');
   }
 
-  function removeAttachment(path: string) {
-    attachments = attachments.filter((item) => item !== path);
+  async function attachFiles() {
+    if (!ipc) return;
+    try {
+      const picked = await ipc.pickAttachments(selectedId);
+      const known = new Set(attachments.map((item) => item.id));
+      attachments = [...attachments, ...picked.filter((item) => !known.has(item.id))];
+      sendNotice = '';
+    } catch (cause) {
+      sendNotice = attachErrorNotice(cause);
+    }
+  }
+
+  function removeAttachment(id: string) {
+    attachments = attachments.filter((item) => item.id !== id);
   }
 
   // A provider switch changes the adapter for the next run, not just the model.
@@ -359,17 +374,24 @@
       return;
     }
     sendNotice = '';
+    const mediaIds = attachments.filter((item) => item.kind === 'image').map((item) => item.id);
+    const paths = attachments.filter((item) => item.kind === 'document').map((item) => item.path ?? item.id);
+    const media = attachments.filter((item) => item.kind === 'image');
     const userMessage = {
       id: `local-${Date.now()}`,
       conversationId: selectedId,
       role: 'user' as const,
       text,
+      media: media.length > 0 ? media : undefined,
       createdAt: new Date().toISOString(),
     };
     detail.messages = [...detail.messages, userMessage];
     run.begin();
     const handle = await ipc.startRun(
-      { conversationId: selectedId, text, modelRef: modelId || 'gpt-test', modeId, providerId, attachments },
+      {
+        conversationId: selectedId, text, modelRef: modelId || 'gpt-test', modeId, providerId,
+        attachments: paths, mediaIds,
+      },
       applyEvent,
     );
     attachments = [];
@@ -588,6 +610,18 @@
               </div>
             {:else}
               <article class="message user" data-testid="user-message" role="group" aria-label={i18n.t('you')}>
+                {#if message.media && message.media.length > 0}
+                  <div class="bubble-media" data-testid="bubble-media">
+                    {#each message.media as image (image.id)}
+                      <img
+                        data-testid="bubble-image"
+                        src={image.previewUrl ?? ''}
+                        alt={image.name}
+                        loading="lazy"
+                      />
+                    {/each}
+                  </div>
+                {/if}
                 <p>{message.text}</p>
               </article>
             {/if}
@@ -858,8 +892,10 @@
 
   .message { margin: 0 0 22px; animation: rise 360ms var(--ease-out) both; }
   .message p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; }
-  .message.user { display: flex; justify-content: flex-end; }
+  .message.user { display: flex; flex-direction: column; align-items: flex-end; }
   .message.user p { max-width: 78%; padding: 10px 16px; border-radius: 18px; background: var(--raise); font-size: 15.5px; line-height: 1.55; }
+  .bubble-media { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
+  .bubble-media img { max-width: 320px; max-height: 240px; border-radius: 14px; border: 1px solid var(--line); object-fit: cover; }
   .answer p { color: color-mix(in oklab, var(--text) 90%, var(--mute)); max-width: 68ch; }
   .answer-title { margin: 4px 0 10px; font: 400 30px/1.15 var(--serif); letter-spacing: -0.01em; }
   .reading-column[data-view='baca'] .answer-title { font-size: 42px; }

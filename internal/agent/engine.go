@@ -57,6 +57,7 @@ type CheckpointStore interface {
 
 type Config struct {
 	Provider    model.ModelProvider
+	Media       model.MediaSource
 	Tools       *tools.Registry
 	GenUI       *genui.Store
 	MaxTurns    int
@@ -77,7 +78,7 @@ func New(cfg Config) Engine {
 	}
 	return &engine{
 		cfg:     cfg,
-		builder: ctxlayout.Builder{Tools: definitions},
+		builder: ctxlayout.Builder{Tools: definitions, Media: cfg.Media},
 	}
 }
 
@@ -94,7 +95,7 @@ func (e *engine) Run(ctx context.Context, req Request, emit func(domain.AgentSig
 	loop := &loopAgent{
 		engine: e, req: req, emit: emit,
 		working: append([]domain.Message(nil), req.History...),
-		builder: ctxlayout.Builder{Tools: definitions},
+		builder: ctxlayout.Builder{Tools: definitions, Media: e.cfg.Media},
 	}
 	runner := adk.NewRunner(ctx, adk.RunnerConfig{
 		Agent: loop, CheckPointStore: e.cfg.Checkpoints,

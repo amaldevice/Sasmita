@@ -53,10 +53,35 @@ func TestMigrateFromEmptyAndIdempotent(t *testing.T) {
 	for _, table := range []string{
 		"schema_migrations", "schema_migration_files",
 		"projects", "conversations", "messages", "runs", "run_events", "usage_records",
-		"provider_profiles",
+		"provider_profiles", "media_items",
 	} {
 		if !found[table] {
 			t.Errorf("table %q was not created", table)
+		}
+	}
+
+	// Ticket #66: media metadata lives in SQLite; the bytes stay on disk.
+	mediaInfo, err := db.Query(`PRAGMA table_info(media_items)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mediaInfo.Close()
+	mediaColumns := map[string]bool{}
+	for mediaInfo.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt any
+		if err := mediaInfo.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		mediaColumns[name] = true
+	}
+	for _, name := range []string{
+		"id", "hash", "kind", "mime_type", "size_bytes", "width", "height",
+		"original_name", "conversation_id", "created_at",
+	} {
+		if !mediaColumns[name] {
+			t.Errorf("media_items column %q was not created", name)
 		}
 	}
 

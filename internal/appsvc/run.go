@@ -164,6 +164,21 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 		OriginalRunID:  originalRunID,
 	}
 	content := domain.TextContent(req.Text)
+	// Imported images are referenced by ID. Resolve each one now so an unknown
+	// or foreign media ID fails before the run and user message are stored.
+	for _, mediaID := range req.MediaIDs {
+		if s.cfg.Media == nil {
+			return nil, domain.ErrNotFound
+		}
+		item, err := s.cfg.Media.Get(ctx, mediaID)
+		if err != nil {
+			return nil, err
+		}
+		if item.ConversationID != req.ConversationID {
+			return nil, domain.ErrInvalidArgument
+		}
+		content = append(content, item.ContentPart())
+	}
 	// Dynamic information is a tail context note on the new user turn, never
 	// part of the static system instruction (ADR-0001). It carries only deltas
 	// since the previous note (GLOSSARY "context note").
