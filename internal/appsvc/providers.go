@@ -17,7 +17,7 @@ import (
 
 // AdapterFactory builds a provider adapter for a profile. It is injectable so
 // tests can supply a fake wire implementation.
-type AdapterFactory func(kind, baseURL, apiKey, providerID string) (model.ModelProvider, error)
+type AdapterFactory func(cfg adapters.Config) (model.ModelProvider, error)
 
 type ProviderServiceConfig struct {
 	Secrets    secrets.Store
@@ -57,15 +57,15 @@ func validBaseURL(raw string) bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
-func validateProfile(kind domain.ProviderKind, displayName, baseURL string) error {
-	if !kind.Valid() || strings.TrimSpace(displayName) == "" || !validBaseURL(baseURL) {
+func validateProfile(kind domain.ProviderKind, displayName, baseURL string, auth domain.AuthScheme, headers map[string]string) error {
+	if !kind.Valid() || strings.TrimSpace(displayName) == "" || !validBaseURL(baseURL) || !auth.Valid() {
 		return domain.ErrInvalidArgument
 	}
-	return nil
+	return domain.ValidateProviderHeaders(headers)
 }
 
 func (s *ProviderService) AddProviderProfile(ctx context.Context, req domain.AddProviderProfileRequest) (*domain.ProviderProfile, error) {
-	if err := validateProfile(req.Kind, req.DisplayName, req.BaseURL); err != nil {
+	if err := validateProfile(req.Kind, req.DisplayName, req.BaseURL, req.Auth, req.Headers); err != nil {
 		return nil, err
 	}
 	id := s.cfg.NewID()
@@ -81,6 +81,7 @@ func (s *ProviderService) AddProviderProfile(ctx context.Context, req domain.Add
 	p := &domain.ProviderProfile{
 		ID: id, Kind: req.Kind, DisplayName: req.DisplayName,
 		BaseURL: strings.TrimSpace(req.BaseURL), SecretRef: ref,
+		Auth: req.Auth, Headers: req.Headers,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.store.CreateProviderProfile(ctx, p); err != nil {
@@ -103,7 +104,14 @@ func (s *ProviderService) UpdateProviderProfile(ctx context.Context, req domain.
 	if kind == "" {
 		kind = p.Kind
 	}
-	if err := validateProfile(kind, req.DisplayName, req.BaseURL); err != nil {
+	auth, headers := p.Auth, p.Headers
+	if req.Auth != nil {
+		auth = *req.Auth
+	}
+	if req.Headers != nil {
+		headers = req.Headers
+	}
+	if err := validateProfile(kind, req.DisplayName, req.BaseURL, auth, headers); err != nil {
 		return nil, err
 	}
 	if req.APIKey != "" {
@@ -111,7 +119,7 @@ func (s *ProviderService) UpdateProviderProfile(ctx context.Context, req domain.
 			return nil, err
 		}
 	}
-	p.Kind, p.DisplayName = kind, req.DisplayName
+	p.Kind, p.DisplayName, p.Auth, p.Headers = kind, req.DisplayName, auth, headers
 	p.BaseURL, p.UpdatedAt = strings.TrimSpace(req.BaseURL), s.cfg.Now()
 	if err := s.store.UpdateProviderProfile(ctx, p); err != nil {
 		return nil, err
@@ -152,7 +160,10 @@ func (s *ProviderService) adapterFor(ctx context.Context, p *domain.ProviderProf
 	if err != nil {
 		return nil, fmt.Errorf("read credential for %s: %w", p.DisplayName, err)
 	}
-	return s.cfg.NewAdapter(string(p.Kind), p.BaseURL, key, "profile-"+p.ID)
+	return s.cfg.NewAdapter(adapters.Config{
+		Kind: string(p.Kind), BaseURL: p.BaseURL, APIKey: key, ProviderID: "profile-" + p.ID,
+		Auth: string(p.Auth), Headers: p.Headers,
+	})
 }
 
 // ListModels returns provider-reported capabilities. Values the provider did

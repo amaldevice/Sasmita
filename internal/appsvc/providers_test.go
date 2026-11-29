@@ -347,3 +347,71 @@ func newProviderServiceWithSecrets(t *testing.T, store secrets.Store) (*appsvc.P
 	})
 	return svc, db, store
 }
+
+// Azure OpenAI (v1 API) takes its key in api-key; gateways such as OpenRouter
+// want extra headers. Both reach the wire, and the key still comes from the
+// secret store only.
+func TestProfileAuthSchemeAndHeadersReachTheWire(t *testing.T) {
+	ctx := context.Background()
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"id":"gpt-5.1"}]}`)
+	}))
+	defer srv.Close()
+
+	svc, db, _ := newProviderService(t)
+	profile, err := svc.AddProviderProfile(ctx, domain.AddProviderProfileRequest{
+		Kind: domain.ProviderOpenAICompatible, DisplayName: "Azure", BaseURL: srv.URL + "/openai/v1",
+		APIKey: "azure-key", Auth: domain.AuthAPIKey, Headers: map[string]string{"X-Title": "Sasmita"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ListModels(ctx, profile.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("Api-Key") != "azure-key" || got.Get("Authorization") != "" || got.Get("X-Title") != "Sasmita" {
+		t.Fatalf("request headers = %v", got)
+	}
+	var stored string
+	if err := db.QueryRow(`SELECT headers_json || auth FROM provider_profiles`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stored, "azure-key") {
+		t.Fatal("the key leaked into provider_profiles")
+	}
+
+	// Switching back to the default scheme keeps the headers unless told otherwise.
+	def := domain.AuthDefault
+	if _, err := svc.UpdateProviderProfile(ctx, domain.UpdateProviderProfileRequest{
+		ID: profile.ID, DisplayName: "Azure", BaseURL: srv.URL + "/openai/v1", Auth: &def,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ListModels(ctx, profile.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("Authorization") != "Bearer azure-key" || got.Get("X-Title") != "Sasmita" {
+		t.Fatalf("after update headers = %v", got)
+	}
+}
+
+func TestProfileRejectsCredentialHeaders(t *testing.T) {
+	svc, _, _ := newProviderService(t)
+	_, err := svc.AddProviderProfile(context.Background(), domain.AddProviderProfileRequest{
+		Kind: domain.ProviderOpenAICompatible, DisplayName: "Gateway", BaseURL: "https://gw.example.test",
+		Headers: map[string]string{"Authorization": "Bearer sk-in-plain-sqlite"},
+	})
+	if !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("error = %v, want ErrInvalidArgument", err)
+	}
+	_, err = svc.AddProviderProfile(context.Background(), domain.AddProviderProfileRequest{
+		Kind: domain.ProviderOpenAICompatible, DisplayName: "Gateway", BaseURL: "https://gw.example.test",
+		Auth: "basic",
+	})
+	if !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("unknown auth error = %v, want ErrInvalidArgument", err)
+	}
+}

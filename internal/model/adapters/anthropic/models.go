@@ -20,9 +20,7 @@ func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
 		return nil, err
 	}
 	httpReq.Header.Set("Anthropic-Version", apiVersion)
-	if a.APIKey != "" {
-		httpReq.Header.Set("X-Api-Key", a.APIKey)
-	}
+	model.SetCredentials(httpReq.Header, a.Headers, a.Auth, model.AuthXAPIKey, a.APIKey)
 	resp, err := a.do(ctx, httpReq)
 	if err != nil {
 		return nil, err

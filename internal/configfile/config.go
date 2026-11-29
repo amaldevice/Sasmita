@@ -34,6 +34,11 @@ type Provider struct {
 	APIKeyEnv string  `json:"apiKeyEnv"`
 	APIKey    string  `json:"apiKey"`
 	Models    []Model `json:"models"`
+	// Auth picks the key header: "bearer", "x-api-key" or "api-key" (Azure).
+	// Empty uses the kind's default.
+	Auth string `json:"auth"`
+	// Headers are extra, non-secret request headers.
+	Headers map[string]string `json:"headers"`
 }
 
 type Model struct {
@@ -93,6 +98,12 @@ func Load(path string) (*File, error) {
 		}
 		if strings.TrimSpace(provider.BaseURL) == "" {
 			return nil, fmt.Errorf("provider %s: baseUrl is empty", id)
+		}
+		if !domain.AuthScheme(provider.Auth).Valid() {
+			return nil, fmt.Errorf("provider %s: unknown auth %q; use bearer, x-api-key or api-key", id, provider.Auth)
+		}
+		if err := domain.ValidateProviderHeaders(provider.Headers); err != nil {
+			return nil, fmt.Errorf("provider %s: %w", id, err)
 		}
 		if strings.TrimSpace(provider.SecretRef) == "" {
 			provider.SecretRef = "sasmita-provider-" + id
@@ -161,6 +172,8 @@ func Seed(ctx context.Context, file *File, store *repositories.Store, keyStore s
 			DisplayName: provider.Name,
 			BaseURL:     strings.TrimSpace(provider.BaseURL),
 			SecretRef:   provider.SecretRef,
+			Auth:        domain.AuthScheme(provider.Auth),
+			Headers:     provider.Headers,
 			CreatedAt:   stamp,
 			UpdatedAt:   stamp,
 		}

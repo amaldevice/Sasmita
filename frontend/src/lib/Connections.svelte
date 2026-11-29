@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import {
     createConnectionIPC,
+    parseHeaderLines,
+    type AuthScheme,
     type ConnectionIPC,
     type ConnectionResult,
     type ModelInfo,
@@ -23,6 +25,8 @@
   let baseUrl = $state('');
   let kind = $state<ProviderKind>('anthropic-compatible');
   let apiKey = $state('');
+  let auth = $state<AuthScheme>('');
+  let headerText = $state('');
 
   onMount(async () => {
     profiles = await ipc.listProfiles();
@@ -51,17 +55,26 @@
       error = i18n.t('fillRequired');
       return;
     }
+    const headers = parseHeaderLines(headerText);
+    if (!headers) {
+      error = i18n.t('headerLineInvalid');
+      return;
+    }
     try {
       const created = await ipc.addProfile({
         kind,
         displayName: name.trim(),
         baseUrl: baseUrl.trim(),
         apiKey,
+        auth,
+        headers,
       });
       profiles = [...profiles, created];
       name = '';
       baseUrl = '';
       apiKey = '';
+      auth = '';
+      headerText = '';
       select(created.id);
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
@@ -99,6 +112,7 @@
           >
             {profile.displayName}
             <small>{profile.kind}</small>
+            {#if profile.auth}<small>{i18n.t('authScheme')}: {profile.auth}</small>{/if}
           </button>
           <button type="button" class="remove" onclick={() => void remove(profile.id)} aria-label={`${i18n.t('remove')} ${profile.displayName}`}>
             {i18n.t('remove')}
@@ -119,6 +133,23 @@
       <label for="profile-api-key">{i18n.t('apiKey')}</label>
       <input id="profile-api-key" data-testid="profile-api-key" type="password" bind:value={apiKey} aria-describedby="profile-api-key-hint" />
       <p id="profile-api-key-hint" class="hint">{i18n.t('apiKeyOptional')}</p>
+      <label for="profile-auth">{i18n.t('authScheme')}</label>
+      <select id="profile-auth" data-testid="profile-auth" bind:value={auth}>
+        <option value="">{i18n.t('authDefault')}</option>
+        <option value="bearer">Authorization: Bearer</option>
+        <option value="x-api-key">x-api-key</option>
+        <option value="api-key">api-key (Azure OpenAI)</option>
+      </select>
+      <label for="profile-headers">{i18n.t('extraHeaders')}</label>
+      <textarea
+        id="profile-headers"
+        data-testid="profile-headers"
+        rows="3"
+        placeholder="HTTP-Referer: https://sasmita.app"
+        bind:value={headerText}
+        aria-describedby="profile-headers-hint"
+      ></textarea>
+      <p id="profile-headers-hint" class="hint">{i18n.t('extraHeadersHint')}</p>
       <button type="button" data-testid="save-profile" onclick={() => void save()}>{i18n.t('saveProfile')}</button>
       {#if error}<p class="form-error">{error}</p>{/if}
     </div>
@@ -155,7 +186,7 @@
   h3 { margin: 18px 0 8px; color: var(--mute); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
   .columns { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(260px, 1fr); gap: 24px; }
   label { display: block; margin-top: 10px; color: var(--mute); font-size: 12px; }
-  input, select {
+  input, select, textarea {
     width: 100%;
     margin-top: 4px;
     padding: 8px 10px;

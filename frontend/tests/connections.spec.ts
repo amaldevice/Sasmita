@@ -47,6 +47,21 @@ test('profiles, unknown capabilities and plain-language connection results', asy
   await page.getByTestId('profile-base-url').fill('http://localhost:1234/v1');
   await page.getByTestId('save-profile').click();
   await expect(page.getByTestId('profile-row')).toHaveCount(5);
+
+  // A malformed header line is caught before anything is sent.
+  await page.getByTestId('profile-name').fill('Azure');
+  await page.getByTestId('profile-base-url').fill('https://res.openai.azure.com/openai/v1');
+  await page.getByTestId('profile-headers').fill('no colon here');
+  await page.getByTestId('save-profile').click();
+  await expect(page.getByText('Setiap baris header harus berformat Nama: nilai.')).toBeVisible();
+  await expect(page.getByTestId('profile-row')).toHaveCount(5);
+
+  // Azure's api-key scheme plus an extra header is saved and shown on the row.
+  await page.getByTestId('profile-auth').selectOption('api-key');
+  await page.getByTestId('profile-headers').fill('X-Title: Sasmita');
+  await page.getByTestId('save-profile').click();
+  await expect(page.getByTestId('profile-row')).toHaveCount(6);
+  await expect(page.getByTestId('profile-row').last()).toContainText('api-key');
 });
 
 /** Every connection label follows the selected locale — no ID leakage in EN. */
@@ -63,6 +78,8 @@ test('connection panel is fully localized in English', async ({ page }) => {
   await expect(panel).toContainText('Name');
   await expect(panel).toContainText('Kind');
   await expect(panel).toContainText('API key');
+  await expect(panel).toContainText('Authentication');
+  await expect(panel).toContainText('Extra headers');
   await expect(panel).toContainText('Save profile');
   await expect(panel).toContainText('Test connection');
   await expect(panel).toContainText('Load models');

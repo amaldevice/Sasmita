@@ -67,6 +67,8 @@
         displayName: name.trim(),
         baseUrl: baseUrl.trim(),
         apiKey,
+        auth: '',
+        headers: {},
       });
       result = await connections.testConnection(profile.id);
     } catch (cause) {
