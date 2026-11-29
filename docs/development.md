@@ -87,10 +87,10 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 - **Current:** WAL and versioned migrations ship; there is no snapshot, export, deletion, or retention control.
 - **Done when:** a restore of a snapshot taken before a migration reproduces conversations, approvals, and artifacts; export and deletion are reachable in Settings; history is never deleted automatically.
 
-### Native tray and menu
+### Native tray and menu (#85, part of #63)
 
-- **Requirement:** the MyGo spike must prove tray and menu alongside IPC, window lifecycle, file dialogs, permissions, and packaging (TAD §4).
-- **Current:** file dialogs and native notifications are wired; tray and menu are not.
+- **Requirement:** the MyGo spike must prove tray and menu alongside IPC, window lifecycle, file dialogs, permissions, and packaging (TAD §4; user stories 66–67 in #63).
+- **Current (#85):** the shell installs App, Edit, View, Window and Help menus with standard roles/accelerators, plus a tray item reusing `shell/mygo/resources/icon.png`. New chat and Open window route through `internal/desktop` bindings and the shell's window seam; the tray badge counts waiting approvals via `ListPendingApprovals`, refreshing when an approval notification arrives and when the window is shown or focused. `shell/mygo/menu_test.go` exercises the labels, roles, accelerators, routed actions and badge wiring without native UI. A `sasmita:native-new-chat` DOM event lets the renderer select the chat the shell created; packaged-app menu-bar placement still needs a manual check.
 - **Done when:** tray and menu actions are wired through `internal/desktop` and exercised by the shell seam.
 
 ## Gate evidence
