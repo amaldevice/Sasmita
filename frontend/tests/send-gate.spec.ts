@@ -10,27 +10,31 @@ type GateCaps = { vision?: string; audioInput?: string; videoInput?: string };
 
 async function seedModels(page: Page, models: { id: string; capabilities: GateCaps }[]): Promise<void> {
   await page.addInitScript((seeded) => {
-    const stamp = '2026-11-29T00:00:00.000Z';
-    localStorage.setItem('sasmita.connections.v1', JSON.stringify({
-      profiles: [{
-        id: 'profile-ok', kind: 'openai-compatible', displayName: 'Gate provider',
-        baseUrl: 'https://gate.test/v1', auth: '', headers: null,
-        createdAt: stamp, updatedAt: stamp,
-      }],
-      models: {
-        'profile-ok': seeded.map((m) => ({
-          id: m.id,
-          capabilities: {
-            tools: 'supported',
-            vision: m.capabilities.vision ?? 'unknown',
-            audioInput: m.capabilities.audioInput ?? 'unknown',
-            videoInput: m.capabilities.videoInput ?? 'unknown',
-            contextWindow: null,
-          },
-          limitedSupport: false,
-        })),
-      },
-    }));
+    try {
+      const stamp = '2026-11-29T00:00:00.000Z';
+      localStorage.setItem('sasmita.connections.v1', JSON.stringify({
+        profiles: [{
+          id: 'profile-ok', kind: 'openai-compatible', displayName: 'Gate provider',
+          baseUrl: 'https://gate.test/v1', auth: '', headers: null,
+          createdAt: stamp, updatedAt: stamp,
+        }],
+        models: {
+          'profile-ok': seeded.map((m) => ({
+            id: m.id,
+            capabilities: {
+              tools: 'supported',
+              vision: m.capabilities.vision ?? 'unknown',
+              audioInput: m.capabilities.audioInput ?? 'unknown',
+              videoInput: m.capabilities.videoInput ?? 'unknown',
+              contextWindow: null,
+            },
+            limitedSupport: false,
+          })),
+        },
+      }));
+    } catch {
+      // about:blank has no storage; the seed runs again on the app origin.
+    }
   }, models);
 }
 

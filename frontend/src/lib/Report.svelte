@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Minimal long-form report view (ticket #86): outline approval, a persisted
-  // section list, pause/resume/cancel and the enforced budget. Regeneration,
-  // rewriting and versioned export belong to #87.
+  // Long-form report view: outline approval, persisted sections, pause/resume/
+  // cancel and the enforced budget (#86), plus per-section revision and a
+  // versioned export that preserves approved work (#87).
   import { i18n } from './i18n.svelte';
   import type { GenerationTask, SectionState } from './types';
 
@@ -12,26 +12,46 @@
     outline: { id: string; title: string; requirements: string }[];
     budgetTokens: number;
   };
+  type RewriteRequest = { sectionId: string; old: string; next: string };
+  type ContinueRequest = { sectionId: string; instruction: string };
 
   let {
     task = null,
     busy = false,
     error = '',
+    notice = '',
     onCreate,
     onApprove,
     onPause,
     onResume,
     onCancel,
+    onApproveSection,
+    onRegenerateSection,
+    onRewriteSelection,
+    onContinueSection,
+    onExport,
   }: {
     task: GenerationTask | null;
     busy?: boolean;
     error?: string;
+    notice?: string;
     onCreate: (req: CreateRequest) => void;
     onApprove: () => void;
     onPause: () => void;
     onResume: () => void;
     onCancel: () => void;
+    onApproveSection: (sectionId: string) => void;
+    onRegenerateSection: (sectionId: string) => void;
+    onRewriteSelection: (req: RewriteRequest) => void;
+    onContinueSection: (req: ContinueRequest) => void;
+    onExport: () => void;
   } = $props();
+
+  // Draft fields are keyed by section so revising one section never clears
+  // another section's in-progress selection.
+  let rewriteOld = $state<Record<string, string>>({});
+  let rewriteNew = $state<Record<string, string>>({});
+  let continueNote = $state<Record<string, string>>({});
 
   let title = $state('');
   let prompt = $state('');
@@ -172,6 +192,62 @@
           </header>
           {#if section.state === 'done' || section.state === 'approved'}
             <p data-testid="report-section-content">{section.content}</p>
+            <span class="version" data-testid="report-section-version">
+              {i18n.t('reportVersion')} {section.version}
+            </span>
+            <div class="section-edit" data-testid="report-section-edit">
+              <button
+                data-testid="report-section-approve"
+                disabled={busy || section.state === 'approved'}
+                onclick={() => onApproveSection(section.id)}
+              >{i18n.t('reportApproveSection')}</button>
+              <button
+                data-testid="report-section-regenerate"
+                disabled={busy}
+                onclick={() => onRegenerateSection(section.id)}
+              >{i18n.t('reportRegenerate')}</button>
+              <label>
+                <span>{i18n.t('reportFindText')}</span>
+                <input
+                  data-testid="report-rewrite-old"
+                  bind:value={rewriteOld[section.id]}
+                  aria-label={`${i18n.t('reportFindText')} ${section.position}`}
+                />
+              </label>
+              <label>
+                <span>{i18n.t('reportReplacement')}</span>
+                <input
+                  data-testid="report-rewrite-new"
+                  bind:value={rewriteNew[section.id]}
+                  aria-label={`${i18n.t('reportReplacement')} ${section.position}`}
+                />
+              </label>
+              <button
+                data-testid="report-rewrite"
+                disabled={busy || !rewriteOld[section.id]}
+                onclick={() => onRewriteSelection({
+                  sectionId: section.id,
+                  old: rewriteOld[section.id] ?? '',
+                  next: rewriteNew[section.id] ?? '',
+                })}
+              >{i18n.t('reportRewriteSelection')}</button>
+              <label>
+                <span>{i18n.t('reportContinueInstruction')}</span>
+                <input
+                  data-testid="report-continue-note"
+                  bind:value={continueNote[section.id]}
+                  aria-label={`${i18n.t('reportContinueInstruction')} ${section.position}`}
+                />
+              </label>
+              <button
+                data-testid="report-continue"
+                disabled={busy}
+                onclick={() => onContinueSection({
+                  sectionId: section.id,
+                  instruction: continueNote[section.id] ?? '',
+                })}
+              >{i18n.t('reportContinue')}</button>
+            </div>
           {/if}
         </article>
       {/each}
@@ -187,9 +263,15 @@
       <button data-testid="report-cancel" disabled={task.status === 'cancelled' || task.status === 'completed'} onclick={onCancel}>
         {i18n.t('reportCancel')}
       </button>
+      <button class="primary" data-testid="report-export" disabled={busy || !task.outlineApproved} onclick={onExport}>
+        {i18n.t('reportExport')}
+      </button>
     </div>
   {/if}
 
+  {#if notice}
+    <p class="notice" data-testid="report-notice" role="status">{notice}</p>
+  {/if}
   {#if error}
     <p class="error" data-testid="report-error" role="alert">{i18n.t('reportError')}: {error}</p>
   {/if}
@@ -225,7 +307,13 @@
   .section .state { margin-left: auto; color: var(--mute); font-size: 12.5px; }
   .section p { margin: 10px 0 0; line-height: 1.65; white-space: pre-wrap; }
   .section[data-state='drafting'] { border-color: var(--violet); }
-  .controls { display: flex; gap: 8px; margin-top: 20px; }
+  .version { display: inline-block; margin-top: 8px; color: var(--mute); font: 12px var(--mono); }
+  .section-edit { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .section-edit label { display: grid; gap: 4px; color: var(--mute); font-size: 12.5px; }
+  .section-edit input { min-width: 160px; padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; }
+  .section-edit button { height: 32px; padding: 0 12px; border-color: var(--line-strong); border-radius: var(--r-control); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
   .controls button { height: 34px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); }
+  .notice { margin-top: 14px; color: var(--mute); font-size: 13px; }
   .error { color: var(--danger); }
 </style>

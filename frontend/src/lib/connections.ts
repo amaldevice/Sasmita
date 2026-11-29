@@ -43,6 +43,7 @@ export function capabilityOf(model: ModelInfo | undefined, modality: Modality): 
     case 'image': return model.capabilities.vision;
     case 'audio': return model.capabilities.audioInput;
     case 'video': return model.capabilities.videoInput;
+    default: return 'unknown';
   }
 }
 

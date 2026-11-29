@@ -1,0 +1,250 @@
+package integration_test
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/amaldevice/sasmita/internal/appsvc"
+	"github.com/amaldevice/sasmita/internal/artifacts"
+	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/model"
+	"github.com/amaldevice/sasmita/internal/persistence/migrations"
+	"github.com/amaldevice/sasmita/internal/persistence/repositories"
+	"github.com/amaldevice/sasmita/internal/persistence/sqlite"
+)
+
+// editingProvider answers each section turn from the instruction in the active
+// context. It has no state beyond the requests it records, so the test observes
+// only what a writer would see through the application service.
+type editingProvider struct {
+	mu   sync.Mutex
+	reqs []model.StreamRequest
+}
+
+func (p *editingProvider) Name() string { return "editing" }
+
+func (p *editingProvider) Stream(ctx context.Context, req model.StreamRequest, emit func(model.StreamEvent)) error {
+	p.mu.Lock()
+	p.reqs = append(p.reqs, req)
+	p.mu.Unlock()
+	body := "Original body."
+	for _, msg := range req.Messages {
+		if strings.Contains(msg.Content, "CONTINUE SECTION") {
+			body = " plus continued tail."
+		} else if strings.Contains(msg.Content, "REGENERATE SECTION") {
+			body = "Fresh regenerated body."
+		}
+	}
+	emit(model.StreamEvent{Kind: model.EventTextDelta, Text: body})
+	return nil
+}
+
+func (p *editingProvider) requests() []model.StreamRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]model.StreamRequest(nil), p.reqs...)
+}
+
+// editingTestService wires a real SQLite store and a real artifact store into
+// appsvc. The artifact store is the immutable-version seam #87 builds on.
+func editingTestService(t *testing.T, provider model.ModelProvider, artifactsDir string) (*appsvc.Service, *repositories.Store) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := repositories.New(db)
+	now := time.Now()
+	if err := store.CreateProject(ctx, &domain.Project{ID: "p1", Name: "Work", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateConversation(ctx, &domain.Conversation{ID: "c1", ProjectID: "p1", Title: "Report", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	editor := &artifacts.Service{Store: artifacts.NewStore(artifactsDir)}
+	svc := appsvc.New(store, appsvc.Config{
+		Provider: provider, DefaultModel: "gpt-test", CoalesceSize: 32,
+		NewID: newIDGenerator(), Artifacts: editor,
+	})
+	return svc, store
+}
+
+func draftOneSection(t *testing.T, svc *appsvc.Service) string {
+	t.Helper()
+	ctx := context.Background()
+	start, err := svc.StartGeneration(ctx, domain.StartGenerationRequest{
+		ConversationID: "c1", Title: "Quarterly report",
+		Outline:      []domain.OutlineItem{{ID: "o1", Title: "Introduction", Requirements: "state the question"}},
+		BudgetTokens: 20_000, ModelRef: "gpt-test",
+	})
+	if err != nil {
+		t.Fatalf("StartGeneration: %v", err)
+	}
+	handle, err := svc.ApproveOutline(ctx, start.Task.ID)
+	if err != nil {
+		t.Fatalf("ApproveOutline: %v", err)
+	}
+	drainGeneration(t, handle)
+	return start.Task.ID
+}
+
+// Seam 1: regenerate, rewrite-selection and continue each append a new
+// immutable artifact version. The version approved by the writer is never
+// rewritten, and the task's section points at the newest version.
+func TestSeam1LongFormEditingKeepsEveryVersion(t *testing.T) {
+	ctx := context.Background()
+	artifactsDir := t.TempDir()
+	provider := &editingProvider{}
+	svc, store := editingTestService(t, provider, artifactsDir)
+	taskID := draftOneSection(t, svc)
+
+	task, err := store.GetGenerationTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := task.Sections[0]
+	if section.State != domain.SectionDone || section.Content != "Original body." || section.Version != 1 {
+		t.Fatalf("drafted section = %+v", section)
+	}
+	originalArtifactID := section.ArtifactID
+
+	// Approve version 1, then revise it three different ways.
+	if _, err := svc.ApproveSection(ctx, taskID, section.ID); err != nil {
+		t.Fatalf("ApproveSection: %v", err)
+	}
+	approved, err := svc.RegenerateSection(ctx, taskID, section.ID)
+	if err != nil {
+		t.Fatalf("RegenerateSection: %v", err)
+	}
+	if approved.Content != "Fresh regenerated body." || approved.Version != 2 || approved.State != domain.SectionDone {
+		t.Fatalf("regenerated section = %+v", approved)
+	}
+	rewritten, err := svc.RewriteSelection(ctx, taskID, section.ID, "Fresh", "Revised")
+	if err != nil {
+		t.Fatalf("RewriteSelection: %v", err)
+	}
+	if rewritten.Content != "Revised regenerated body." || rewritten.Version != 3 {
+		t.Fatalf("rewritten section = %+v", rewritten)
+	}
+	continued, err := svc.ContinueSection(ctx, taskID, section.ID, "add a case study")
+	if err != nil {
+		t.Fatalf("ContinueSection: %v", err)
+	}
+	if !strings.Contains(continued.Content, "continued tail") || continued.Version != 4 {
+		t.Fatalf("continued section = %+v", continued)
+	}
+
+	// Every version stays readable, including the one that was approved.
+	a, err := artifacts.NewStore(artifactsDir).Load(originalArtifactID)
+	if err != nil {
+		t.Fatalf("section artifact lost: %v", err)
+	}
+	if len(a.Versions) != 4 {
+		t.Fatalf("section versions = %d, want 4", len(a.Versions))
+	}
+	want := map[int]string{
+		1: "Original body.",
+		2: "Fresh regenerated body.",
+		3: "Revised regenerated body.",
+		4: "Revised regenerated body. plus continued tail.",
+	}
+	for number, content := range want {
+		version, err := artifacts.NewStore(artifactsDir).VersionSource(originalArtifactID, number)
+		if err != nil {
+			t.Fatalf("version %d missing: %v", number, err)
+		}
+		if version.Source != content {
+			t.Fatalf("version %d source = %q, want %q", number, version.Source, content)
+		}
+	}
+
+	// The section on the task follows the newest version; continuity is still
+	// bounded and does not carry an earlier paragraph.
+	final, err := store.GetGenerationTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.Sections[0].Version != 4 || final.Sections[0].ArtifactID != originalArtifactID {
+		t.Fatalf("stored section = %+v", final.Sections[0])
+	}
+	for _, req := range provider.requests() {
+		for _, msg := range req.Messages {
+			if strings.Contains(msg.Content, "Original body.") {
+				t.Fatal("a prior section body leaked into the active context")
+			}
+		}
+	}
+}
+
+// Seam 1: each export appends a version to one immutable export artifact; an
+// earlier export is never overwritten, and the exported document carries the
+// report title and the section body.
+func TestSeam1LongFormExportIsVersionedAndPreservesApprovedWork(t *testing.T) {
+	ctx := context.Background()
+	artifactsDir := t.TempDir()
+	svc, store := editingTestService(t, &editingProvider{}, artifactsDir)
+	taskID := draftOneSection(t, svc)
+
+	task, err := store.GetGenerationTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sectionID := task.Sections[0].ID
+	if _, err := svc.ApproveSection(ctx, taskID, sectionID); err != nil {
+		t.Fatal(err)
+	}
+	// An approved section is revised afterwards; the export must still show
+	// that the approved version survived in the section's artifact history.
+	if _, err := svc.RegenerateSection(ctx, taskID, sectionID); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := svc.ExportReport(ctx, taskID)
+	if err != nil {
+		t.Fatalf("ExportReport: %v", err)
+	}
+	if first.ArtifactID == "" || first.Ref == "" || first.Version != 1 {
+		t.Fatalf("first export = %+v", first)
+	}
+	second, err := svc.ExportReport(ctx, taskID)
+	if err != nil {
+		t.Fatalf("second ExportReport: %v", err)
+	}
+	if second.ArtifactID != first.ArtifactID || second.Version != 2 {
+		t.Fatalf("second export = %+v, want %s version 2", second, first.ArtifactID)
+	}
+
+	store2 := artifacts.NewStore(artifactsDir)
+	old, err := store2.VersionSource(first.ArtifactID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(old.Source, "Quarterly report") || !strings.Contains(old.Source, "Fresh regenerated body.") {
+		t.Fatalf("export v1 missing report content: %q", old.Source)
+	}
+	latest, err := store2.VersionSource(first.ArtifactID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest.SHA256 == old.SHA256 {
+		t.Fatal("second export overwrote the first version")
+	}
+
+	// The approved section version remains intact after the export.
+	current, err := store.GetGenerationTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Sections[0].Version < 2 {
+		t.Fatalf("approved section version lost after export: %+v", current.Sections[0])
+	}
+}

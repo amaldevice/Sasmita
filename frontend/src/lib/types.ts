@@ -21,6 +21,14 @@ export interface OutlineItem {
   requirements?: string;
 }
 
+/** One immutable saved version of a section (TAD §12, ticket #87). */
+export interface ReportSectionVersion {
+  number: number;
+  content: string;
+  approved?: boolean;
+  createdAt?: string;
+}
+
 export interface ReportSection {
   id: string;
   taskId: string;
@@ -32,6 +40,8 @@ export interface ReportSection {
   content: string;
   artifactId?: string;
   version: number;
+  /** Present in fake mode so tests can inspect the immutable version history. */
+  versions?: ReportSectionVersion[];
 }
 
 export interface GenerationTask {
@@ -63,6 +73,14 @@ export interface StartGenerationRequest {
   modelRef?: string;
   modeId?: string;
   providerId?: string;
+}
+
+export interface ReportExport {
+  artifactId: string;
+  ref: string;
+  uri: string;
+  version: number;
+  sha256?: string;
 }
 
 export interface Conversation {
