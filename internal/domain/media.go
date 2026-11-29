@@ -21,6 +21,9 @@ type MediaItem struct {
 	Name           string
 	ConversationID string
 	CreatedAt      time.Time
+	// DurationSeconds is the container-reported duration of audio/video.
+	// It is never derived by decoding frames (ticket #72).
+	DurationSeconds float64
 }
 
 // ContentPart returns the canonical media part for this item. Active context
@@ -34,6 +37,7 @@ func (i MediaItem) ContentPart() ContentPart {
 	return ContentPart{
 		Type: kind, MediaID: i.ID, MIME: i.MIME, Name: i.Name,
 		Width: i.Width, Height: i.Height, Size: i.Size,
+		DurationSeconds: i.DurationSeconds,
 	}
 }
 

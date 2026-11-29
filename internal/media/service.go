@@ -20,7 +20,9 @@ type Attachment struct {
 	Width    int
 	Height   int
 	Path     string
-	MediaRef string // media://<id> for images, empty for documents
+	MediaRef string // media://<id> for media, empty for documents
+	// DurationSeconds is the container-reported duration of a video.
+	DurationSeconds float64
 }
 
 // Service classifies picked files by content and imports only media.
@@ -55,6 +57,20 @@ func (s *Service) ImportPaths(ctx context.Context, conversationID string, paths 
 			var rejection *Rejection
 			if errors.As(sniffErr, &rejection) && rejection.Code == CodeHEIC {
 				return nil, sniffErr
+			}
+			if _, videoErr := SniffVideo(header[:n]); videoErr == nil {
+				item, err := s.Store.ImportVideo(ctx, path, conversationID)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, Attachment{
+					ID: item.ID, Kind: "video", MIME: item.MIME, Name: item.Name,
+					Size: item.Size, MediaRef: Scheme + "://" + item.ID,
+					DurationSeconds: item.DurationSeconds,
+				})
+				continue
+			} else if errors.As(videoErr, &rejection) {
+				return nil, videoErr
 			}
 			out = append(out, Attachment{
 				ID: path, Kind: "document", MIME: http.DetectContentType(header[:n]),

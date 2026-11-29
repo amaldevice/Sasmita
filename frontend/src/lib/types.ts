@@ -166,6 +166,8 @@ export interface Attachment {
   /** App-owned read-only media route; never full-size base64. */
   previewUrl?: string;
   path?: string;
+  /** Container-reported duration in seconds, for audio and video. */
+  durationSeconds?: number;
 }
 
 export interface Message {

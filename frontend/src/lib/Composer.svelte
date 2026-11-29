@@ -5,6 +5,7 @@
   import ModeSwitch from './ModeSwitch.svelte';
   import type { Mode, SwitchEstimate } from './modes';
   import type { Attachment } from './types';
+  import { formatDuration, formatSize } from './videoFormat';
 
   type Choice = 'mode' | 'model';
 
@@ -148,6 +149,11 @@
             <span class="file-icon"><Icon name="file" size={15} /></span>
           {/if}
           <span class="file-name">{attachment.name}</span>
+          {#if attachment.kind === 'video'}
+            <span class="file-meta" data-testid="attachment-meta">
+              {formatSize(attachment.size)} · {formatDuration(attachment.durationSeconds)}
+            </span>
+          {/if}
           <button
             type="button"
             class="file-remove"
@@ -272,6 +278,7 @@
   .file-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--violet-wash); color: var(--accent); }
   .thumb { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; background: var(--raise); }
   .file-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-meta { color: var(--faint); font-size: 11px; white-space: nowrap; }
   .file-remove { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); }
   .file-remove:hover:not(:disabled) { background: var(--line); color: var(--text); }
   .egress { display: inline-flex; align-items: center; font-size: 12.5px; color: var(--mute); }

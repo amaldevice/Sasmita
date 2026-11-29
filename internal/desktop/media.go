@@ -23,6 +23,8 @@ type AttachmentDTO struct {
 	Height     int    `json:"height,omitempty"`
 	PreviewURL string `json:"previewUrl,omitempty"`
 	Path       string `json:"path,omitempty"`
+	// DurationSeconds is set for video (ticket #72) and audio attachments.
+	DurationSeconds float64 `json:"durationSeconds,omitempty"`
 }
 
 // MaxPasteBytes bounds a clipboard/drop byte payload before it is decoded or
@@ -92,6 +94,7 @@ func attachmentDTOs(items []media.Attachment) []AttachmentDTO {
 			ID: item.ID, Kind: item.Kind, MIME: item.MIME, Name: item.Name,
 			Size: item.Size, Width: item.Width, Height: item.Height,
 			PreviewURL: item.MediaRef, Path: item.Path,
+			DurationSeconds: item.DurationSeconds,
 		})
 	}
 	return out

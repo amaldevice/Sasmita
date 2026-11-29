@@ -412,7 +412,8 @@ const fakeAudio: Attachment = {
   id: 'media-audio-1', kind: 'audio', mime: 'audio/mpeg', name: 'voice-note.mp3', size: 2048,
 };
 const fakeVideo: Attachment = {
-  id: 'media-video-1', kind: 'video', mime: 'video/mp4', name: 'screen-recording.mp4', size: 4096,
+  id: 'media-video-1', kind: 'video', mime: 'video/mp4', name: 'screen-recording.mp4',
+  size: 4096, durationSeconds: 12.345, previewUrl: 'media://media-video-1',
 };
 
 function seedState(): StoredState {
@@ -639,6 +640,9 @@ export class FakeIPC implements IPC {
 
   async pickAttachments(): Promise<Attachment[]> {
     const params = new URLSearchParams(location.search);
+    // Seam 2 mirrors the Go import refusals without carrying any video bytes.
+    if (params.get('videoFormat') === '1') throw new Error('video_unsupported');
+    if (params.get('videoLarge') === '1') throw new Error('video_too_large');
     if (params.get('image') === '1') {
       this.state.mediaById[fakeImage.id] = fakeImage;
       this.save();
