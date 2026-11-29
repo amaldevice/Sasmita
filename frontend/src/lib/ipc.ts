@@ -398,7 +398,7 @@ interface StoredState {
 }
 
 // The fake build reports a schema version; no migration SQL runs in seam 2.
-const FAKE_SCHEMA_VERSION = 18;
+const FAKE_SCHEMA_VERSION = 20;
 
 // A 1x1 PNG stands in for the app-owned media:// route in fake mode. The DOM
 // only ever holds this tiny placeholder, never a full-size image as base64.
@@ -410,6 +410,7 @@ const fakeImage: Attachment = {
 };
 const fakeAudio: Attachment = {
   id: 'media-audio-1', kind: 'audio', mime: 'audio/mpeg', name: 'voice-note.mp3', size: 2048,
+  durationSeconds: 3, previewUrl: 'media://media-audio-1',
 };
 const fakeVideo: Attachment = {
   id: 'media-video-1', kind: 'video', mime: 'video/mp4', name: 'screen-recording.mp4', size: 4096,
@@ -644,6 +645,9 @@ export class FakeIPC implements IPC {
       this.save();
       return [fakeImage];
     }
+    // Refusal seams for the plain-language audio errors (ticket #71).
+    if (params.get('audio') === 'large') throw new Error('audio_too_large');
+    if (params.get('audio') === 'bad') throw new Error('audio_unsupported');
     if (params.get('audio') === '1') {
       this.state.mediaById[fakeAudio.id] = fakeAudio;
       this.save();

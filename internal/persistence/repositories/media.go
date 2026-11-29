@@ -7,26 +7,30 @@ import (
 	"github.com/amaldevice/sasmita/internal/domain"
 )
 
-const mediaColumns = `id, hash, kind, mime_type, size_bytes, width, height, original_name, conversation_id, created_at`
+// mediaColumns includes the nullable duration_seconds added by migration 020
+// (ticket #71). Old rows read back as zero duration.
+const mediaColumns = `id, hash, kind, mime_type, size_bytes, width, height, original_name, conversation_id, created_at, duration_seconds`
 
 // CreateMediaItem stores only metadata. The imported bytes are written to the
 // media store by internal/media before this call (ticket #66).
 func (s *Store) CreateMediaItem(ctx context.Context, item *domain.MediaItem) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO media_items(`+mediaColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO media_items(`+mediaColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		item.ID, item.Hash, item.Kind, item.MIME, item.Size, item.Width, item.Height,
-		item.Name, item.ConversationID, stamp(item.CreatedAt))
+		item.Name, item.ConversationID, stamp(item.CreatedAt), item.DurationSeconds)
 	return err
 }
 
 func scanMedia(row rowScanner) (*domain.MediaItem, error) {
 	var item domain.MediaItem
 	var created string
+	var duration sql.NullFloat64
 	if err := row.Scan(&item.ID, &item.Hash, &item.Kind, &item.MIME, &item.Size,
-		&item.Width, &item.Height, &item.Name, &item.ConversationID, &created); err != nil {
+		&item.Width, &item.Height, &item.Name, &item.ConversationID, &created, &duration); err != nil {
 		return nil, err
 	}
 	item.CreatedAt = parseStamp(created)
+	item.DurationSeconds = duration.Float64
 	return &item, nil
 }
 

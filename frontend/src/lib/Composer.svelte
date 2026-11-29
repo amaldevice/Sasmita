@@ -49,6 +49,19 @@
   const ready = $derived(value.trim().length > 0);
   const hasMedia = $derived(attachments.some((item) => item.kind !== 'document'));
 
+  // The chip shows what was picked: name, stored size and, for audio, the
+  // duration recorded at import (ticket #71). No bytes are held in the DOM.
+  function formatSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function formatDuration(seconds: number): string {
+    const total = Math.round(seconds);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
   function submit(event: SubmitEvent) {
     event.preventDefault();
     if (working) {
@@ -148,6 +161,9 @@
             <span class="file-icon"><Icon name="file" size={15} /></span>
           {/if}
           <span class="file-name">{attachment.name}</span>
+          <span class="file-meta" data-testid="attachment-meta">
+            {formatSize(attachment.size)}{#if attachment.kind === 'audio' && attachment.durationSeconds != null && attachment.durationSeconds > 0} · {i18n.t('duration')} {formatDuration(attachment.durationSeconds)}{/if}
+          </span>
           <button
             type="button"
             class="file-remove"
@@ -265,10 +281,11 @@
 
   .attachments { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 12px 0; }
   .file {
-    display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px;
+    display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 6px;
     border-radius: 12px; background: var(--raise); border: 1px solid var(--line); font-size: 13.5px;
     animation: pop 180ms var(--ease-out);
   }
+  .file-meta { font-size: 11.5px; color: var(--mute); white-space: nowrap; }
   .file-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--violet-wash); color: var(--accent); }
   .thumb { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; background: var(--raise); }
   .file-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

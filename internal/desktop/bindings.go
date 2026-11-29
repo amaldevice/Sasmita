@@ -311,11 +311,12 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 			if part.Type == "ui_block" && len(part.Raw) > 0 {
 				blocks = append(blocks, append(json.RawMessage(nil), part.Raw...))
 			}
-			if part.Type == "image" && part.MediaID != "" {
+			if domain.IsMedia(part) {
 				mediaDTOs = append(mediaDTOs, AttachmentDTO{
-					ID: part.MediaID, Kind: "image", MIME: part.MIME, Name: part.Name,
+					ID: part.MediaID, Kind: part.Type, MIME: part.MIME, Name: part.Name,
 					Size: part.Size, Width: part.Width, Height: part.Height,
-					PreviewURL: "media://" + part.MediaID,
+					DurationSeconds: part.DurationSeconds,
+					PreviewURL:      "media://" + part.MediaID,
 				})
 			}
 		}

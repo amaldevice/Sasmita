@@ -406,6 +406,8 @@
   // Go returns stable rejection codes; the UI owns the plain-language copy.
   function attachErrorNotice(cause: unknown): string {
     const message = cause instanceof Error ? cause.message : String(cause);
+    if (message.includes('audio_too_large')) return i18n.t('audioTooLarge');
+    if (message.includes('audio_unsupported')) return i18n.t('audioUnsupported');
     if (message.includes('image_heic')) return i18n.t('heicNotSupported');
     if (message.includes('image_too_large')) return i18n.t('imageTooLarge');
     return i18n.t('imageUnsupported');
@@ -992,6 +994,16 @@
                         />
                       </button>
                     {/each}
+                    {#each message.media.filter((item) => item.kind === 'audio') as audio (audio.id)}
+                      <audio
+                        class="bubble-audio"
+                        data-testid="bubble-audio"
+                        controls
+                        preload="metadata"
+                        src={audio.previewUrl ?? ''}
+                        aria-label={`${i18n.t('audioPlayer')}: ${audio.name}`}
+                      ></audio>
+                    {/each}
                   </div>
                 {/if}
                 <p>{message.text}</p>
@@ -1388,6 +1400,7 @@
   }
   .bubble-image-open:hover:not(:disabled) { border-color: var(--accent); }
   .bubble-image-open :global(img) { width: 100%; height: 100%; object-fit: cover; }
+  .bubble-audio { grid-column: 1 / -1; width: 100%; max-width: 360px; height: 38px; }
   .answer p { color: color-mix(in oklab, var(--text) 90%, var(--mute)); max-width: 68ch; }
   .answer-title { margin: 4px 0 10px; font: 400 30px/1.15 var(--serif); letter-spacing: -0.01em; }
   .reading-column[data-view='baca'] .answer-title { font-size: 42px; }

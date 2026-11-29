@@ -74,6 +74,27 @@ type wireImagePart struct {
 	} `json:"image_url"`
 }
 
+// wireAudioPart is built at encode time from stored audio bytes (ticket #71).
+// OpenAI-compatible endpoints take input_audio as base64 plus a format tag.
+type wireAudioPart struct {
+	Type       string `json:"type"`
+	InputAudio struct {
+		Data   string `json:"data"`
+		Format string `json:"format"`
+	} `json:"input_audio"`
+}
+
+func audioFormat(mime string) string {
+	switch strings.ToLower(mime) {
+	case "audio/mpeg", "audio/mp3":
+		return "mp3"
+	case "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave":
+		return "wav"
+	default:
+		return ""
+	}
+}
+
 // requestBody field order is deliberate: messages is the final key so the
 // serialization is append-only across turns (ADR-0001 golden prefix). Tools are
 // frozen per conversation and sit before messages.
@@ -176,6 +197,27 @@ func wireMessageOf(m model.Message, media model.MediaSource) (wireMessage, error
 			var part wireImagePart
 			part.Type = "image_url"
 			part.ImageURL.URL = dataURL
+			block, err := model.MarshalDeterministic(part)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			normal = append(normal, block)
+		case "audio":
+			if media == nil {
+				return wireMessage{}, fmt.Errorf("audio part %q has no media source", probe.MediaID)
+			}
+			data, mime, err := media.MediaBytes(probe.MediaID)
+			if err != nil {
+				return wireMessage{}, err
+			}
+			format := audioFormat(mime)
+			if format == "" {
+				return wireMessage{}, fmt.Errorf("audio part %q has unsupported format %q", probe.MediaID, mime)
+			}
+			var part wireAudioPart
+			part.Type = "input_audio"
+			part.InputAudio.Data = base64.StdEncoding.EncodeToString(data)
+			part.InputAudio.Format = format
 			block, err := model.MarshalDeterministic(part)
 			if err != nil {
 				return wireMessage{}, err

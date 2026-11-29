@@ -78,7 +78,7 @@ func TestMigrateFromEmptyAndIdempotent(t *testing.T) {
 	}
 	for _, name := range []string{
 		"id", "hash", "kind", "mime_type", "size_bytes", "width", "height",
-		"original_name", "conversation_id", "created_at",
+		"original_name", "conversation_id", "created_at", "duration_seconds",
 	} {
 		if !mediaColumns[name] {
 			t.Errorf("media_items column %q was not created", name)
