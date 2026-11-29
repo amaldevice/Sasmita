@@ -36,6 +36,9 @@ type Request struct {
 	ProjectID      string
 	ScopeRoots     []string
 	ModelRef       string
+	// LimitedSupport comes from the S3 gate: this model loses meta-tools and
+	// the visual-first instruction for this run.
+	LimitedSupport bool
 	History        []domain.Message
 	// Provider selects the adapter for this run. Nil keeps the engine's
 	// configured adapter (profile-based shells resolve one adapter per run).
@@ -86,15 +89,33 @@ type engine struct {
 	builder ctxlayout.Builder
 }
 
+func withoutMetaTools(defs []model.ToolDefinition) []model.ToolDefinition {
+	out := make([]model.ToolDefinition, 0, len(defs))
+	for _, def := range defs {
+		if def.Name == "find_tools" || def.Name == "call_tool" {
+			continue
+		}
+		out = append(out, def)
+	}
+	return out
+}
+
 func (e *engine) Run(ctx context.Context, req Request, emit func(domain.AgentSignal)) (Result, error) {
 	definitions := e.builder.Tools
-	if e.cfg.Discovery != nil {
+	systemPrompt := ""
+	if req.LimitedSupport {
+		// S3 fallback: no meta-tools and no visual-first instruction. Other
+		// built-ins stay available; only the gated features are removed.
+		definitions = withoutMetaTools(definitions)
+		systemPrompt = ctxlayout.BasicSystemPrompt
+	} else if e.cfg.Discovery != nil {
 		definitions = e.cfg.Discovery.Definitions(req.ConversationID)
 	}
 	loop := &loopAgent{
 		engine: e, req: req, emit: emit,
-		working: append([]domain.Message(nil), req.History...),
-		builder: ctxlayout.Builder{Tools: definitions},
+		working:        append([]domain.Message(nil), req.History...),
+		builder:        ctxlayout.Builder{Tools: definitions, SystemPrompt: systemPrompt},
+		limitedSupport: req.LimitedSupport,
 	}
 	runner := adk.NewRunner(ctx, adk.RunnerConfig{
 		Agent: loop, CheckPointStore: e.cfg.Checkpoints,

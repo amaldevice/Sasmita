@@ -104,7 +104,7 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 | RSS idle ≤150 MB, chat ≤250 MB, startup ≤2 s | Open — see [packaged build](benchmarks/package-build-final.md) |
 | WKWebView CSP and bridge isolation | Open — see [ticket 28](benchmarks/ticket-28-artifact-isolation.md) |
 | Freeze detection and UI recovery ≤5 s in packaged app | Open — see [ticket 29](benchmarks/ticket-29-live-artifacts.md) |
-| `find_tools`/`call_tool` ≥90%, visual-first ≥90% | Open — S3 not run |
+| `find_tools`/`call_tool` ≥90%, visual-first ≥90% | Defined, not measured — live harness with the 20+20 fixed prompts and thresholds exists behind `//go:build live`; marking and feature-off wiring verified with fake providers. See [S3](benchmarks/s3-tool-visual.md) and #88 |
 | Pyodide cold start ≤3 s, idle shutdown, OOM isolation | Open — Phase 4 |
 | Seatbelt allow/deny cases | Open — Phase 5 |
 | MCP add/test/enable/disable/disconnect | Open — Phase 4 |
@@ -119,6 +119,6 @@ Gate definitions live in [spike-plan.md](spike-plan.md); automated coverage is s
 | Web search provider | Recorded in [ADR-0006](adr/0006-web-search-fallback-chain.md): TinySearch → Tavily → Exa → Parallel, BYOK keys in Keychain, explicit egress label, and a degraded answer on total failure |
 | PDF/DOCX/XLSX parsing library | An ADR records the library and its licence/distribution impact |
 | `run_script` threshold per model | S3 defines the threshold and the enablement policy |
-| "Limited support" model marking | Models failing S3 lose meta-tools and visual-first in the UI |
+| "Limited support" model marking | Defined by #88: per-model flag in config/model metadata, mirrored to the model list and Mode chip; flagged models lose `find_tools`/`call_tool` and visual-first. Live per-model results still open — [S3](benchmarks/s3-tool-visual.md), parent #63 |
 | Encryption at rest (SQLCipher) | Evaluated after backup/restore; an ADR records the decision |
 | A2UI / AG-UI adapters | A second frontend or interoperability requirement is recorded; until then `sasmita.ui/v1` is the only contract |
