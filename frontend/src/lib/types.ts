@@ -50,6 +50,8 @@ export interface GenerationTask {
   references?: string[];
   artifactIds?: string[];
   currentRunId?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface StartGenerationRequest {

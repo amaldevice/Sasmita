@@ -53,7 +53,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	data, err := h.Store.MediaBytes(id)
+	data, _, err := h.Store.MediaBytes(id)
 	if err != nil {
 		http.Error(w, "media unavailable", http.StatusInternalServerError)
 		return

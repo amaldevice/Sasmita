@@ -207,8 +207,9 @@
   }
 
   async function refreshReports() {
-    if (!ipc || !selectedId) return;
-    generationTasks = await safe(() => ipc.listGenerationTasks(selectedId), []);
+    const client = ipc;
+    if (!client || !selectedId) return;
+    generationTasks = await safe(() => client.listGenerationTasks(selectedId), []);
   }
 
   // Sidebar badges reflect work that happened in another conversation. The

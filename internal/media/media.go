@@ -141,7 +141,11 @@ func (s *Store) Import(ctx context.Context, path, conversationID string) (domain
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return domain.MediaItem{}, err
 	}
-	img, err := decode(mime, file)
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return domain.MediaItem{}, err
+	}
+	img, err := decode(mime, bytes.NewReader(raw))
 	if err != nil {
 		return domain.MediaItem{}, &Rejection{Code: CodeUnsupported}
 	}
@@ -156,7 +160,7 @@ func (s *Store) Import(ctx context.Context, path, conversationID string) (domain
 		img = downscale(img)
 		encoded, err = reencode(mime, img)
 	} else {
-		encoded, err = io.ReadAll(file)
+		encoded = raw
 	}
 	if err != nil {
 		return domain.MediaItem{}, err

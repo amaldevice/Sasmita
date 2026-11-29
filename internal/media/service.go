@@ -50,7 +50,7 @@ func (s *Service) ImportPaths(ctx context.Context, conversationID string, paths 
 		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 			return nil, readErr
 		}
-		mime, sniffErr := Sniff(header[:n])
+		_, sniffErr := Sniff(header[:n])
 		if sniffErr != nil {
 			var rejection *Rejection
 			if errors.As(sniffErr, &rejection) && rejection.Code == CodeHEIC {

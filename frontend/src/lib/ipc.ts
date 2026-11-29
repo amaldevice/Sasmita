@@ -713,7 +713,7 @@ export class FakeIPC implements IPC {
   }
 
   /** Drafts each remaining section, committing it before moving to the next. */
-  private draftSections(task: GenerationTask, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+  private async draftSections(task: GenerationTask, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
     const runId = this.newRunId();
     const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
     this.state.snapshots[runId] = snapshot;
