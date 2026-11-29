@@ -181,6 +181,7 @@ type ApprovalDTO struct {
 // Bindings is the typed IPC surface exposed to the frontend.
 type Bindings interface {
 	GenerationCommands
+	ExportCommands
 	CreateConversation(ctx context.Context, projectID, title, modeID string) (ConversationDTO, error)
 	ListConversations(ctx context.Context, projectID, cursor string, limit int) (ConversationPageDTO, error)
 	ListRecentConversations(ctx context.Context, cursor string, limit int) (ConversationPageDTO, error)
