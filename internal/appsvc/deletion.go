@@ -26,5 +26,9 @@ func (s *Service) DeleteConversation(ctx context.Context, id string) error {
 			}
 		}
 	}
+	// A process-local allowance must not outlive the conversation it belongs to.
+	if s.approvals != nil {
+		s.approvals.ClearConversationAllowance(id)
+	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -12,6 +13,15 @@ import (
 // CreateApproval stores the exact request the user is about to authorize. The
 // binding columns are unique so a racing duplicate cannot create two waits.
 func (s *Store) CreateApproval(ctx context.Context, a *domain.Approval) error {
+	if !domain.ValidApprovalStatus(a.Status) {
+		return fmt.Errorf("invalid approval status %q", a.Status)
+	}
+	if a.Decision != "" && !domain.ValidDecision(a.Decision) {
+		return domain.ErrInvalidDecision
+	}
+	if a.Status == domain.ApprovalResolved && !domain.ValidDecision(a.Decision) {
+		return domain.ErrInvalidDecision
+	}
 	var resolved any
 	if a.ResolvedAt != nil {
 		resolved = stamp(*a.ResolvedAt)
@@ -65,27 +75,66 @@ func (s *Store) scanApproval(ctx context.Context, query string, args ...any) (*d
 	return &a, nil
 }
 
+// TransitionApproval is the single write path for approval state. It reads the
+// persisted status inside a transaction and applies the domain guard before
+// updating, so no caller can overwrite a decision by naming a different from
+// state. An empty decision and a nil timestamp leave those columns untouched.
+func (s *Store) TransitionApproval(ctx context.Context, id string, to domain.ApprovalStatus, decision domain.ApprovalDecision, at *time.Time) error {
+	if !domain.ValidApprovalStatus(string(to)) {
+		return domain.ErrIllegalApprovalTransition
+	}
+	if decision != "" && !domain.ValidDecision(string(decision)) {
+		return domain.ErrInvalidDecision
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var current string
+	if err := tx.QueryRowContext(ctx, `SELECT status FROM approvals WHERE id = ?`, id).Scan(&current); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrApprovalNotFound
+		}
+		return err
+	}
+	from := domain.ApprovalStatus(current)
+	if !from.CanTransitionTo(to) {
+		return domain.ErrIllegalApprovalTransition
+	}
+	var resolved any
+	if at != nil {
+		resolved = stamp(*at)
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE approvals SET status = ?,
+		     decision = CASE WHEN ? = '' THEN decision ELSE ? END,
+		     resolved_at = COALESCE(?, resolved_at)
+		 WHERE id = ? AND status = ?`,
+		string(to), string(decision), string(decision), resolved, id, current)
+	if err != nil {
+		return err
+	}
+	if err := changed(res); err != nil {
+		return domain.ErrIllegalApprovalTransition
+	}
+	return tx.Commit()
+}
+
 // ResolveApproval persists a first decision only. A second resolution cannot
 // overwrite it, even if a stale UI still shows the card.
 func (s *Store) ResolveApproval(ctx context.Context, id, status, decision string, at time.Time) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE approvals SET status = ?, decision = ?, resolved_at = ?
-		 WHERE id = ? AND status = ?`, status, decision, stamp(at), id, domain.ApprovalPending)
-	if err != nil {
-		return err
+	if domain.ApprovalStatus(status) != domain.ApprovalStatusResolved {
+		return domain.ErrIllegalApprovalTransition
 	}
-	return changed(res)
+	return s.TransitionApproval(ctx, id, domain.ApprovalStatusResolved, domain.ApprovalDecision(decision), &at)
 }
 
-// SupersedeApproval marks an approval unusable when its request changed.
+// SupersedeApproval marks an approval unusable when its request changed or a
+// process-local allowance has to be re-asked after a restart.
 func (s *Store) SupersedeApproval(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE approvals SET status = ? WHERE id = ? AND status = ?`,
-		domain.ApprovalSuperseded, id, domain.ApprovalPending)
-	if err != nil {
-		return err
-	}
-	return changed(res)
+	return s.TransitionApproval(ctx, id, domain.ApprovalStatusSuperseded, "", nil)
 }
 
 func (s *Store) ListApprovals(ctx context.Context, conversationID string) ([]domain.Approval, error) {

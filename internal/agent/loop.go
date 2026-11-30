@@ -30,8 +30,9 @@ type loopAgent struct {
 	builder        ctxlayout.Builder
 	limitedSupport bool
 	// revisions counts rejected artifact attempts per artifact within this run.
-	// Successful revisions are immutable versions in the artifact Store; a
-	// rejected attempt never overwrites the last valid one.
+	// The cap is deliberately per-run: disk Attempts are append-only history,
+	// not a budget, and a new run starts with a fresh loop. A successful
+	// revision is an immutable version; a rejected one overwrites nothing.
 	revisions map[string]*artifactRevision
 }
 
@@ -148,13 +149,10 @@ func artifactIDFrom(call model.ToolCall) string {
 }
 
 func artifactRevisionKey(call model.ToolCall) string {
-	if call.Name == "create_artifact" {
-		return call.Name // a rejected create has no artifact ID yet
-	}
 	if id := artifactIDFrom(call); id != "" {
-		return call.Name + ":" + id
+		return id // one budget per artifact, shared by edit and rewrite
 	}
-	return call.Name
+	return call.Name // a rejected create has no artifact ID yet
 }
 
 func (l *loopAgent) revisionFor(call model.ToolCall) *artifactRevision {
@@ -291,7 +289,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		// A revision loop that already hit its limit is never reopened by
 		// another model turn. The last valid version stays current.
 		if isArtifactTool(effective.Name) {
-			if rev := l.revisionFor(effective); rev.attempts >= artifacts.MaxReviseAttempts {
+			if rev := l.revisionFor(effective); !artifacts.CanRevise(rev.attempts) {
 				activity := domain.ToolActivity{
 					CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
 					Executed: false, Error: "artifact revision limit reached: " + rev.reason,
@@ -327,7 +325,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 				}
 				activity.Error = fmt.Sprintf("%s (attempt %d of %d)", err.Error(), rev.attempts, artifacts.MaxReviseAttempts)
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-				if rev.attempts >= artifacts.MaxReviseAttempts {
+				if !artifacts.CanRevise(rev.attempts) {
 					emit(domain.AgentSignal{
 						Kind: domain.AgentArtifactRejected,
 						ArtifactRejection: &domain.ArtifactRejectionSignal{

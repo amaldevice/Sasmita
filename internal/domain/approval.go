@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -41,6 +42,53 @@ const (
 	ApprovalDeny              = "deny"
 )
 
+// ApprovalStatus and ApprovalDecision give the persisted string columns an
+// explicit type. The constants above stay untyped so the existing SQLite and
+// DTO call sites keep their string shape; the typed aliases below are the
+// domain's state machine vocabulary.
+type ApprovalStatus string
+
+type ApprovalDecision string
+
+const (
+	ApprovalStatusPending    ApprovalStatus = ApprovalPending
+	ApprovalStatusResolved   ApprovalStatus = ApprovalResolved
+	ApprovalStatusSuperseded ApprovalStatus = ApprovalSuperseded
+
+	ApprovalDecisionAllowOnce         ApprovalDecision = ApprovalAllowOnce
+	ApprovalDecisionAllowConversation ApprovalDecision = ApprovalAllowConversation
+	ApprovalDecisionAlways            ApprovalDecision = ApprovalAlways
+	ApprovalDecisionDeny              ApprovalDecision = ApprovalDeny
+)
+
+var legalApprovalTransitions = map[ApprovalStatus]map[ApprovalStatus]bool{
+	ApprovalStatusPending:    {ApprovalStatusResolved: true, ApprovalStatusSuperseded: true},
+	ApprovalStatusResolved:   {ApprovalStatusSuperseded: true}, // allow_conversation allowance was process-local
+	ApprovalStatusSuperseded: {},
+}
+
+// CanTransitionTo reports whether to is an allowed successor. Only pending may
+// be answered; the single edge out of resolved retires a process-local
+// allow_conversation decision on a resumed run. Superseded is terminal.
+func (s ApprovalStatus) CanTransitionTo(to ApprovalStatus) bool {
+	return legalApprovalTransitions[s][to]
+}
+
+func ValidApprovalStatus(s string) bool {
+	return ApprovalStatus(s) == ApprovalStatusPending ||
+		ApprovalStatus(s) == ApprovalStatusResolved ||
+		ApprovalStatus(s) == ApprovalStatusSuperseded
+}
+
+func ValidDecision(s string) bool {
+	switch s {
+	case ApprovalAllowOnce, ApprovalAllowConversation, ApprovalAlways, ApprovalDeny:
+		return true
+	default:
+		return false
+	}
+}
+
 // PolicyGrant is the project-local result of "always allow in this project".
 // A different policy snapshot invalidates it.
 type PolicyGrant struct {
@@ -57,4 +105,8 @@ var (
 	ErrApprovalResolved = errors.New("approval already resolved")
 	ErrApprovalStale    = errors.New("approval no longer matches the request")
 	ErrInvalidDecision  = errors.New("invalid approval decision")
+
+	// ErrIllegalApprovalTransition wraps ErrIllegalTransition so callers can
+	// handle every guarded overwrite uniformly while still naming the machine.
+	ErrIllegalApprovalTransition = fmt.Errorf("illegal approval transition: %w", ErrIllegalTransition)
 )
