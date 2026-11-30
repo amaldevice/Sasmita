@@ -31,6 +31,7 @@ Read **every** result with the `/statechart` skill by name. It shows each broken
 - `CompletedAllFinished` — a `completed` task has every section in `done` or `approved`.
 - `NoActiveRunWhenSettled` — a `paused`, `completed`, `cancelled`, or `failed` task never has a live `running` drafter.
 - `CancelledHasNoDraftingSection` — a `cancelled` task leaves no section stuck in `drafting`.
+- `NoDraftingSectionWithoutRun` — an in-flight section only exists while a live run can finish it.
 - `NoDeadlock` — every non-terminal state can progress or terminate cleanly.
 
 ## Telling a real bug from a modeling error
@@ -39,11 +40,12 @@ Read each step of the reported path in the code's own words, then open the match
 
 - "user approves outline" → `Service.ApproveOutline`
 - "drafter starts section" / "drafter commits section" / "all sections finished" → `Service.executeGeneration`
-- "user pauses generation" → `Service.PauseGeneration` and `resetDraftingSection`
-- "user cancels generation" → `Service.CancelGeneration`
-- "user resumes generation" → `Service.ResumeGeneration` and `beginGenerationRun`
+- "user pauses generation" → `Service.PauseGeneration` and `Store.SettleGenerationTask`
+- "user cancels generation" → `Service.CancelGeneration` and `Store.SettleGenerationTask`
+- "user resumes generation" → `Service.ResumeGeneration`, `Store.ResumeGenerationRun` and `beginGenerationRun`
 - "app restarts and recovers stale run" → `Service.RecoverStaleRuns`
 - "abandoned goroutine sees interrupted status" → `executeGeneration` checking `live.Status != domain.RunRunning`
+- "abandoned goroutine sees settled task" → `executeGeneration` checking the reloaded task status and current run ID
 - "writer approves section" / "writer revises section" → `ApproveSection`, `RegenerateSection`, `RewriteSelection`, `ContinueSection`
 
 If a step in the path cannot happen in the code, fix the model or config. If every step can happen, it is a bug in the product code: report it, do not weaken the property.
@@ -52,6 +54,7 @@ If a step in the path cannot happen in the code, fix the model or config. If eve
 
 - Bounded to 2 sections (`Sections = {1, 2}`) to keep the state graph small and readable.
 - Models section states (`queued`, `drafting`, `done`, `approved`), task statuses, `OutlineApproved`, and one stale goroutine slot (`stale_goroutine`).
+- Task and section transitions follow the explicit `legalTransitions` tables in `internal/domain/generation.go`, guarded at the repository boundary. Pause/cancel/fail/recovery settle status and section resets in one durable write; resume requires an approved outline and persists its reset.
 - Not modeled: token budget exhaustion (`BudgetTokens`), `continuitySummary` text, SQLite transaction errors, or individual artifact version numbers.
 
 ## Evidence that this check can fail
@@ -62,21 +65,21 @@ On scratch variants of the model (never committed):
 |---|---|
 | `CompleteTask` fires without checking all sections are `done` or `approved` | `CompletedAllFinished` |
 | Faithful model of current `PauseGeneration` + `ResumeGeneration` (no `OutlineApproved` check) | `DraftingNeedsApprovedOutline` |
-| Faithful model of current `CancelGeneration` (no `resetDraftingSection`) | `CancelledHasNoDraftingSection` |
+| Faithful model of pre-#122 `CancelGeneration` (no section reset) | `CancelledHasNoDraftingSection` |
+| Pre-#122 `ResumeGeneration` allowed pausing `awaiting_outline` then resuming without approval | `DraftingNeedsApprovedOutline` |
 
 ## Coverage record
 
-Confirmed against commit `81f9475`:
+Updated for ticket #122 (transition tables + guarded atomic repository writes):
 
-- `internal/domain/generation.go` — `GenerationStatus`, `SectionState`, `GenerationTask`, `ReportSection`
-- `internal/appsvc/generation.go` — `ApproveOutline`, `ResumeGeneration`, `PauseGeneration`, `CancelGeneration`, `beginGenerationRun`, `executeGeneration`, `failGeneration`, `resetDraftingSection`
+- `internal/domain/generation.go` — `GenerationStatus`, `SectionState`, their `legalTransitions` maps and `CanTransitionTo`, `GenerationTask`, `ReportSection`
+- `internal/appsvc/generation.go` — `ApproveOutline`, `ResumeGeneration`, `PauseGeneration`, `CancelGeneration`, `beginGenerationRun`, `executeGeneration`, `failGeneration`, `emitResetSections`
 - `internal/appsvc/generation_edit.go` — `editableSection`, `ApproveSection`, `RegenerateSection`, `RewriteSelection`, `ContinueSection`
 - `internal/appsvc/run.go` — `RecoverStaleRuns`
-- `internal/persistence/repositories/generation.go` — `UpdateGenerationSection`, `UpdateGenerationTask`
+- `internal/persistence/repositories/generation.go` — `UpdateGenerationSection`, `UpdateGenerationTask`, `UpdateGenerationStatus`, `ApproveGenerationOutline`, `SettleGenerationTask`, `ResumeGenerationRun`, `CompleteGenerationTask`
 
-Move `81f9475` forward **only** after confirming the model describes the updated code. Use `/maintain-formal-verification-skill` if changes landed without running this check.
+Move this record forward **only** after confirming the model describes the updated code. Use `/maintain-formal-verification-skill` if changes landed without running this check.
 
-## Product findings on current code (at `81f9475`)
+## Product findings on current code
 
-1. **`DraftingNeedsApprovedOutline` fails** (2 steps): `awaiting_outline` → `PauseGeneration` (allowed on `awaiting_outline`) → `ResumeGeneration` (only checks `task.Status`, not `task.OutlineApproved`) moves the task into `drafting` with `OutlineApproved == false`.
-2. **`CancelledHasNoDraftingSection` fails** (3 steps): `ApproveOutline` → `executeGeneration` sets section `drafting` → `CancelGeneration` sets `GenerationCancelled` without calling `resetDraftingSection`.
+Ticket #122 closed both baseline findings: cancellation and failure go through the same durable section-reset boundary as pause/recovery, and resume rejects a task without an approved outline while persisting the reset. The named invariants are expected to hold; the orchestrator runs the model after merge.

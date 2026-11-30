@@ -22,9 +22,8 @@ type Service struct {
 	dispatcher *Dispatcher
 	base       []model.ToolDefinition
 
-	mu         sync.RWMutex
-	discovered map[string]map[string]bool
-	promoted   map[string]map[string]bool
+	mu     sync.RWMutex
+	stages map[string]map[string]Stage // conversation -> tool -> stage
 }
 
 // New registers the meta-tools, then freezes the native definition list that
@@ -34,8 +33,7 @@ func New(registry *tools.Registry, cfg DispatcherConfig) *Service {
 	s := &Service{
 		registry:   registry,
 		dispatcher: NewDispatcher(registry, cfg),
-		discovered: make(map[string]map[string]bool),
-		promoted:   make(map[string]map[string]bool),
+		stages:     make(map[string]map[string]Stage),
 	}
 	registry.Register(&findToolsTool{service: s})
 	registry.Register(&callToolTool{service: s})
@@ -48,9 +46,11 @@ func New(registry *tools.Registry, cfg DispatcherConfig) *Service {
 // compaction of this conversation. It is identical on every turn until then.
 func (s *Service) Definitions(conversationID string) []model.ToolDefinition {
 	s.mu.RLock()
-	promoted := make([]string, 0, len(s.promoted[conversationID]))
-	for name := range s.promoted[conversationID] {
-		promoted = append(promoted, name)
+	promoted := make([]string, 0, len(s.stages[conversationID]))
+	for name, stage := range s.stages[conversationID] {
+		if stage == StagePromoted {
+			promoted = append(promoted, name)
+		}
 	}
 	s.mu.RUnlock()
 	sort.Strings(promoted)
@@ -77,35 +77,67 @@ func (s *Service) Definitions(conversationID string) []model.ToolDefinition {
 	return out
 }
 
-// Note records a tool used through call_tool so compaction can promote it.
+// Note records a tool used through call_tool. It keeps the older caller shape
+// on the same guarded path as Discover.
 func (s *Service) Note(conversationID, name string) {
-	if conversationID == "" || name == "" {
-		return
+	s.Discover(conversationID, name, false)
+}
+
+// StageOf reports a tool's stage for one conversation. A tool never used stays
+// indexed, including before the conversation has any recorded state.
+func (s *Service) StageOf(conversationID, name string) Stage {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if stage, ok := s.stages[conversationID][name]; ok {
+		return stage
 	}
+	return StageIndexed
+}
+
+// Discover advances a tool from index to discovered. A limited-support run has
+// no meta-tools, so its fallback gate refuses the transition outright (S3).
+func (s *Service) Discover(conversationID, name string, limitedSupport bool) bool {
+	if limitedSupport || conversationID == "" || name == "" {
+		return false
+	}
+	return s.advance(conversationID, name, StageDiscovered)
+}
+
+// advance applies a stage transition only when the guard allows it. An
+// already-promoted tool stays promoted; an indexed tool cannot be promoted
+// without first being discovered.
+func (s *Service) advance(conversationID, name string, to Stage) bool {
 	s.mu.Lock()
-	if s.discovered[conversationID] == nil {
-		s.discovered[conversationID] = make(map[string]bool)
+	defer s.mu.Unlock()
+	from := StageIndexed
+	if stage, ok := s.stages[conversationID][name]; ok {
+		from = stage
 	}
-	s.discovered[conversationID][name] = true
-	s.mu.Unlock()
+	if !from.CanTransitionTo(to) {
+		return false
+	}
+	if s.stages[conversationID] == nil {
+		s.stages[conversationID] = make(map[string]Stage)
+	}
+	s.stages[conversationID][name] = to
+	return true
 }
 
 // Promote is called only at compaction, the one allowed prefix reset point.
+// It moves discovered tools to promoted and leaves indexed tools untouched.
 func (s *Service) Promote(conversationID string) []string {
-	s.mu.Lock()
-	names := make([]string, 0, len(s.discovered[conversationID]))
-	for name := range s.discovered[conversationID] {
-		names = append(names, name)
+	s.mu.RLock()
+	names := make([]string, 0, len(s.stages[conversationID]))
+	for name, stage := range s.stages[conversationID] {
+		if stage == StageDiscovered {
+			names = append(names, name)
+		}
 	}
+	s.mu.RUnlock()
 	sort.Strings(names)
-	if s.promoted[conversationID] == nil {
-		s.promoted[conversationID] = make(map[string]bool)
-	}
 	for _, name := range names {
-		s.promoted[conversationID][name] = true
+		s.advance(conversationID, name, StagePromoted)
 	}
-	delete(s.discovered, conversationID)
-	s.mu.Unlock()
 	return names
 }
 
