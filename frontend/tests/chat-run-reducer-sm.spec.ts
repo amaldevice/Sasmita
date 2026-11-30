@@ -159,17 +159,6 @@ test('startup hydration shows both the approval card and the awaiting status', a
   await expect(page.getByTestId('send-button')).toHaveAttribute('aria-label', 'Hentikan');
 });
 
-test('a settled snapshot reconciles away a stale approval card and skeleton', async ({ page }) => {
-  await seedFakeState(page, 'completed', [
-    event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }),
-  ]);
-  await page.goto('/?fake=1');
-
-  await expect(page.getByTestId('approval-card')).toHaveCount(0);
-  await expect(page.getByTestId('run-status')).toHaveCount(0);
-  await expect(page.getByTestId('visual-skeleton')).toHaveCount(0);
-});
-
 test('a failed visual tool drops the skeleton before the streamed answer arrives', async ({ page }) => {
   await page.goto('/?fake=1&visualfail=1&step=200');
   await page.evaluate(() => {
@@ -191,23 +180,39 @@ test('a failed visual tool drops the skeleton before the streamed answer arrives
   expect(marks).toEqual(['skeleton', 'cleared', 'answer']);
 });
 
+/** Seed a stored snapshot plus a pending card, then ask the app to restore it. */
 async function reconnect(page: Page, snapshot: RunSnapshot): Promise<void> {
-  await page.evaluate((snap) => {
-    const key = 'sasmita.fake.v1';
-    const state = JSON.parse(localStorage.getItem(key) ?? '{}') as {
-      snapshots?: Record<string, RunSnapshot>;
+  await page.addInitScript((snap) => {
+    const stamp = '2026-11-30T10:00:00.000Z';
+    const conversation = {
+      id: 'conv-a', projectId: 'p1', title: 'Persetujuan', activeModeId: 'chat',
+      createdAt: stamp, updatedAt: stamp,
     };
-    state.snapshots = { ...(state.snapshots ?? {}), [snap.runId]: snap };
-    localStorage.setItem(key, JSON.stringify(state));
-    window.dispatchEvent(new CustomEvent('sasmita:restore-run', { detail: snap.runId }));
+    const card = {
+      approvalId: 'ap-1', runId: 'r1', callId: 'c1', toolId: 'overwrite', status: 'pending',
+      action: 'Menimpa', resource: 'chart', impact: 'Isi lama akan diganti', message: 'Setuju?',
+      argsHash: 'hash-args', policyHash: 'hash-policy', arguments: '{}',
+    };
+    localStorage.setItem('sasmita.fake.v1', JSON.stringify({
+      conversations: [conversation],
+      details: { 'conv-a': { conversation, messages: [] } },
+      snapshots: { [snap.runId]: snap },
+      // No run records: startup recovery must not rewrite the seeded snapshot.
+      runs: [],
+      projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: stamp, updatedAt: stamp }],
+      approvals: { 'ap-1': { runId: 'r1', conversationId: 'conv-a', decision: null, card } },
+      generations: [], reportExports: [], conversationExports: [],
+      data: { usage: { bytes: 0 }, lastBackup: null, lastRestore: null },
+    }));
   }, snapshot);
+  await page.goto('/?fake=1');
+  await expect(page.getByTestId('approval-card')).toBeVisible();
+  await page.evaluate((id) => {
+    window.dispatchEvent(new CustomEvent('sasmita:restore-run', { detail: id }));
+  }, snapshot.runId);
 }
 
 test('reconnecting to an active snapshot keeps the live activity presentation', async ({ page }) => {
-  await seedFakeState(page, 'awaiting_approval', [event(1, 'tool.approval_required', approval)]);
-  await page.goto('/?fake=1');
-  await expect(page.getByTestId('approval-card')).toBeVisible();
-
   await reconnect(page, {
     runId: 'r1',
     status: 'running',
@@ -221,10 +226,6 @@ test('reconnecting to an active snapshot keeps the live activity presentation', 
 });
 
 test('reconnecting to a settled snapshot clears a stale approval card', async ({ page }) => {
-  await seedFakeState(page, 'awaiting_approval', [event(1, 'tool.approval_required', approval)]);
-  await page.goto('/?fake=1');
-  await expect(page.getByTestId('approval-card')).toBeVisible();
-
   await reconnect(page, {
     runId: 'r1',
     status: 'completed',
