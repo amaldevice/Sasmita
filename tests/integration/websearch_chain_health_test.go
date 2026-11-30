@@ -87,8 +87,12 @@ func TestChainHealthCooldownExpiryThroughService(t *testing.T) {
 	service.SetProviderFactory(func(id, _ string) websearch.Provider {
 		switch id {
 		case "tinysearch":
-			return fakeSearchProvider{id: id, needsKey: true, calls: &tinyCalls,
-				err: &websearch.ProviderError{Kind: websearch.ErrorTransient, Status: 503}}
+			return fakeSearchProvider{id: id, needsKey: true, calls: &tinyCalls, search: func() ([]websearch.Result, error) {
+				if tinyCalls == 1 {
+					return nil, &websearch.ProviderError{Kind: websearch.ErrorTransient, Status: 503}
+				}
+				return []websearch.Result{{Title: "tiny", URL: "https://example.com/tiny"}}, nil
+			}}
 		case "searxng":
 			return fakeSearchProvider{id: id, calls: &searxCalls,
 				results: []websearch.Result{{Title: "local", URL: "https://example.com/local"}}}
@@ -130,6 +134,29 @@ func TestChainHealthAllowanceFollowsIdentityNotHealth(t *testing.T) {
 	})
 	if err := service.Refresh(ctx); err != nil {
 		t.Fatal(err)
+	}
+
+	// Approvals reference runs and conversations by FK; seed the parents for
+	// both the resolved approval and the later re-authorization attempt.
+	seedAt := time.Now().UTC()
+	if err := store.CreateProject(ctx, &domain.Project{
+		ID: "proj-health", Name: "Health", CreatedAt: seedAt, UpdatedAt: seedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateConversation(ctx, &domain.Conversation{
+		ID: "conv-health", ProjectID: "proj-health", Title: "health", ActiveModeID: "chat",
+		CreatedAt: seedAt, UpdatedAt: seedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"run", "run-2"} {
+		if err := store.CreateRun(ctx, &domain.Run{
+			ID: id, ConversationID: "conv-health", Status: domain.RunQueued,
+			ModelRef: "m", ModeID: "chat", StartedAt: seedAt,
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	engine := policy.New()

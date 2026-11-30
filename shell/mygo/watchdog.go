@@ -79,14 +79,24 @@ func startWatchdog(ctx context.Context, page *mygo.Page, app *appsvc.Service, li
 		watchdog.Config{Timeout: watchdog.DefaultTimeout},
 	)
 	go func() {
-		report, err := detector.Watch(ctx)
-		if err != nil {
-			return
-		}
-		if report.Kind == watchdog.FrozeView {
-			log.Printf("watchdog: %s froze the view; page reloaded", report.ArtifactID)
-		} else {
-			log.Printf("watchdog: main thread unresponsive (%s)", report.Kind)
+		for ctx.Err() == nil {
+			report, err := detector.Watch(ctx)
+			if err != nil {
+				return
+			}
+			if report.Kind == watchdog.FrozeView {
+				log.Printf("watchdog: %s froze the view; page reloaded", report.ArtifactID)
+			} else {
+				log.Printf("watchdog: main thread unresponsive (%s)", report.Kind)
+			}
+			// A reload destroys the live iframes. Re-arm after it settles so a
+			// later hang from a different artifact is still detected.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(watchdog.DefaultTimeout):
+			}
+			detector.Reset()
 		}
 	}()
 }

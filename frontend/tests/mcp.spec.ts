@@ -27,6 +27,9 @@ test('MCP servers lifecycle in Settings', async ({ page }) => {
   await expect(page.getByTestId('mcp-status')).toHaveAttribute('data-status', 'enabled');
 
   await page.getByTestId('select-mcp-server-bad').click();
+  // The fixture starts disabled; enable it first so a failed Test legitimately
+  // yields error status (a disabled server never reports error).
+  await page.getByTestId('mcp-enable').click();
   await page.getByTestId('mcp-test').click();
   await expect(page.getByTestId('mcp-test-result')).toContainText('Could not start');
   await expect(page.getByTestId('mcp-status')).toHaveAttribute('data-status', 'error');
