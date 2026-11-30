@@ -14,6 +14,7 @@
   let results = $state<Record<string, ConnectionResult | null>>({});
   let error = $state('');
   let searxngUrl = $state('http://127.0.0.1:8888');
+  let searxngDetected = $state(false);
 
   const copy = {
     id: {
@@ -42,6 +43,9 @@
       detectedLocal: 'Terdeteksi di 127.0.0.1:8888',
       exaWarning: 'Query dikirim ke endpoint publik Exa. Tanpa akun, 150 call/hari, wajib IPv4. Jangan kirim data sensitif.',
       close: 'Tutup',
+      up: 'Naikkan', down: 'Turunkan', useEnv: 'Pakai key dari env',
+      modeRiset: 'Mode Riset', modeNote: 'Enam pencarian per run, diatur oleh Mode Riset (bukan toggle).',
+      notDetected: 'Tidak terdeteksi di port lokal.',
     },
     en: {
       title: 'Web search',
@@ -69,6 +73,9 @@
       detectedLocal: 'Detected at 127.0.0.1:8888',
       exaWarning: 'Queries go to Exa’s public endpoint. No account, 150 calls/day, IPv4 only. Do not send sensitive data.',
       close: 'Close',
+      up: 'Up', down: 'Down', useEnv: 'Use key from env',
+      modeRiset: 'Mode Riset', modeNote: 'Six searches per run, controlled by Mode Riset (no toggle).',
+      notDetected: 'Not detected on the local port.',
     },
   };
   const t = $derived(copy[lang]);
@@ -81,7 +88,10 @@
     if (searxng?.baseUrl) searxngUrl = searxng.baseUrl;
   }
 
-  onMount(() => void reload());
+  onMount(() => {
+    void reload();
+    void ipc.detectSearxng().then((found) => (searxngDetected = found));
+  });
 
   async function toggleMaster(event: Event) {
     const enabled = (event.currentTarget as HTMLInputElement).checked;
@@ -111,6 +121,11 @@
 
   async function test(id: string) {
     results = { ...results, [id]: await ipc.test(id) };
+  }
+
+  async function adoptEnv(id: string) {
+    await ipc.adoptEnv(id);
+    await reload();
   }
 
   async function saveSearxng() {
@@ -150,14 +165,19 @@
           <td class="num">{row.position + 1}</td>
           <td><strong>{row.id}</strong></td>
           <td><span class="chip" class:local={row.egress === 'local'}>{row.egress === 'local' ? t.local : t.remote}</span>{#if row.id === 'exa-mcp'}<span class="chip warn">{t.shared}</span>{/if}</td>
-          <td class="muted">{row.keyless ? t.noKey : row.hasKey ? t.ready : row.detectedEnv ? t.detected : t.missing}</td>
+          <td class="muted">
+            {row.keyless ? t.noKey : row.hasKey ? t.ready : row.detectedEnv ? t.detected : t.missing}
+            {#if row.detectedEnv && !row.hasKey}
+              <button data-testid={`websearch-adopt-${row.id}`} onclick={() => void adoptEnv(row.id)}>{t.useEnv}</button>
+            {/if}
+          </td>
           <td>
             <span class="dot" class:on={row.enabled}></span>{row.enabled ? t.ready : t.off}
             {#if results[row.id]}<span class="result" class:bad={!results[row.id]?.ok}>{results[row.id]?.message}</span>{/if}
           </td>
           <td>
-            <button data-testid={`websearch-up-${row.id}`} disabled={index === 0} onclick={() => void move(row.id, -1)}>↑</button>
-            <button data-testid={`websearch-down-${row.id}`} disabled={index === providers.length - 1} onclick={() => void move(row.id, 1)}>↓</button>
+            <button data-testid={`websearch-up-${row.id}`} disabled={index === 0} onclick={() => void move(row.id, -1)}>{t.up}</button>
+            <button data-testid={`websearch-down-${row.id}`} disabled={index === providers.length - 1} onclick={() => void move(row.id, 1)}>{t.down}</button>
             <button data-testid={`websearch-test-${row.id}`} onclick={() => void test(row.id)}>{t.test}</button>
             <label class="switch small">
               <input type="checkbox" data-testid={`websearch-toggle-${row.id}`} checked={row.enabled} onchange={(e) => void toggleProvider(row.id, e.currentTarget.checked)} />
@@ -169,6 +189,7 @@
     </tbody>
   </table>
 
+  <div class="mode-row"><span class="mode-chip">{t.modeRiset} · 6</span><span>{t.modeNote}</span></div>
   <h3>{t.keyless}</h3>
   <p class="hint">{t.keylessHint}</p>
   <div class="keyless">
@@ -179,7 +200,7 @@
         <input data-testid="websearch-searxng-url" bind:value={searxngUrl} onchange={() => void saveSearxng()} />
         <button data-testid="websearch-searxng-test" onclick={() => void test('searxng')}>{t.test}</button>
       </div>
-      <p class="hint">{t.detectedLocal}</p>
+      <p class="hint">{searxngDetected ? t.detectedLocal : t.notDetected}</p>
       {#if results['searxng']}<p class="result" class:bad={!results['searxng']?.ok}>{results['searxng']?.message}</p>{/if}
     </article>
     <article class="tile warn">
@@ -200,8 +221,8 @@
 <style>
   .websearch { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
   header { display: flex; align-items: baseline; justify-content: space-between; }
-  h2 { font-size: 20px; font-weight: 600; margin: 0; }
-  h3 { margin: 18px 0 4px; color: var(--mute); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+  h2 { font: 400 20px/1.1 var(--serif); margin: 0; }
+  h3 { margin: 18px 0 4px; color: var(--mute); font-size: 13px; font-weight: 600; }
   .head-actions { display: flex; gap: 6px; }
   button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; }
   button:hover:not(:disabled) { background: var(--raise); }
@@ -231,6 +252,8 @@
   .switch input:checked + span { background: var(--violet); }
   .switch input:checked + span::after { transform: translateX(16px); }
   .switch.small input:checked + span::after { transform: translateX(12px); }
+  .mode-row { display: flex; align-items: center; gap: 12px; margin-top: 18px; color: var(--mute); font-size: 12px; }
+  .mode-chip { border: 1px solid rgba(179,155,255,.45); color: var(--accent); border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
   .keyless { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .tile { padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
   .tile.warn { border-color: rgba(246, 193, 119, .35); }

@@ -49,7 +49,7 @@ func TestChainFallbackAndDedupe(t *testing.T) {
 	if results[0].Provider != "tavily" || results[0].Excerpt != "first" {
 		t.Fatalf("first result = %+v", results[0])
 	}
-	if results[1].URL != "https://example.com/b?x=1" || results[1].Published != "2026-11-29" {
+	if results[1].URL != "https://example.com/b?x=1#frag" || results[1].Published != "2026-11-29" {
 		t.Fatalf("second result = %+v", results[1])
 	}
 	if len(calls) != 2 || calls[0] != "tinysearch" || calls[1] != "tavily" {

@@ -12,6 +12,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/genui"
 	"github.com/amaldevice/sasmita/internal/model"
+	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/tools"
 )
 
@@ -71,10 +72,8 @@ func envelope() domain.Envelope { return domain.Envelope{Version: domain.RunEven
 // maxTurnsForMode gives Mode Riset room for deep research without changing the
 // engine default for other Modes.
 func maxTurnsForMode(mode string) int {
-	if mode == "riset" {
-		return 10
-	}
-	return 4
+	_, _, turns := modes.WebSearchBudget(mode)
+	return turns
 }
 
 // StartRun persists the run record and user message first, then returns a

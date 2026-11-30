@@ -3,6 +3,7 @@ import type { Approval, SearchSource } from './types';
 import { usageFromEvent, type UsageData } from './usage';
 import type { RunEvent, RunSnapshot, ToolStep, UIBlock } from './types';
 import { parseUIBlock } from './uiblocks';
+import { sourcesFromOutput } from './websearch';
 
 /**
  * Reduces the versioned RunEvent stream into the answer shown in the chat.
@@ -21,6 +22,8 @@ export class ChatRun {
   steps = $state<ToolStep[]>([]);
   sources = $state<SearchSource[]>([]);
   webSearchUnavailable = $state(false);
+  providerFromSearch = $state('');
+  resultCountFromSearch = $state(0);
   approval = $state<Approval | null>(null);
   blocks = $state<UIBlock[]>([]);
   /** A visual tool was proposed but its visual has not arrived yet. */
@@ -132,23 +135,17 @@ export class ChatRun {
           this.visualPending = false;
         }
         if (payload.artifactRef) this.artifactRef = payload.artifactRef;
-        if (event.type === 'tool.executed' && payload.name === 'websearch' && typeof payload.output === 'string') {
+        if (event.type === 'tool.executed' && payload.name === 'websearch') {
+          const { sources, unavailable } = sourcesFromOutput(payload.output);
+          if (unavailable) this.webSearchUnavailable = true;
+          else this.sources = sources;
           try {
-            const out = JSON.parse(payload.output);
-            if (out.error || !Array.isArray(out.results) || out.results.length === 0) {
-              this.webSearchUnavailable = true;
-            } else {
-              this.sources = out.results.map((result: any, index: number) => ({
-                n: index + 1,
-                title: result.title ?? '',
-                url: result.url ?? '',
-                excerpt: result.excerpt,
-                published: result.published,
-                provider: result.provider,
-              }));
-            }
+            const out = JSON.parse(typeof payload.output === 'string' ? payload.output : '{}');
+            this.providerFromSearch = out.provider ?? '';
+            this.resultCountFromSearch = Array.isArray(out.results) ? out.results.length : 0;
           } catch {
-            this.webSearchUnavailable = true;
+            this.providerFromSearch = '';
+            this.resultCountFromSearch = 0;
           }
         }
         const phase = event.type.slice('tool.'.length) as ToolStep['phase'];
@@ -159,6 +156,9 @@ export class ChatRun {
             name: payload.name ?? '',
             phase,
             risk: payload.risk,
+            provider: payload.name === 'websearch' ? this.providerFromSearch : undefined,
+            resultCount: payload.name === 'websearch' ? this.resultCountFromSearch : undefined,
+            egress: (payload as { egress?: string }).egress,
             input:
               typeof payload.input === 'string'
                 ? payload.input

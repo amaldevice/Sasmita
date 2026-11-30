@@ -5,12 +5,46 @@ package websearch
 import (
 	"context"
 	"errors"
+	"net"
 	"net/url"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 )
+
+// SearchTimeout bounds a whole chain search; individual adapters still use an
+// 8s client timeout but never extend the run past this deadline.
+const SearchTimeout = 20 * time.Second
+
+// EnvFor names the well-known environment variable for a provider id. It is
+// used for detection only, never as an implicit credential source.
+func EnvFor(id string) string {
+	return map[string]string{
+		"tinysearch": "TINYFISH_API_KEY", "tavily": "TAVILY_API_KEY",
+		"exa": "EXA_API_KEY", "parallel": "PARALLEL_API_KEY", "firecrawl": "FIRECRAWL_API_KEY",
+	}[id]
+}
+
+// ValidateBaseURL accepts HTTPS remotes and HTTP loopback only. Credentials,
+// query strings and fragments are refused; private non-loopback IPs are too.
+func ValidateBaseURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	host := u.Hostname()
+	switch u.Scheme {
+	case "http":
+		return host == "localhost" || host == "127.0.0.1" || host == "::1"
+	case "https":
+		if ip := net.ParseIP(host); ip != nil && ip.IsPrivate() {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
+}
 
 // ErrorKind is the typed failure taxonomy shared by adapters and the tool.
 type ErrorKind string
@@ -114,26 +148,10 @@ func New(order []Provider, keys map[string]string, enabled map[string]bool) *Cha
 // SetNow is used by tests to make cooldowns deterministic.
 func (c *Chain) SetNow(now func() time.Time) { c.now = now }
 
-// Reset clears cooldown/disable state, for example after a key change or a
-// provider-chain edit.
-func (c *Chain) Reset(id string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.cooldown, id)
-	delete(c.disabled, id)
-}
-
-// Providers returns ids in chain order, for Settings and diagnostics.
-func (c *Chain) Providers() []string {
-	out := make([]string, 0, len(c.order))
-	for _, p := range c.order {
-		out = append(out, p.ID())
-	}
-	return out
-}
-
 // Search returns the id of the provider that answered and normalized results.
 func (c *Chain) Search(ctx context.Context, q Query) (string, []Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, SearchTimeout)
+	defer cancel()
 	now := c.now
 	if now == nil {
 		now = time.Now
@@ -199,6 +217,8 @@ func (c *Chain) applyCooldown(id string, err error, now time.Time) {
 			}
 		}
 		c.cooldown[id] = now.Add(d)
+	case ErrorConfig:
+		c.disabled[id] = true
 	case ErrorTransient, ErrorNetwork:
 		c.cooldown[id] = now.Add(30 * time.Second)
 	}
@@ -246,7 +266,7 @@ func normalize(raw []Result, provider string, limit int) []Result {
 			continue
 		}
 		seen[key] = true
-		item.URL = key
+		item.URL = strings.TrimSpace(item.URL)
 		item.Provider = provider
 		if item.Title = strings.TrimSpace(item.Title); item.Title == "" {
 			if u, err := url.Parse(item.URL); err == nil {
@@ -291,14 +311,4 @@ func statusKind(status int) ErrorKind {
 	default:
 		return ErrorInvalidResponse
 	}
-}
-
-// SortedKinds is exported for diagnostics output in deterministic order.
-func SortedKinds() []string {
-	out := make([]string, 0, len(kindRank))
-	for k := range kindRank {
-		out = append(out, string(k))
-	}
-	sort.Strings(out)
-	return out
 }

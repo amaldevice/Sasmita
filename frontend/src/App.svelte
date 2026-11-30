@@ -48,6 +48,7 @@
   import { theme } from './lib/theme.svelte';
   import { recordUsageEvent } from './lib/usage';
   import { usageSettings } from './lib/usage-settings.svelte';
+  import { sourcesFromOutput } from './lib/websearch';
   import Usage from './lib/Usage.svelte';
   import VideoBubble from './lib/VideoBubble.svelte';
   import type {
@@ -370,28 +371,15 @@
 
   function recordWebSearchOutput(runId: string, payload: unknown): void {
     const step = payload as { name?: string; output?: string };
-    if (step?.name !== 'websearch' || typeof step.output !== 'string') return;
-    try {
-      const out = JSON.parse(step.output);
-      if (out.error || !Array.isArray(out.results) || out.results.length === 0) {
-        unavailableByRun = { ...unavailableByRun, [runId]: true };
-      } else {
-        sourcesByRun = {
-          ...sourcesByRun,
-          [runId]: out.results.map((result: any, index: number) => ({
-            n: index + 1,
-            title: result.title ?? '',
-            url: result.url ?? '',
-            excerpt: result.excerpt,
-            published: result.published,
-            provider: result.provider,
-          })),
-        };
-      }
-    } catch {
+    if (step?.name !== 'websearch') return;
+    const { sources, unavailable } = sourcesFromOutput(step.output);
+    if (unavailable) {
       unavailableByRun = { ...unavailableByRun, [runId]: true };
+    } else {
+      sourcesByRun = { ...sourcesByRun, [runId]: sources };
     }
   }
+
 
   async function hydrateSources(): Promise<void> {
     if (!ipc || !detail) return;

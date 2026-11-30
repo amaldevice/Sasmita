@@ -264,6 +264,9 @@ export interface ToolStep {
   output?: string;
   summary?: string;
   artifactRef?: string;
+  egress?: string;
+  provider?: string;
+  resultCount?: number;
   at: string;
 }
 
@@ -284,7 +287,7 @@ export interface Approval {
   policyHash: string;
 }
 
-export type ApprovalDecision = 'allow_once' | 'always' | 'deny';
+export type ApprovalDecision = 'allow_once' | 'allow_conversation' | 'always' | 'deny';
 
 /** Sidebar signal for runs that need attention outside the open chat. */
 export type SidebarBadge = 'waiting' | 'finished';

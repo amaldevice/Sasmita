@@ -220,6 +220,8 @@ type Bindings interface {
 	UpdateWebSearchProvider(ctx context.Context, id string, req UpdateWebSearchProviderRequestDTO) (WebSearchProviderDTO, error)
 	SetWebSearchEnabled(ctx context.Context, enabled bool) error
 	TestWebSearchProvider(ctx context.Context, id string) (ConnectionResultDTO, error)
+	AdoptWebSearchEnv(ctx context.Context, id string) (WebSearchProviderDTO, error)
+	DetectSearXNG(ctx context.Context) (bool, error)
 	ListExamplePrompts(ctx context.Context) []ExamplePromptDTO
 	DetectLocalEndpoints(ctx context.Context) ([]LocalEndpointDTO, error)
 	GetUsageReport(ctx context.Context) (UsageReportDTO, error)

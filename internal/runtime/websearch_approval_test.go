@@ -33,7 +33,7 @@ func TestWebSearchConversationAllowance(t *testing.T) {
 		t.Fatal(err)
 	}
 	coordinator := runtime.NewApprovalCoordinator(store, engine)
-	if err := coordinator.Resolve(ctx, "apr-web", domain.ApprovalAllowOnce, args); err != nil {
+	if err := coordinator.Resolve(ctx, "apr-web", domain.ApprovalAllowConversation, args); err != nil {
 		t.Fatal(err)
 	}
 	result, err := coordinator.Authorize(ctx, runtime.ApprovalRequest{

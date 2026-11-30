@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/model"
+	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/websearch"
 )
 
@@ -43,10 +44,7 @@ func newWebSearchBudget() *webSearchBudget {
 func (b *webSearchBudget) allow(runID, mode string, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	limit, window := 2, 30*time.Second
-	if mode == "riset" {
-		limit, window = 6, 90*time.Second
-	}
+	limit, window, _ := modes.WebSearchBudget(mode)
 	entry := b.runs[runID]
 	if entry == nil || now.Sub(entry.start) > window {
 		entry = &webSearchRunBudget{start: now}
@@ -103,17 +101,15 @@ func parseWebSearchArgs(args json.RawMessage) (webSearchArgs, error) {
 	if err := json.Unmarshal(args, &in); err != nil {
 		return in, fmt.Errorf("invalid arguments: %w", err)
 	}
-	q := strings.TrimSpace(in.Query)
-	if q == "" {
+	if strings.TrimSpace(in.Query) == "" {
 		return in, fmt.Errorf("query is required")
 	}
-	if len([]rune(q)) > 400 || strings.ContainsAny(q, "\n\r") || controlChar.MatchString(q) {
+	if len([]rune(in.Query)) > 400 || strings.ContainsAny(in.Query, "\n\r") || controlChar.MatchString(in.Query) {
 		return in, fmt.Errorf("query must be a single line of at most 400 characters")
 	}
-	if looksLikePath(q) {
+	if looksLikePath(in.Query) {
 		return in, fmt.Errorf("query must not contain a file path or file URL")
 	}
-	in.Query = q
 	if in.NumResults < 1 {
 		in.NumResults = 10
 	}

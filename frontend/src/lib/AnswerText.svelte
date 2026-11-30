@@ -30,7 +30,7 @@
 </p>
 
 <style>
-  p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; }
+  p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; max-width: 68ch; color: color-mix(in oklab, var(--text) 90%, var(--mute)); }
   .cite {
     display: inline-grid; place-items: center; min-width: 19px; height: 19px;
     padding: 0 5px; margin: 0 1px; border-radius: 6px;

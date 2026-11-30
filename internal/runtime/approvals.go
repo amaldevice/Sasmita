@@ -107,8 +107,8 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 		}
 	}
 	resourceHash := hashString(resourceOf(req.ToolID, req.Arguments))
-	if req.ToolID == "websearch" && c.webSearchChainHash != nil {
-		resourceHash = hashString(resourceOf(req.ToolID, req.Arguments) + "|" + c.webSearchChainHash())
+	if req.ToolID == "websearch" {
+		resourceHash = c.webSearchGrantHash(resourceOf(req.ToolID, req.Arguments))
 	}
 	grant, err := c.store.HasGrant(ctx, req.ProjectID, req.ToolID, resourceHash, snapshot.Hash)
 	if err != nil {
@@ -167,7 +167,8 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 // cannot be bound, so it fails closed instead of silently inheriting a decision.
 // The policy snapshot is always rechecked as well (TAD §15.8).
 func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision string, arguments json.RawMessage) error {
-	if decision != domain.ApprovalAllowOnce && decision != domain.ApprovalAlways && decision != domain.ApprovalDeny {
+	if decision != domain.ApprovalAllowOnce && decision != domain.ApprovalAllowConversation &&
+		decision != domain.ApprovalAlways && decision != domain.ApprovalDeny {
 		return domain.ErrInvalidDecision
 	}
 	a, err := c.store.GetApproval(ctx, approvalID)
@@ -189,8 +190,8 @@ func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision 
 	}
 	if decision == domain.ApprovalAlways {
 		resourceHash := hashString(a.Resource)
-		if a.ToolID == "websearch" && c.webSearchChainHash != nil {
-			resourceHash = hashString(a.Resource + "|" + c.webSearchChainHash())
+		if a.ToolID == "websearch" {
+			resourceHash = c.webSearchGrantHash(a.ToolID)
 		}
 		g := &domain.PolicyGrant{
 			ID: c.newID(), ProjectID: a.ProjectID, ToolID: a.ToolID,
@@ -200,7 +201,7 @@ func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision 
 			return err
 		}
 	}
-	if decision == domain.ApprovalAllowOnce && a.ToolID == "websearch" && a.ConversationID != "" {
+	if decision == domain.ApprovalAllowConversation && a.ToolID == "websearch" && a.ConversationID != "" {
 		c.mu.Lock()
 		c.conversationAllow[a.ConversationID] = true
 		c.mu.Unlock()
@@ -289,6 +290,14 @@ func resourceOf(toolID string, args json.RawMessage) string {
 	default:
 		return toolID
 	}
+}
+
+func (c *ApprovalCoordinator) webSearchGrantHash(resource string) string {
+	key := resource
+	if c.webSearchChainHash != nil {
+		key += "|" + c.webSearchChainHash()
+	}
+	return hashString(key)
 }
 
 func randomApprovalID() string {

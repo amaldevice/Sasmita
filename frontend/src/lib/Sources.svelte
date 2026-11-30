@@ -14,6 +14,9 @@
     en: { sources: 'sources', unavailable: 'web search unavailable', open: 'Show sources', close: 'Hide sources' },
   };
   const t = $derived(copy[lang]);
+  function domainOf(url: string): string {
+    try { return new URL(url).hostname; } catch { return ''; }
+  }
 </script>
 
 {#if unavailable}
@@ -26,7 +29,7 @@
       data-testid="sources-toggle"
       aria-expanded={open}
       onclick={() => (open = !open)}
-    >{sources.length} {t.sources} {open ? '▴' : '▾'}</button>
+    >{sources.length} {t.sources} · {open ? t.close : t.open}</button>
     {#if open}
       <ol class="list">
         {#each sources as source (source.n)}
@@ -34,7 +37,7 @@
             <span class="num">{source.n}</span>
             <a href={source.url} target="_blank" rel="noopener noreferrer">
               <span class="title">{source.title}</span>
-              <span class="domain">{source.provider ?? new URL(source.url).hostname}</span>
+              <span class="domain">{domainOf(source.url)}</span>
             </a>
           </li>
         {/each}

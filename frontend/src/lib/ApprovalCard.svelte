@@ -31,6 +31,15 @@
     <dd data-testid="approval-impact">{approval.impact}</dd>
   </dl>
   <div class="actions">
+    {#if approval.toolId === 'websearch'}
+      <button
+        class="primary"
+        data-testid="approve-conversation"
+        onclick={() => onresolve('allow_conversation')}
+      >
+        {i18n.locale === 'id' ? 'Izinkan untuk percakapan ini' : 'Allow for this conversation'}
+      </button>
+    {/if}
     <button class="primary" data-testid="approve-once" onclick={() => onresolve('allow_once')}>
       {i18n.t('allowOnce')}
     </button>

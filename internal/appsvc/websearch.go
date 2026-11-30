@@ -8,21 +8,12 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/secrets"
 	"github.com/amaldevice/sasmita/internal/websearch"
 )
-
-var webSearchGlobalEnv = map[string]string{
-	"tinysearch": "TINYFISH_API_KEY",
-	"tavily":     "TAVILY_API_KEY",
-	"exa":        "EXA_API_KEY",
-	"parallel":   "PARALLEL_API_KEY",
-	"firecrawl":  "FIRECRAWL_API_KEY",
-}
 
 // WebSearchService builds the Provider chain from persisted rows and resolves
 // credentials from the secret port at refresh time. No key is ever stored in
@@ -125,18 +116,10 @@ func (s *WebSearchService) resolveKey(ctx context.Context, row domain.WebSearchP
 		}
 	}
 	if strings.TrimSpace(row.APIKeyEnv) != "" {
-		if key := os.Getenv(row.APIKeyEnv); strings.TrimSpace(key) != "" {
-			return key
-		}
-	}
-	if env := webSearchGlobalEnv[row.ID]; env != "" {
-		return os.Getenv(env)
+		return os.Getenv(row.APIKeyEnv)
 	}
 	return ""
 }
-
-// Now gives desktop DTOs a stable timestamp source without importing time there.
-func (s *WebSearchService) Now() time.Time { return time.Now() }
 
 // Test runs one small query against a single provider, without touching the
 // live chain or its cooldown state.

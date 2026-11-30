@@ -20,6 +20,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/secrets"
+	"github.com/amaldevice/sasmita/internal/websearch"
 )
 
 // EnvPath overrides the config file location.
@@ -205,7 +206,7 @@ func validateWebSearch(ws *WebSearchFile) {
 			p.SecretRef = ref
 		}
 		p.BaseURL = strings.TrimSpace(p.BaseURL)
-		if p.ID == "searxng" && !validMCPEndpoint(p.BaseURL) {
+		if p.ID == "searxng" && !websearch.ValidateBaseURL(p.BaseURL) {
 			log.Printf("websearch provider searxng: baseUrl must be an http(s) URL; skipped")
 			continue
 		}

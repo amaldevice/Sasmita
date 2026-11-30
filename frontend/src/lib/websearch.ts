@@ -30,6 +30,32 @@ export interface WebSearchIPC {
   updateProvider(id: string, req: UpdateWebSearchRequest): Promise<WebSearchProvider>;
   setEnabled(enabled: boolean): Promise<void>;
   test(id: string): Promise<ConnectionResult>;
+  adoptEnv(id: string): Promise<WebSearchProvider>;
+  detectSearxng(): Promise<boolean>;
+}
+
+/** Shared parser for the websearch tool result (GLOSSARY: Search result). */
+export function sourcesFromOutput(output: unknown): { sources: import('./types').SearchSource[]; unavailable: boolean } {
+  if (typeof output !== 'string') return { sources: [], unavailable: false };
+  try {
+    const parsed = JSON.parse(output);
+    if (parsed.error || !Array.isArray(parsed.results) || parsed.results.length === 0) {
+      return { sources: [], unavailable: true };
+    }
+    return {
+      sources: parsed.results.map((result: any, index: number) => ({
+        n: index + 1,
+        title: result.title ?? '',
+        url: result.url ?? '',
+        excerpt: result.excerpt,
+        published: result.published,
+        provider: result.provider,
+      })),
+      unavailable: false,
+    };
+  } catch {
+    return { sources: [], unavailable: true };
+  }
 }
 
 const bindings = {
@@ -40,6 +66,8 @@ const bindings = {
   ),
   setEnabled: bind<[boolean], void>('shellService.SetWebSearchEnabled', (enabled) => [enabled]),
   test: bind<[string], ConnectionResult>('shellService.TestWebSearchProvider', (id) => [id]),
+  adoptEnv: bind<[string], WebSearchProvider>('shellService.AdoptWebSearchEnv', (id) => [id]),
+  detectSearxng: bind<[], boolean>('shellService.DetectSearXNG', () => []),
 };
 
 class MyGoWebSearchIPC implements WebSearchIPC {
@@ -47,6 +75,8 @@ class MyGoWebSearchIPC implements WebSearchIPC {
   updateProvider(id: string, req: UpdateWebSearchRequest) { return bindings.updateProvider(id, req); }
   setEnabled(enabled: boolean) { return bindings.setEnabled(enabled); }
   test(id: string) { return bindings.test(id); }
+  adoptEnv(id: string) { return bindings.adoptEnv(id); }
+  detectSearxng() { return bindings.detectSearxng(); }
 }
 
 const fixture: WebSearchProvider[] = [
@@ -72,6 +102,12 @@ class FakeWebSearchIPC implements WebSearchIPC {
   }
   async setEnabled(enabled: boolean) { this.rows.forEach((row) => (row.enabled = enabled)); }
   async test(_id: string) { return { ok: true, message: 'Connected · 312 ms' }; }
+  async adoptEnv(id: string) {
+    const row = this.rows.find((item) => item.id === id)!;
+    row.hasKey = true;
+    return structuredClone(row);
+  }
+  async detectSearxng() { return new URLSearchParams(location.search).get('searxng') !== '0'; }
 }
 
 export function createWebSearchIPC(): WebSearchIPC {

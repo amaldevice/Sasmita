@@ -120,6 +120,14 @@ func (s *shellService) TestWebSearchProvider(ctx context.Context, id string) (de
 	return s.bindings.TestWebSearchProvider(ctx, id)
 }
 
+func (s *shellService) AdoptWebSearchEnv(ctx context.Context, id string) (desktop.WebSearchProviderDTO, error) {
+	return s.bindings.AdoptWebSearchEnv(ctx, id)
+}
+
+func (s *shellService) DetectSearXNG(ctx context.Context) (bool, error) {
+	return s.bindings.DetectSearXNG(ctx)
+}
+
 // Onboarding commands. Detection uses a short protocol-aware probe; example
 // prompts are static data from internal/onboarding.
 func (s *shellService) ListExamplePrompts(ctx context.Context) []desktop.ExamplePromptDTO {

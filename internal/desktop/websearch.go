@@ -3,14 +3,17 @@ package desktop
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/secrets"
+	"github.com/amaldevice/sasmita/internal/websearch"
 )
 
 type WebSearchProviderDTO struct {
@@ -39,12 +42,7 @@ func (s *Service) SetWebSearch(service *appsvc.WebSearchService, store *reposito
 	s.webSearchSecrets = keyStore
 }
 
-func webSearchEnvFor(id string) string {
-	return map[string]string{
-		"tinysearch": "TINYFISH_API_KEY", "tavily": "TAVILY_API_KEY",
-		"exa": "EXA_API_KEY", "parallel": "PARALLEL_API_KEY", "firecrawl": "FIRECRAWL_API_KEY",
-	}[id]
-}
+func webSearchEnvFor(id string) string { return websearch.EnvFor(id) }
 
 func webSearchEgress(row domain.WebSearchProvider) string {
 	if row.ID == "searxng" {
@@ -113,6 +111,9 @@ func (s *Service) UpdateWebSearchProvider(ctx context.Context, id string, req Up
 		row.Position = *req.Position
 	}
 	if req.BaseURL != nil {
+		if !websearch.ValidateBaseURL(*req.BaseURL) {
+			return WebSearchProviderDTO{}, errors.New("baseUrl must be an https URL or http loopback without credentials, query or fragment")
+		}
 		row.BaseURL = strings.TrimSpace(*req.BaseURL)
 	}
 	if strings.TrimSpace(req.APIKey) != "" && row.SecretRef != "" {
@@ -120,7 +121,7 @@ func (s *Service) UpdateWebSearchProvider(ctx context.Context, id string, req Up
 			return WebSearchProviderDTO{}, err
 		}
 	}
-	row.UpdatedAt = s.webSearch.Now()
+	row.UpdatedAt = time.Now()
 	if err := s.webSearchStore.UpdateWebSearchProvider(ctx, row); err != nil {
 		return WebSearchProviderDTO{}, err
 	}
@@ -149,7 +150,7 @@ func (s *Service) SetWebSearchEnabled(ctx context.Context, enabled bool) error {
 	}
 	for _, row := range rows {
 		row.Enabled = enabled
-		row.UpdatedAt = s.webSearch.Now()
+		row.UpdatedAt = time.Now()
 		if err := s.webSearchStore.UpdateWebSearchProvider(ctx, &row); err != nil {
 			return err
 		}
@@ -166,4 +167,59 @@ func (s *Service) TestWebSearchProvider(ctx context.Context, id string) (Connect
 		return ConnectionResultDTO{OK: false, Message: err.Error()}, nil
 	}
 	return ConnectionResultDTO{OK: true, Message: "Connected."}, nil
+}
+
+// AdoptWebSearchEnv stores a detected environment key in the OS credential
+// store so the provider becomes usable after one explicit click.
+func (s *Service) AdoptWebSearchEnv(ctx context.Context, id string) (WebSearchProviderDTO, error) {
+	if err := s.webSearchReady(); err != nil {
+		return WebSearchProviderDTO{}, err
+	}
+	row, err := s.webSearchStore.GetWebSearchProvider(ctx, id)
+	if err != nil {
+		return WebSearchProviderDTO{}, err
+	}
+	env := row.APIKeyEnv
+	if env == "" {
+		env = websearch.EnvFor(id)
+	}
+	key := os.Getenv(env)
+	if strings.TrimSpace(key) == "" {
+		return WebSearchProviderDTO{}, errors.New("environment variable is not set: " + env)
+	}
+	if err := s.webSearchSecrets.Put(ctx, row.SecretRef, key); err != nil {
+		return WebSearchProviderDTO{}, err
+	}
+	if err := s.webSearch.Refresh(ctx); err != nil {
+		return WebSearchProviderDTO{}, err
+	}
+	rows, err := s.ListWebSearchProviders(ctx)
+	if err != nil {
+		return WebSearchProviderDTO{}, err
+	}
+	for _, dto := range rows {
+		if dto.ID == id {
+			return dto, nil
+		}
+	}
+	return WebSearchProviderDTO{}, domain.ErrWebSearchProviderNotFound
+}
+
+// DetectSearXNG probes the common loopback endpoint. A detected instance is
+// still "detected, not tested" until the user runs Test.
+func (s *Service) DetectSearXNG(ctx context.Context) (bool, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet,
+		"http://127.0.0.1:8888/search?q=sasmita&format=json", nil)
+	if err != nil {
+		return false, err
+	}
+	client := &http.Client{Timeout: 700 * time.Millisecond, Transport: &http.Transport{Proxy: nil}}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, nil
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK, nil
 }
