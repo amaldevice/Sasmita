@@ -294,6 +294,9 @@ func setup(shell *shellService) error {
 	appCfg := appConfig(adapter, modelRef, artifactsDir, artifactService)
 	appCfg.Media = mediaStore
 	appCfg.MCPTools = mcpManager
+	webSearch := appsvc.NewWebSearchService(store, keyStore)
+	appCfg.WebSearch = webSearch
+	shell.webSearch = webSearch
 	app := appsvc.New(store, appCfg)
 	// Runs left active by a previous process cannot still be executing here.
 	if _, err := app.RecoverStaleRuns(context.Background()); err != nil {
@@ -338,12 +341,9 @@ func setup(shell *shellService) error {
 		Secrets: keyStore,
 		Models:  configuredModels,
 	})
-	webSearch := appsvc.NewWebSearchService(store, keyStore)
 	if err := webSearch.Refresh(context.Background()); err != nil {
 		log.Printf("websearch chain refresh: %v", err)
 	}
-	appCfg.WebSearch = webSearch
-	shell.webSearch = webSearch
 	// A run carrying a profile ID resolves its base URL and keychain secret
 	// from this service instead of using the shell's default adapter.
 	app.SetProviderResolver(providerService.AdapterFor)

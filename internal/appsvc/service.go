@@ -210,6 +210,9 @@ func New(store *repositories.Store, cfg Config) *Service {
 	if cfg.Approvals == nil {
 		cfg.Approvals = runtime.NewApprovalCoordinator(store, cfg.Policy)
 	}
+	if ws, ok := cfg.WebSearch.(interface{ ChainHash() string }); ok && cfg.Approvals != nil {
+		cfg.Approvals.SetWebSearchChainHash(ws.ChainHash)
+	}
 	var gen *genui.Store
 	var disc *discovery.Service
 	if cfg.Agent == nil {

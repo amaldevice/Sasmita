@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/model"
@@ -20,7 +21,43 @@ type WebSearchService interface {
 	Search(ctx context.Context, q websearch.Query) (string, []websearch.Result, error)
 }
 
-type webSearchTool struct{ svc WebSearchService }
+type webSearchTool struct {
+	svc    WebSearchService
+	budget *webSearchBudget
+}
+
+type webSearchRunBudget struct {
+	count int
+	start time.Time
+}
+
+type webSearchBudget struct {
+	mu   sync.Mutex
+	runs map[string]*webSearchRunBudget
+}
+
+func newWebSearchBudget() *webSearchBudget {
+	return &webSearchBudget{runs: map[string]*webSearchRunBudget{}}
+}
+
+func (b *webSearchBudget) allow(runID, mode string, now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	limit, window := 2, 30*time.Second
+	if mode == "riset" {
+		limit, window = 6, 90*time.Second
+	}
+	entry := b.runs[runID]
+	if entry == nil || now.Sub(entry.start) > window {
+		entry = &webSearchRunBudget{start: now}
+		b.runs[runID] = entry
+	}
+	if entry.count >= limit {
+		return false
+	}
+	entry.count++
+	return true
+}
 
 const webSearchInputSchema = `{"type":"object","additionalProperties":false,"required":["query"],` +
 	`"properties":{"query":{"type":"string","minLength":1,"maxLength":400},` +
@@ -118,6 +155,18 @@ func (w webSearchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	in, err := parseWebSearchArgs(args)
 	if err != nil {
 		return "", err
+	}
+	if w.budget != nil {
+		var runID, mode string
+		if scope, ok := ScopeFrom(ctx); ok {
+			runID, mode = scope.RunID, scope.Mode
+		}
+		if runID != "" && !w.budget.allow(runID, mode, time.Now()) {
+			return marshalWebSearch(webSearchOutput{
+				Query: in.Query, Results: []websearch.Result{},
+				Error: &webSearchError{Kind: "quota", Message: "web search budget exhausted for this run"},
+			})
+		}
 	}
 	if w.svc == nil {
 		return marshalWebSearch(webSearchOutput{

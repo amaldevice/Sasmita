@@ -68,6 +68,15 @@ func (h *RunHandle) Abort() { h.stream.abort() }
 
 func envelope() domain.Envelope { return domain.Envelope{Version: domain.RunEventSchemaVersion} }
 
+// maxTurnsForMode gives Mode Riset room for deep research without changing the
+// engine default for other Modes.
+func maxTurnsForMode(mode string) int {
+	if mode == "riset" {
+		return 10
+	}
+	return 4
+}
+
 // StartRun persists the run record and user message first, then returns a
 // handle whose event channel carries the versioned RunEvent stream.
 func (s *Service) StartRun(ctx context.Context, req domain.StartRunRequest) (*RunHandle, error) {
@@ -480,7 +489,8 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		Mode: run.ModeID, ProjectID: conv.ProjectID, ScopeRoots: roots,
 		AllowedToolIDs: allowedToolIDs, EnforceToolset: enforceToolset,
 		ModelRef: run.ModelRef, LimitedSupport: s.isLimitedSupport(run.ModelRef),
-		History: view, Provider: provider,
+		MaxTurns: maxTurnsForMode(run.ModeID),
+		History:  view, Provider: provider,
 	}, func(sig domain.AgentSignal) {
 		switch sig.Kind {
 		case domain.AgentTextDelta:
@@ -661,7 +671,7 @@ func (s *Service) emitToolSignal(ctx context.Context, stream *eventStream, runID
 	payload := domain.ToolPayload{
 		Envelope: envelope(), CallID: sig.Tool.CallID, Name: sig.Tool.Name,
 		Risk: sig.Tool.Risk, Input: sig.Tool.Input, Output: sig.Tool.Output,
-		Summary: sig.Tool.Summary, ArtifactRef: sig.Tool.ArtifactRef,
+		Egress: sig.Tool.Egress, Summary: sig.Tool.Summary, ArtifactRef: sig.Tool.ArtifactRef,
 		Truncated: sig.Tool.Truncated, Executed: sig.Tool.Executed,
 		DurationMS: sig.Tool.DurationMS, Status: status, Error: sig.Tool.Error,
 	}

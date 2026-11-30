@@ -118,7 +118,7 @@ func New(cfg Config) *Registry {
 		roots: cfg.WorkspaceRoots, search: cfg.Search, readLimit: cfg.OutputCap / 2,
 	})
 	r.register(calculator{})
-	r.register(webSearchTool{svc: cfg.WebSearch})
+	r.register(webSearchTool{svc: cfg.WebSearch, budget: newWebSearchBudget()})
 	r.register(artifactTool{artifacts: r.artifacts})
 	if cfg.Artifacts != nil {
 		registerArtifactTools(r, cfg.Artifacts)

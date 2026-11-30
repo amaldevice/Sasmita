@@ -40,6 +40,8 @@ type Request struct {
 	AllowedToolIDs []string
 	EnforceToolset bool
 	ModelRef       string
+	// MaxTurns overrides the engine default for this run (Mode Riset gets more).
+	MaxTurns int
 	// LimitedSupport comes from the S3 gate: this model loses meta-tools and
 	// the visual-first instruction for this run.
 	LimitedSupport bool

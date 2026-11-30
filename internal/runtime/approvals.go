@@ -66,8 +66,12 @@ type ApprovalCoordinator struct {
 	engine  *policy.Engine
 	mu      sync.Mutex
 	waiters map[string]chan ApprovalResult
-	now     func() time.Time
-	newID   func() string
+	// conversationAllow remembers "Allow for this conversation" for web search.
+	conversationAllow map[string]bool
+	// webSearchChainHash invalidates project grants when the chain changes.
+	webSearchChainHash func() string
+	now                func() time.Time
+	newID              func() string
 }
 
 func NewApprovalCoordinator(store ApprovalStore, engine *policy.Engine) *ApprovalCoordinator {
@@ -76,9 +80,13 @@ func NewApprovalCoordinator(store ApprovalStore, engine *policy.Engine) *Approva
 	}
 	return &ApprovalCoordinator{
 		store: store, engine: engine, waiters: make(map[string]chan ApprovalResult),
-		now: time.Now, newID: randomApprovalID,
+		conversationAllow: make(map[string]bool), now: time.Now, newID: randomApprovalID,
 	}
 }
+
+// SetWebSearchChainHash wires the current provider-chain identity into grant
+// validation. A chain change makes old web search grants stale.
+func (c *ApprovalCoordinator) SetWebSearchChainHash(fn func() string) { c.webSearchChainHash = fn }
 
 // Authorize evaluates policy and, if needed, waits for a user decision. A
 // previously resolved decision is reused by a resumed attempt without asking
@@ -90,7 +98,19 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	}
 	argsHash := policy.HashArguments(req.Arguments)
 	snapshot := c.engine.Snapshot()
-	grant, err := c.store.HasGrant(ctx, req.ProjectID, req.ToolID, hashString(resourceOf(req.ToolID, req.Arguments)), snapshot.Hash)
+	if req.ToolID == "websearch" {
+		c.mu.Lock()
+		allowed := c.conversationAllow[req.ConversationID]
+		c.mu.Unlock()
+		if allowed {
+			return ApprovalResult{Allowed: true}, nil
+		}
+	}
+	resourceHash := hashString(resourceOf(req.ToolID, req.Arguments))
+	if req.ToolID == "websearch" && c.webSearchChainHash != nil {
+		resourceHash = hashString(resourceOf(req.ToolID, req.Arguments) + "|" + c.webSearchChainHash())
+	}
+	grant, err := c.store.HasGrant(ctx, req.ProjectID, req.ToolID, resourceHash, snapshot.Hash)
 	if err != nil {
 		return ApprovalResult{}, err
 	}
@@ -168,13 +188,22 @@ func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision 
 		return domain.ErrApprovalStale
 	}
 	if decision == domain.ApprovalAlways {
+		resourceHash := hashString(a.Resource)
+		if a.ToolID == "websearch" && c.webSearchChainHash != nil {
+			resourceHash = hashString(a.Resource + "|" + c.webSearchChainHash())
+		}
 		g := &domain.PolicyGrant{
 			ID: c.newID(), ProjectID: a.ProjectID, ToolID: a.ToolID,
-			ResourceHash: hashString(a.Resource), PolicyHash: a.PolicyHash, CreatedAt: c.now(),
+			ResourceHash: resourceHash, PolicyHash: a.PolicyHash, CreatedAt: c.now(),
 		}
 		if err := c.store.AddGrant(ctx, g); err != nil {
 			return err
 		}
+	}
+	if decision == domain.ApprovalAllowOnce && a.ToolID == "websearch" && a.ConversationID != "" {
+		c.mu.Lock()
+		c.conversationAllow[a.ConversationID] = true
+		c.mu.Unlock()
 	}
 	now := c.now()
 	if err := c.store.ResolveApproval(ctx, approvalID, domain.ApprovalResolved, decision, now); err != nil {
