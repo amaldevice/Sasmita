@@ -179,6 +179,8 @@ export interface Message {
   /** Image descriptors derived from canonical image parts (ticket #66). */
   media?: Attachment[];
   createdAt: string;
+  /** Run that produced an assistant answer; used to attach search sources. */
+  runId?: string;
   /** Attached when the answer's run recorded usage; absent otherwise. */
   usage?: UsageData;
 }
@@ -243,6 +245,15 @@ export interface CompactionRecord {
 }
 
 /** One visible step in the activity timeline (ticket #22). */
+export interface SearchSource {
+  n: number;
+  title: string;
+  url: string;
+  excerpt?: string;
+  published?: string;
+  provider?: string;
+}
+
 export interface ToolStep {
   callId: string;
   name: string;

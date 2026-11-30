@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import Activity from './lib/Activity.svelte';
   import ApprovalCard from './lib/ApprovalCard.svelte';
+  import AnswerText from './lib/AnswerText.svelte';
+  import Sources from './lib/Sources.svelte';
   import ArtifactFrame from './lib/ArtifactFrame.svelte';
   import ArtifactLibrary from './lib/ArtifactLibrary.svelte';
   import ArtifactLifecycle from './lib/ArtifactLifecycle.svelte';
@@ -59,6 +61,7 @@
     RunEvent,
     RunRecord,
     SearchResult,
+    SearchSource,
     ShellView,
     SidebarBadge,
   } from './lib/types';
@@ -93,6 +96,10 @@
 
   let showConnections = $state(false);
   let showWebSearch = $state(false);
+  let sourcesByRun = $state<Record<string, SearchSource[]>>({});
+  let unavailableByRun = $state<Record<string, boolean>>({});
+  let sourcesOpen = $state(false);
+  let sourceHighlight = $state(0);
   let showMCP = $state(false);
   let showModes = $state(false);
   let showData = $state(false);
@@ -226,6 +233,7 @@
       run.approval = pending[0];
     }
     await refreshBadges();
+    await hydrateSources();
   });
 
   async function refreshRuns() {
@@ -279,6 +287,11 @@
     if (ipc && run.runId && !run.streaming) {
       const id = selectedId;
       void ipc.getConversation(id).then((loaded) => { detail = loaded; });
+      void ipc.getRunSnapshot(run.runId).then((snapshot) => {
+        for (const event of snapshot.events) {
+          if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
+        }
+      });
       void refreshRuns();
       void refreshBadges();
     }
@@ -355,10 +368,47 @@
     await ipc.cancelRun(run.runId);
   }
 
+  function recordWebSearchOutput(runId: string, payload: unknown): void {
+    const step = payload as { name?: string; output?: string };
+    if (step?.name !== 'websearch' || typeof step.output !== 'string') return;
+    try {
+      const out = JSON.parse(step.output);
+      if (out.error || !Array.isArray(out.results) || out.results.length === 0) {
+        unavailableByRun = { ...unavailableByRun, [runId]: true };
+      } else {
+        sourcesByRun = {
+          ...sourcesByRun,
+          [runId]: out.results.map((result: any, index: number) => ({
+            n: index + 1,
+            title: result.title ?? '',
+            url: result.url ?? '',
+            excerpt: result.excerpt,
+            published: result.published,
+            provider: result.provider,
+          })),
+        };
+      }
+    } catch {
+      unavailableByRun = { ...unavailableByRun, [runId]: true };
+    }
+  }
+
+  async function hydrateSources(): Promise<void> {
+    if (!ipc || !detail) return;
+    for (const message of detail.messages) {
+      if (message.role !== 'assistant' || !message.runId || sourcesByRun[message.runId]) continue;
+      const snapshot = await ipc.getRunSnapshot(message.runId);
+      for (const event of snapshot.events) {
+        if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
+      }
+    }
+  }
+
   // Live events feed both the chat run and the Diagnostics usage log. Restore
   // replays go through run.restore instead, so history is never double-counted.
   function applyEvent(event: RunEvent): void {
     run.apply(event);
+    if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
     recordUsageEvent(event);
     if (event.type === 'tool.approval_required' && run.approval) {
       notifyOnApproval(run.approval);
@@ -972,7 +1022,17 @@
                   onmouseleave={() => (hoveredAnswer = '')}
                 >
                   <h2 class="answer-title" data-testid="answer-title">{i18n.t('answer')}</h2>
-                  <p>{message.text}</p>
+                  <AnswerText
+                    text={message.text}
+                    sources={sourcesByRun[message.runId ?? ''] ?? []}
+                    onCite={(n) => { sourceHighlight = n; sourcesOpen = true; }}
+                  />
+                  <Sources
+                    sources={sourcesByRun[message.runId ?? ''] ?? []}
+                    unavailable={unavailableByRun[message.runId ?? ''] ?? false}
+                    bind:open={sourcesOpen}
+                    bind:highlight={sourceHighlight}
+                  />
                   <Usage
                     usage={message.usage ?? null}
                     alwaysShow={usageSettings.alwaysShow}
@@ -1061,7 +1121,17 @@
               {#if run.answer}
                 <article class="message answer streaming" data-testid="streaming-answer">
                   <h2 class="answer-title" data-testid="answer-title">{i18n.t('answer')}</h2>
-                  <p>{run.answer}</p>
+                  <AnswerText
+                    text={run.answer}
+                    sources={run.sources}
+                    onCite={(n) => { sourceHighlight = n; sourcesOpen = true; }}
+                  />
+                  <Sources
+                    sources={run.sources}
+                    unavailable={run.webSearchUnavailable}
+                    bind:open={sourcesOpen}
+                    bind:highlight={sourceHighlight}
+                  />
                   <Usage usage={run.usage} alwaysShow={usageSettings.alwaysShow} />
                 </article>
               {/if}
@@ -1420,10 +1490,8 @@
   .bubble-image-open:hover:not(:disabled) { border-color: var(--accent); }
   .bubble-image-open :global(img) { width: 100%; height: 100%; object-fit: cover; }
   .bubble-audio { grid-column: 1 / -1; width: 100%; max-width: 360px; height: 38px; }
-  .answer p { color: color-mix(in oklab, var(--text) 90%, var(--mute)); max-width: 68ch; }
   .answer-title { margin: 4px 0 10px; font: 400 30px/1.15 var(--serif); letter-spacing: -0.01em; }
   .reading-column[data-view='baca'] .answer-title { font-size: 42px; }
-  .reading-column[data-view='baca'] .answer p { font-size: 17px; }
 
   .error { color: var(--danger); }
   .dock { flex: none; width: min(720px, 100% - 48px); margin: 0 auto; padding-bottom: 18px; }

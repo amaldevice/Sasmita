@@ -1,5 +1,5 @@
 import { answerFromSnapshot } from './activity';
-import type { Approval } from './types';
+import type { Approval, SearchSource } from './types';
 import { usageFromEvent, type UsageData } from './usage';
 import type { RunEvent, RunSnapshot, ToolStep, UIBlock } from './types';
 import { parseUIBlock } from './uiblocks';
@@ -19,6 +19,8 @@ export class ChatRun {
   deltaCount = $state(0);
   usage = $state<UsageData | null>(null);
   steps = $state<ToolStep[]>([]);
+  sources = $state<SearchSource[]>([]);
+  webSearchUnavailable = $state(false);
   approval = $state<Approval | null>(null);
   blocks = $state<UIBlock[]>([]);
   /** A visual tool was proposed but its visual has not arrived yet. */
@@ -56,6 +58,8 @@ export class ChatRun {
     this.deltaCount = 0;
     this.usage = null;
     this.steps = [];
+    this.sources = [];
+    this.webSearchUnavailable = false;
     this.approval = null;
     this.blocks = [];
     this.visualPending = false;
@@ -128,6 +132,25 @@ export class ChatRun {
           this.visualPending = false;
         }
         if (payload.artifactRef) this.artifactRef = payload.artifactRef;
+        if (event.type === 'tool.executed' && payload.name === 'websearch' && typeof payload.output === 'string') {
+          try {
+            const out = JSON.parse(payload.output);
+            if (out.error || !Array.isArray(out.results) || out.results.length === 0) {
+              this.webSearchUnavailable = true;
+            } else {
+              this.sources = out.results.map((result: any, index: number) => ({
+                n: index + 1,
+                title: result.title ?? '',
+                url: result.url ?? '',
+                excerpt: result.excerpt,
+                published: result.published,
+                provider: result.provider,
+              }));
+            }
+          } catch {
+            this.webSearchUnavailable = true;
+          }
+        }
         const phase = event.type.slice('tool.'.length) as ToolStep['phase'];
         this.steps = [
           ...this.steps,

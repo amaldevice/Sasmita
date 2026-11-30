@@ -1,0 +1,61 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-11-30T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-11-30T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "tool.proposed",
+    "timestamp": "2026-11-30T10:00:01.000Z",
+    "payload": {
+      "version": 1,
+      "callId": "call-web",
+      "name": "websearch",
+      "risk": "read_only",
+      "egress": "network",
+      "input": { "query": "perkembangan regulasi AI 2026" },
+      "executed": false,
+      "status": "proposed"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "tool.executed",
+    "timestamp": "2026-11-30T10:00:02.000Z",
+    "payload": {
+      "version": 1,
+      "callId": "call-web",
+      "name": "websearch",
+      "egress": "network",
+      "executed": true,
+      "status": "executed",
+      "output": "{\"query\":\"perkembangan regulasi AI 2026\",\"provider\":\"tavily\",\"results\":[{\"title\":\"EU AI Act guidance\",\"url\":\"https://commission.europa.eu/ai\",\"excerpt\":\"High-risk reporting duties.\",\"published\":\"2026-11-29\",\"provider\":\"tavily\"},{\"title\":\"Evaluation checklist\",\"url\":\"https://nist.gov/ai\",\"excerpt\":\"Pre-release evaluation.\",\"provider\":\"tavily\"}],\"truncated\":false}"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "model.text_delta",
+    "timestamp": "2026-11-30T10:00:03.000Z",
+    "payload": { "version": 1, "text": "Ringkasannya: aturan baru muncul [1] dan evaluasi sebelum rilis [2]. https://example.com/model-only bukan sumber web." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 6,
+    "type": "run.completed",
+    "timestamp": "2026-11-30T10:00:03.500Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

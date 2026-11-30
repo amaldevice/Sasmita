@@ -8,6 +8,7 @@ import uiDataFixture from '../fixtures/ui-data.json';
 import uiFallbackReplay from '../fixtures/ui-fallback.json';
 import uiReplay from '../fixtures/ui-blocks.json';
 import visualReplay from '../fixtures/visual-first.json';
+import webSearchReplay from '../fixtures/websearch-events.json';
 import { shellService } from '../mygo';
 import { isActiveStatus, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
@@ -1180,7 +1181,9 @@ export class FakeIPC implements IPC {
     const blocks: UIBlock[] = [];
 
     const params = new URLSearchParams(location.search);
-    const stream = (params.get('revision') === '1'
+    const stream = (params.get('websearch') === '1'
+      ? webSearchReplay
+      : params.get('revision') === '1'
       ? artifactReviseReplay
       : params.get('visual') === '1'
         ? visualReplay
@@ -1252,6 +1255,7 @@ export class FakeIPC implements IPC {
               conversationId,
               role: 'assistant',
               text: answer,
+              runId,
               blocks: blocks.length > 0 ? structuredClone(blocks) : undefined,
               createdAt: new Date().toISOString(),
               // Usage belongs to the answer, so a reopened conversation still
