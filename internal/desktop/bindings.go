@@ -18,6 +18,8 @@ import (
 	"github.com/amaldevice/sasmita/internal/mcp"
 	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/onboarding"
+	"github.com/amaldevice/sasmita/internal/persistence/repositories"
+	"github.com/amaldevice/sasmita/internal/secrets"
 	"github.com/amaldevice/sasmita/internal/usage"
 )
 
@@ -167,6 +169,7 @@ type ApprovalDTO struct {
 	RunID      string `json:"runId"`
 	CallID     string `json:"callId"`
 	ToolID     string `json:"toolId"`
+	ProjectID  string `json:"projectId,omitempty"`
 	Status     string `json:"status"`
 	Action     string `json:"action"`
 	Resource   string `json:"resource"`
@@ -214,6 +217,12 @@ type Bindings interface {
 	DeleteProviderProfile(ctx context.Context, id string) error
 	ListModels(ctx context.Context, profileID string) ([]ModelInfoDTO, error)
 	TestConnection(ctx context.Context, profileID string) (ConnectionResultDTO, error)
+	ListWebSearchProviders(ctx context.Context) ([]WebSearchProviderDTO, error)
+	UpdateWebSearchProvider(ctx context.Context, id string, req UpdateWebSearchProviderRequestDTO) (WebSearchProviderDTO, error)
+	SetWebSearchEnabled(ctx context.Context, enabled bool) error
+	TestWebSearchProvider(ctx context.Context, id string) (ConnectionResultDTO, error)
+	AdoptWebSearchEnv(ctx context.Context, id string) (WebSearchProviderDTO, error)
+	DetectSearXNG(ctx context.Context) (bool, error)
 	ListExamplePrompts(ctx context.Context) []ExamplePromptDTO
 	DetectLocalEndpoints(ctx context.Context) ([]LocalEndpointDTO, error)
 	GetUsageReport(ctx context.Context) (UsageReportDTO, error)
@@ -241,13 +250,16 @@ type Bindings interface {
 // Service adapts the application service to the typed bindings. It is shared
 // by every shell implementation.
 type Service struct {
-	svc        *appsvc.Service
-	providers  *appsvc.ProviderService
-	mcp        *mcp.Manager
-	localProbe onboarding.Probe
-	uiDataDir  string
-	media      *media.Service
-	backup     *backup.Service
+	svc              *appsvc.Service
+	providers        *appsvc.ProviderService
+	mcp              *mcp.Manager
+	localProbe       onboarding.Probe
+	uiDataDir        string
+	media            *media.Service
+	backup           *backup.Service
+	webSearch        *appsvc.WebSearchService
+	webSearchStore   *repositories.Store
+	webSearchSecrets secrets.Store
 }
 
 // SetUIDataDir configures the read-only artifact directory used by the bounded
@@ -536,7 +548,7 @@ func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision, arg
 
 func approvalDTO(a domain.Approval) ApprovalDTO {
 	return ApprovalDTO{
-		ApprovalID: a.ID, RunID: a.RunID, CallID: a.CallID, ToolID: a.ToolID,
+		ApprovalID: a.ID, RunID: a.RunID, CallID: a.CallID, ToolID: a.ToolID, ProjectID: a.ProjectID,
 		Status: a.Status, Action: a.Action, Resource: a.Resource, Impact: a.Impact,
 		Message: a.Message, Arguments: string(a.Arguments),
 		ArgsHash: a.ArgsHash, PolicyHash: a.PolicyHash,

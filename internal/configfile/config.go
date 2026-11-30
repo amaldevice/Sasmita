@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/secrets"
+	"github.com/amaldevice/sasmita/internal/websearch"
 )
 
 // EnvPath overrides the config file location.
@@ -27,6 +29,27 @@ const EnvPath = "SASMITA_CONFIG"
 type File struct {
 	Providers  map[string]Provider  `json:"providers"`
 	MCPServers map[string]MCPServer `json:"mcpServers"`
+	WebSearch  *WebSearchFile       `json:"websearch"`
+}
+
+// WebSearchFile seeds the ordered provider chain for the websearch tool.
+type WebSearchFile struct {
+	Providers []WebSearchProvider `json:"providers"`
+}
+
+type WebSearchProvider struct {
+	ID        string `json:"id"`
+	Enabled   *bool  `json:"enabled"`
+	SecretRef string `json:"secretRef"`
+	APIKeyEnv string `json:"apiKeyEnv"`
+	BaseURL   string `json:"baseUrl"`
+	// APIKey exists only so Load can reject it with a clear message.
+	APIKey string `json:"apiKey"`
+}
+
+var webSearchIDs = map[string]bool{
+	"tinysearch": true, "tavily": true, "exa": true, "parallel": true,
+	"firecrawl": true, "searxng": true, "exa-mcp": true,
 }
 
 // MCPServer seeds a server the same way Provider seeds a profile: values are
@@ -157,7 +180,79 @@ func Load(path string) (*File, error) {
 		}
 		file.MCPServers[id] = server
 	}
+	if file.WebSearch != nil {
+		validateWebSearch(file.WebSearch)
+	}
 	return &file, nil
+}
+
+// validateWebSearch normalizes the ordered chain and enforces the no-raw-secret
+// rule. Unknown provider ids are skipped with a warning: a newer build's id
+// must not stop startup on an older config file.
+func validateWebSearch(ws *WebSearchFile) {
+	out := ws.Providers[:0]
+	for _, p := range ws.Providers {
+		if !webSearchIDs[p.ID] {
+			log.Printf("websearch provider %q is unknown; skipped", p.ID)
+			continue
+		}
+		if strings.TrimSpace(p.APIKey) != "" {
+			log.Printf("websearch provider %s: raw apiKey is not allowed; skipped", p.ID)
+			continue
+		}
+		p.ID = strings.TrimSpace(p.ID)
+		if strings.TrimSpace(p.SecretRef) == "" {
+			ref := "sasmita-websearch-" + p.ID
+			p.SecretRef = ref
+		}
+		p.BaseURL = strings.TrimSpace(p.BaseURL)
+		if p.ID == "searxng" && !websearch.ValidateBaseURL(p.BaseURL) {
+			log.Printf("websearch provider searxng: baseUrl must be an http(s) URL; skipped")
+			continue
+		}
+		out = append(out, p)
+	}
+	ws.Providers = out
+}
+
+// SeedWebSearch creates missing chain rows. Env keys are copied only when the
+// credential store has no value for the reference; existing rows are untouched.
+func SeedWebSearch(ctx context.Context, file *File, store *repositories.Store, keyStore secrets.Store, now func() time.Time) error {
+	if file == nil || file.WebSearch == nil {
+		return nil
+	}
+	for position, cfg := range file.WebSearch.Providers {
+		if cfg.APIKeyEnv != "" {
+			if key := os.Getenv(cfg.APIKeyEnv); key != "" {
+				if _, err := keyStore.Get(ctx, cfg.SecretRef); errors.Is(err, secrets.ErrNotFound) {
+					if err := keyStore.Put(ctx, cfg.SecretRef, key); err != nil {
+						return fmt.Errorf("websearch provider %s: store credential: %w", cfg.ID, err)
+					}
+				} else if err != nil {
+					return fmt.Errorf("websearch provider %s: read credential: %w", cfg.ID, err)
+				}
+			}
+		}
+		if _, err := store.GetWebSearchProvider(ctx, cfg.ID); err == nil {
+			continue
+		} else if !errors.Is(err, domain.ErrWebSearchProviderNotFound) {
+			return fmt.Errorf("websearch provider %s: %w", cfg.ID, err)
+		}
+		enabled := true
+		if cfg.Enabled != nil {
+			enabled = *cfg.Enabled
+		}
+		stamp := now()
+		row := &domain.WebSearchProvider{
+			ID: cfg.ID, Position: position, Enabled: enabled,
+			SecretRef: cfg.SecretRef, APIKeyEnv: cfg.APIKeyEnv, BaseURL: cfg.BaseURL,
+			CreatedAt: stamp, UpdatedAt: stamp,
+		}
+		if err := store.CreateWebSearchProvider(ctx, row); err != nil {
+			return fmt.Errorf("websearch provider %s: %w", cfg.ID, err)
+		}
+	}
+	return nil
 }
 
 // validateMCPServer normalizes defaults and enforces the no-raw-secret rule.

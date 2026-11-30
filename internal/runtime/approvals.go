@@ -66,8 +66,12 @@ type ApprovalCoordinator struct {
 	engine  *policy.Engine
 	mu      sync.Mutex
 	waiters map[string]chan ApprovalResult
-	now     func() time.Time
-	newID   func() string
+	// conversationAllow remembers "Allow for this conversation" for web search.
+	conversationAllow map[string]bool
+	// webSearchChainHash invalidates project grants when the chain changes.
+	webSearchChainHash func() string
+	now                func() time.Time
+	newID              func() string
 }
 
 func NewApprovalCoordinator(store ApprovalStore, engine *policy.Engine) *ApprovalCoordinator {
@@ -76,9 +80,13 @@ func NewApprovalCoordinator(store ApprovalStore, engine *policy.Engine) *Approva
 	}
 	return &ApprovalCoordinator{
 		store: store, engine: engine, waiters: make(map[string]chan ApprovalResult),
-		now: time.Now, newID: randomApprovalID,
+		conversationAllow: make(map[string]bool), now: time.Now, newID: randomApprovalID,
 	}
 }
+
+// SetWebSearchChainHash wires the current provider-chain identity into grant
+// validation. A chain change makes old web search grants stale.
+func (c *ApprovalCoordinator) SetWebSearchChainHash(fn func() string) { c.webSearchChainHash = fn }
 
 // Authorize evaluates policy and, if needed, waits for a user decision. A
 // previously resolved decision is reused by a resumed attempt without asking
@@ -90,7 +98,19 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	}
 	argsHash := policy.HashArguments(req.Arguments)
 	snapshot := c.engine.Snapshot()
-	grant, err := c.store.HasGrant(ctx, req.ProjectID, req.ToolID, hashString(resourceOf(req.ToolID, req.Arguments)), snapshot.Hash)
+	if req.ToolID == "websearch" {
+		c.mu.Lock()
+		allowed := c.conversationAllow[req.ConversationID]
+		c.mu.Unlock()
+		if allowed {
+			return ApprovalResult{Allowed: true}, nil
+		}
+	}
+	resourceHash := hashString(resourceOf(req.ToolID, req.Arguments))
+	if req.ToolID == "websearch" {
+		resourceHash = c.webSearchGrantHash(resourceOf(req.ToolID, req.Arguments))
+	}
+	grant, err := c.store.HasGrant(ctx, req.ProjectID, req.ToolID, resourceHash, snapshot.Hash)
 	if err != nil {
 		return ApprovalResult{}, err
 	}
@@ -147,7 +167,8 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 // cannot be bound, so it fails closed instead of silently inheriting a decision.
 // The policy snapshot is always rechecked as well (TAD §15.8).
 func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision string, arguments json.RawMessage) error {
-	if decision != domain.ApprovalAllowOnce && decision != domain.ApprovalAlways && decision != domain.ApprovalDeny {
+	if decision != domain.ApprovalAllowOnce && decision != domain.ApprovalAllowConversation &&
+		decision != domain.ApprovalAlways && decision != domain.ApprovalDeny {
 		return domain.ErrInvalidDecision
 	}
 	a, err := c.store.GetApproval(ctx, approvalID)
@@ -168,13 +189,22 @@ func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision 
 		return domain.ErrApprovalStale
 	}
 	if decision == domain.ApprovalAlways {
+		resourceHash := hashString(a.Resource)
+		if a.ToolID == "websearch" {
+			resourceHash = c.webSearchGrantHash(a.ToolID)
+		}
 		g := &domain.PolicyGrant{
 			ID: c.newID(), ProjectID: a.ProjectID, ToolID: a.ToolID,
-			ResourceHash: hashString(a.Resource), PolicyHash: a.PolicyHash, CreatedAt: c.now(),
+			ResourceHash: resourceHash, PolicyHash: a.PolicyHash, CreatedAt: c.now(),
 		}
 		if err := c.store.AddGrant(ctx, g); err != nil {
 			return err
 		}
+	}
+	if decision == domain.ApprovalAllowConversation && a.ToolID == "websearch" && a.ConversationID != "" {
+		c.mu.Lock()
+		c.conversationAllow[a.ConversationID] = true
+		c.mu.Unlock()
 	}
 	now := c.now()
 	if err := c.store.ResolveApproval(ctx, approvalID, domain.ApprovalResolved, decision, now); err != nil {
@@ -260,6 +290,14 @@ func resourceOf(toolID string, args json.RawMessage) string {
 	default:
 		return toolID
 	}
+}
+
+func (c *ApprovalCoordinator) webSearchGrantHash(resource string) string {
+	key := resource
+	if c.webSearchChainHash != nil {
+		key += "|" + c.webSearchChainHash()
+	}
+	return hashString(key)
 }
 
 func randomApprovalID() string {

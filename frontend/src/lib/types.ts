@@ -179,6 +179,8 @@ export interface Message {
   /** Image descriptors derived from canonical image parts (ticket #66). */
   media?: Attachment[];
   createdAt: string;
+  /** Run that produced an assistant answer; used to attach search sources. */
+  runId?: string;
   /** Attached when the answer's run recorded usage; absent otherwise. */
   usage?: UsageData;
 }
@@ -243,6 +245,15 @@ export interface CompactionRecord {
 }
 
 /** One visible step in the activity timeline (ticket #22). */
+export interface SearchSource {
+  n: number;
+  title: string;
+  url: string;
+  excerpt?: string;
+  published?: string;
+  provider?: string;
+}
+
 export interface ToolStep {
   callId: string;
   name: string;
@@ -253,6 +264,9 @@ export interface ToolStep {
   output?: string;
   summary?: string;
   artifactRef?: string;
+  egress?: string;
+  provider?: string;
+  resultCount?: number;
   at: string;
 }
 
@@ -262,6 +276,7 @@ export interface Approval {
   runId: string;
   callId: string;
   toolId: string;
+  projectId?: string;
   status: string;
   action: string;
   resource: string;
@@ -273,7 +288,7 @@ export interface Approval {
   policyHash: string;
 }
 
-export type ApprovalDecision = 'allow_once' | 'always' | 'deny';
+export type ApprovalDecision = 'allow_once' | 'allow_conversation' | 'always' | 'deny';
 
 /** Sidebar signal for runs that need attention outside the open chat. */
 export type SidebarBadge = 'waiting' | 'finished';

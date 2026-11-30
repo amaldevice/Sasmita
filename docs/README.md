@@ -7,6 +7,7 @@ Sasmita is macOS-first. Windows and Linux are planned for a later release.
 | Install, build, or complete a first run | [Getting started](getting-started.md) |
 | Understand the chat surface, artifacts, approvals, and settings | [Using Sasmita](using-sasmita.md) |
 | Add providers, model files, or environment variables | [Configuration](configuration.md) |
+| Read the locked design for web search v1 | [Web search spec](websearch-v1.md) |
 | See exactly what ships and what is verified | [FEATURE.md](../FEATURE.md) |
 | See what TAD v0.3 still leaves open | [Development gaps](development.md) |
 | Understand product intent and terminology | [PRODUCT.md](../PRODUCT.md) and [GLOSSARY.md](../GLOSSARY.md) |

@@ -64,6 +64,10 @@ func (l *loopAgent) Run(ctx context.Context, _ *adk.AgentInput, _ ...adk.AgentRu
 
 func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) (Result, error) {
 	var result Result
+	maxTurns := l.engine.cfg.MaxTurns
+	if l.req.MaxTurns > 0 {
+		maxTurns = l.req.MaxTurns
+	}
 	if l.req.CheckpointID != "" {
 		// A resumed attempt continues from the state saved at the approval
 		// wait, not from a fresh active context.
@@ -74,7 +78,7 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		provider = l.engine.cfg.Provider
 	}
 	var allText strings.Builder
-	for turn := 0; turn < l.engine.cfg.MaxTurns; turn++ {
+	for turn := 0; turn < maxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
@@ -111,14 +115,14 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			result.Blocks = blocks
 			return result, nil
 		}
-		if turn == l.engine.cfg.MaxTurns-1 {
-			return result, fmt.Errorf("agent exceeded %d tool turns", l.engine.cfg.MaxTurns)
+		if turn == maxTurns-1 {
+			return result, fmt.Errorf("agent exceeded %d tool turns", maxTurns)
 		}
 		if err := l.dispatchCalls(ctx, calls, blocks, emit); err != nil {
 			return result, err
 		}
 	}
-	return result, fmt.Errorf("agent exceeded %d tool turns", l.engine.cfg.MaxTurns)
+	return result, fmt.Errorf("agent exceeded %d tool turns", maxTurns)
 }
 
 // The bounded revision loop spans provider turns, so its state lives on the
@@ -245,7 +249,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			Kind: domain.AgentToolProposed,
 			Tool: domain.ToolActivity{
 				CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
-				Executed: false,
+				Egress: string(egress), Executed: false,
 			},
 		})
 		assistantBlocks = append(assistantBlocks, toolUseBlock(call, rawByID[call.ID]))
@@ -308,7 +312,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		}
 		activity := domain.ToolActivity{
 			CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
-			Executed: err == nil, DurationMS: time.Since(started).Milliseconds(),
+			Egress: string(egress), Executed: err == nil, DurationMS: time.Since(started).Milliseconds(),
 		}
 		if err != nil {
 			activity.Error = err.Error()

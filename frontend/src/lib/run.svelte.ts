@@ -1,8 +1,9 @@
 import { answerFromSnapshot } from './activity';
-import type { Approval } from './types';
+import type { Approval, SearchSource } from './types';
 import { usageFromEvent, type UsageData } from './usage';
 import type { RunEvent, RunSnapshot, ToolStep, UIBlock } from './types';
 import { parseUIBlock } from './uiblocks';
+import { sourcesFromOutput } from './websearch';
 
 /**
  * Reduces the versioned RunEvent stream into the answer shown in the chat.
@@ -19,6 +20,10 @@ export class ChatRun {
   deltaCount = $state(0);
   usage = $state<UsageData | null>(null);
   steps = $state<ToolStep[]>([]);
+  sources = $state<SearchSource[]>([]);
+  webSearchUnavailable = $state(false);
+  providerFromSearch = $state('');
+  resultCountFromSearch = $state(0);
   approval = $state<Approval | null>(null);
   blocks = $state<UIBlock[]>([]);
   /** A visual tool was proposed but its visual has not arrived yet. */
@@ -56,6 +61,8 @@ export class ChatRun {
     this.deltaCount = 0;
     this.usage = null;
     this.steps = [];
+    this.sources = [];
+    this.webSearchUnavailable = false;
     this.approval = null;
     this.blocks = [];
     this.visualPending = false;
@@ -128,6 +135,19 @@ export class ChatRun {
           this.visualPending = false;
         }
         if (payload.artifactRef) this.artifactRef = payload.artifactRef;
+        if (event.type === 'tool.executed' && payload.name === 'websearch') {
+          const { sources, unavailable } = sourcesFromOutput(payload.output);
+          if (unavailable) this.webSearchUnavailable = true;
+          else this.sources = sources;
+          try {
+            const out = JSON.parse(typeof payload.output === 'string' ? payload.output : '{}');
+            this.providerFromSearch = out.provider ?? '';
+            this.resultCountFromSearch = Array.isArray(out.results) ? out.results.length : 0;
+          } catch {
+            this.providerFromSearch = '';
+            this.resultCountFromSearch = 0;
+          }
+        }
         const phase = event.type.slice('tool.'.length) as ToolStep['phase'];
         this.steps = [
           ...this.steps,
@@ -136,6 +156,9 @@ export class ChatRun {
             name: payload.name ?? '',
             phase,
             risk: payload.risk,
+            provider: payload.name === 'websearch' ? this.providerFromSearch : undefined,
+            resultCount: payload.name === 'websearch' ? this.resultCountFromSearch : undefined,
+            egress: (payload as { egress?: string }).egress,
             input:
               typeof payload.input === 'string'
                 ? payload.input

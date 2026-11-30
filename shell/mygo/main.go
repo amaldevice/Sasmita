@@ -37,6 +37,7 @@ type shellService struct {
 	live        liveReporter
 	notifier    desktopNotifier
 	tray        *shellTray
+	webSearch   *appsvc.WebSearchService
 }
 
 func (s *shellService) CreateConversation(ctx context.Context, projectID, title, modeID string) (desktop.ConversationDTO, error) {
@@ -101,6 +102,30 @@ func (s *shellService) ListModels(ctx context.Context, profileID string) ([]desk
 
 func (s *shellService) TestConnection(ctx context.Context, profileID string) (desktop.ConnectionResultDTO, error) {
 	return s.bindings.TestConnection(ctx, profileID)
+}
+
+func (s *shellService) ListWebSearchProviders(ctx context.Context) ([]desktop.WebSearchProviderDTO, error) {
+	return s.bindings.ListWebSearchProviders(ctx)
+}
+
+func (s *shellService) UpdateWebSearchProvider(ctx context.Context, id string, req desktop.UpdateWebSearchProviderRequestDTO) (desktop.WebSearchProviderDTO, error) {
+	return s.bindings.UpdateWebSearchProvider(ctx, id, req)
+}
+
+func (s *shellService) SetWebSearchEnabled(ctx context.Context, enabled bool) error {
+	return s.bindings.SetWebSearchEnabled(ctx, enabled)
+}
+
+func (s *shellService) TestWebSearchProvider(ctx context.Context, id string) (desktop.ConnectionResultDTO, error) {
+	return s.bindings.TestWebSearchProvider(ctx, id)
+}
+
+func (s *shellService) AdoptWebSearchEnv(ctx context.Context, id string) (desktop.WebSearchProviderDTO, error) {
+	return s.bindings.AdoptWebSearchEnv(ctx, id)
+}
+
+func (s *shellService) DetectSearXNG(ctx context.Context) (bool, error) {
+	return s.bindings.DetectSearXNG(ctx)
 }
 
 // Onboarding commands. Detection uses a short protocol-aware probe; example
@@ -293,6 +318,9 @@ func setup(shell *shellService) error {
 	appCfg := appConfig(adapter, modelRef, artifactsDir, artifactService)
 	appCfg.Media = mediaStore
 	appCfg.MCPTools = mcpManager
+	webSearch := appsvc.NewWebSearchService(store, keyStore)
+	appCfg.WebSearch = webSearch
+	shell.webSearch = webSearch
 	app := appsvc.New(store, appCfg)
 	// Runs left active by a previous process cannot still be executing here.
 	if _, err := app.RecoverStaleRuns(context.Background()); err != nil {
@@ -308,6 +336,9 @@ func setup(shell *shellService) error {
 		configuredModels = file.Models()
 		if err := configfile.Seed(context.Background(), file, store, keyStore, time.Now); err != nil {
 			log.Printf("config seed: %v", err)
+		}
+		if err := configfile.SeedWebSearch(context.Background(), file, store, keyStore, time.Now); err != nil {
+			log.Printf("websearch config seed: %v", err)
 		}
 	}
 	// Models marked limited support by the S3 gate (via config) lose the
@@ -334,10 +365,14 @@ func setup(shell *shellService) error {
 		Secrets: keyStore,
 		Models:  configuredModels,
 	})
+	if err := webSearch.Refresh(context.Background()); err != nil {
+		log.Printf("websearch chain refresh: %v", err)
+	}
 	// A run carrying a profile ID resolves its base URL and keychain secret
 	// from this service instead of using the shell's default adapter.
 	app.SetProviderResolver(providerService.AdapterFor)
 	bindings := desktop.NewServiceWithProviders(app, providerService)
+	bindings.SetWebSearch(webSearch, store, keyStore)
 	bindings.SetUIDataDir(artifactsDir)
 	bindings.SetMedia(mediaService)
 	bindings.SetBackup(data)

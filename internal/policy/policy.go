@@ -102,6 +102,7 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 		Overwrite bool   `json:"overwrite"`
 		Command   string `json:"command"`
 		SQL       string `json:"sql"`
+		Query     string `json:"query"`
 	}
 	_ = json.Unmarshal(req.Arguments, &args)
 	decisionWith := func(outcome Outcome, reason, action, resource, impact string) Decision {
@@ -253,6 +254,14 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 		d := decisionWith(Approval, "external side effect", "Mengirim ke luar aplikasi", req.ToolID, "Data akan keluar dari aplikasi; tidak bisa dibatalkan setelah dikirim.")
 		if hasGrant {
 			d.Outcome, d.Reason = Allow, "project grant covers this operation"
+		}
+		return d
+	case "websearch":
+		query := strings.TrimSpace(args.Query)
+		d := decisionWith(Approval, "web search sends the query outside the app", "Mencari web", query,
+			"Query dikirim ke provider web search yang aktif; tidak ada berkas atau isi project yang dikirim.")
+		if hasGrant {
+			d.Outcome, d.Reason = Allow, "project grant covers this web search"
 		}
 		return d
 	case "delete_many", "delete_user_file", "move_many":

@@ -31,12 +31,23 @@
     <dd data-testid="approval-impact">{approval.impact}</dd>
   </dl>
   <div class="actions">
+    {#if approval.toolId === 'websearch'}
+      <button
+        class="primary"
+        data-testid="approve-conversation"
+        onclick={() => onresolve('allow_conversation')}
+      >
+        {i18n.locale === 'id' ? 'Izinkan untuk percakapan ini' : 'Allow for this conversation'}
+      </button>
+    {/if}
     <button class="primary" data-testid="approve-once" onclick={() => onresolve('allow_once')}>
       {i18n.t('allowOnce')}
     </button>
-    <button class="secondary" data-testid="approve-always" onclick={() => onresolve('always')}>
-      {i18n.t('allowAlways')}
-    </button>
+    {#if approval.toolId !== 'websearch' || approval.projectId}
+      <button class="secondary" data-testid="approve-always" onclick={() => onresolve('always')}>
+        {i18n.t('allowAlways')}
+      </button>
+    {/if}
     <button class="ghost" data-testid="deny-approval" onclick={() => onresolve('deny')}>
       {i18n.t('deny')}
     </button>

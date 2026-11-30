@@ -68,6 +68,7 @@ type ToolActivity struct {
 	Risk            string
 	Input           json.RawMessage
 	Output          string
+	Egress          string
 	Summary         string
 	ArtifactID      string
 	ArtifactRef     string
@@ -87,6 +88,7 @@ type ToolPayload struct {
 	Risk        string          `json:"risk,omitempty"`
 	Input       json.RawMessage `json:"input,omitempty"`
 	Output      string          `json:"output,omitempty"`
+	Egress      string          `json:"egress,omitempty"`
 	Summary     string          `json:"summary,omitempty"`
 	ArtifactRef string          `json:"artifactRef,omitempty"`
 	Truncated   bool            `json:"truncated,omitempty"`

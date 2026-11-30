@@ -6,6 +6,10 @@
 
 ADR ini ditulis untuk macOS dan menyebut "kunci masuk macOS Keychain". Implementasi saat ini memakai port `secrets.Store` dengan backend per-OS (Keychain, Windows Credential Manager, libsecret); keputusan tanpa provider bawaan dan aturan `secretRef`/`apiKeyEnv` tidak berubah. Lihat [configuration.md](../configuration.md).
 
+## Dampak web search keyless
+
+Keputusan ini berlaku untuk provider model dan tidak berubah untuk web search. [ADR-0009](0009-keyless-web-search.md) mengizinkan dua jalur web search tanpa kunci pengguna: SearXNG self-host dan Exa MCP. Keduanya bukan provider bawaan, tidak aktif diam-diam, dan tidak memakai kunci milik Sasmita. Exa MCP memakai shared anonymous pool yang harus diaktifkan eksplisit oleh pengguna; itu adalah pengecualian yang disadari, bukan kunci aplikasi bersama yang dibundel. Seperti provider model, web search tetap error `config` sampai pengguna memilih atau mengaktifkan penyedia.
+
 ## Considered Options
 
 - Provider bawaan dengan kunci aplikasi bersama: praktis, tapi kuota, ToS, biaya, dan egress melekat pada akun bersama; ditolak untuk distribusi OSS.

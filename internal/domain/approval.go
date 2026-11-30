@@ -35,9 +35,10 @@ const (
 	ApprovalResolved   = "resolved"
 	ApprovalSuperseded = "superseded"
 
-	ApprovalAllowOnce = "allow_once"
-	ApprovalAlways    = "always"
-	ApprovalDeny      = "deny"
+	ApprovalAllowOnce         = "allow_once"
+	ApprovalAllowConversation = "allow_conversation"
+	ApprovalAlways            = "always"
+	ApprovalDeny              = "deny"
 )
 
 // PolicyGrant is the project-local result of "always allow in this project".
