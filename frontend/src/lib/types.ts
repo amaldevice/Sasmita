@@ -276,6 +276,7 @@ export interface Approval {
   runId: string;
   callId: string;
   toolId: string;
+  projectId?: string;
   status: string;
   action: string;
   resource: string;

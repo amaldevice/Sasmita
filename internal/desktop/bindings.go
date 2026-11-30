@@ -169,6 +169,7 @@ type ApprovalDTO struct {
 	RunID      string `json:"runId"`
 	CallID     string `json:"callId"`
 	ToolID     string `json:"toolId"`
+	ProjectID  string `json:"projectId,omitempty"`
 	Status     string `json:"status"`
 	Action     string `json:"action"`
 	Resource   string `json:"resource"`
@@ -547,7 +548,7 @@ func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision, arg
 
 func approvalDTO(a domain.Approval) ApprovalDTO {
 	return ApprovalDTO{
-		ApprovalID: a.ID, RunID: a.RunID, CallID: a.CallID, ToolID: a.ToolID,
+		ApprovalID: a.ID, RunID: a.RunID, CallID: a.CallID, ToolID: a.ToolID, ProjectID: a.ProjectID,
 		Status: a.Status, Action: a.Action, Resource: a.Resource, Impact: a.Impact,
 		Message: a.Message, Arguments: string(a.Arguments),
 		ArgsHash: a.ArgsHash, PolicyHash: a.PolicyHash,

@@ -43,9 +43,11 @@
     <button class="primary" data-testid="approve-once" onclick={() => onresolve('allow_once')}>
       {i18n.t('allowOnce')}
     </button>
-    <button class="secondary" data-testid="approve-always" onclick={() => onresolve('always')}>
-      {i18n.t('allowAlways')}
-    </button>
+    {#if approval.toolId !== 'websearch' || approval.projectId}
+      <button class="secondary" data-testid="approve-always" onclick={() => onresolve('always')}>
+        {i18n.t('allowAlways')}
+      </button>
+    {/if}
     <button class="ghost" data-testid="deny-approval" onclick={() => onresolve('deny')}>
       {i18n.t('deny')}
     </button>
