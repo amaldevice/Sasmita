@@ -278,3 +278,37 @@ func TestChainHealthSnapshotIsACopy(t *testing.T) {
 		t.Fatalf("snapshot mutation leaked into chain: %q", got)
 	}
 }
+
+func TestChainResetProviderHealthOnly(t *testing.T) {
+	now := chainStateNow
+	providers := []Provider{
+		chainStateTestProvider("p1", false, nil),
+		chainStateTestProvider("p2", true, nil),
+	}
+	c := NewWithHealth(providers, map[string]string{"p2": "key"}, nil, nil, HealthPolicyReset)
+	c.SetNow(func() time.Time { return now })
+	c.applyError("p1", &ProviderError{Kind: ErrorAuth, Status: 401}, now)
+	c.applyError("p2", &ProviderError{Kind: ErrorQuota, Status: 429, RetryAfter: time.Minute}, now)
+
+	c.ResetProviderHealth("p1")
+
+	if got := c.States(); got["p1"] != StateReady || got["p2"] != StateCoolingDown {
+		t.Fatalf("states after per-provider reset = %v, want p1 ready / p2 cooling_down", got)
+	}
+	if got := c.HealthSnapshot()["p2"].CooldownUntil; !got.Equal(now.Add(time.Minute)) {
+		t.Fatalf("p2 deadline changed: %v, want %v", got, now.Add(time.Minute))
+	}
+
+	c.ResetProviderHealth("p2")
+	if got := c.States()["p2"]; got != StateReady {
+		t.Fatalf("p2 state after reset = %q, want ready", got)
+	}
+
+	// Resetting back to the config-derived base must respect a missing key.
+	c.applyError("p2", &ProviderError{Kind: ErrorAuth, Status: 401}, now)
+	delete(c.keys, "p2")
+	c.ResetProviderHealth("p2")
+	if got := c.States()["p2"]; got != StateNoKey {
+		t.Fatalf("p2 state after reset without key = %q, want no_key", got)
+	}
+}
