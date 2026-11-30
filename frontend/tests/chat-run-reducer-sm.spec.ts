@@ -10,7 +10,7 @@ import type { Approval, RunEvent, RunSnapshot } from '../src/lib/types';
 
 const STAMP = '2026-11-30T10:00:00.000Z';
 
-function event(seq: number, type: string, payload: Record<string, unknown>): RunEvent {
+function event(seq: number, type: string, payload: object): RunEvent {
   return { runId: 'r1', seq, type, timestamp: STAMP, payload: { version: 1, ...payload } };
 }
 
@@ -114,8 +114,8 @@ test('a rejected send rolls back to idle and keeps the error copy', () => {
 
 test('stale events cannot overwrite a newer state', () => {
   let state = reduceRun(initialRunState(), { type: 'begin' });
-  state = reduceRun(state, { type: 'event', event(3, 'run.started', {}) });
-  state = reduceRun(state, { type: 'event', event(2, 'run.failed', { message: 'stale' }) });
+  state = reduceRun(state, { type: 'event', event: event(3, 'run.started', {}) });
+  state = reduceRun(state, { type: 'event', event: event(2, 'run.failed', { message: 'stale' }) });
   expect(state.status).toBe('running');
 });
 
