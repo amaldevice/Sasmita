@@ -110,7 +110,7 @@ func TestRefreshPreservesStickyDisableWhenConfigUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := svc.ChainHash()
-	_, provider, err := svc.Search(ctx, websearch.Query{Text: "x"})
+	provider, _, err := svc.Search(ctx, websearch.Query{Text: "x"})
 	if err != nil || provider != "searxng" {
 		t.Fatalf("first search: provider=%q err=%v", provider, err)
 	}
@@ -124,7 +124,7 @@ func TestRefreshPreservesStickyDisableWhenConfigUnchanged(t *testing.T) {
 	if svc.ChainHash() != before {
 		t.Fatal("unchanged config changed chain hash")
 	}
-	_, provider, err = svc.Search(ctx, websearch.Query{Text: "x"})
+	provider, _, err = svc.Search(ctx, websearch.Query{Text: "x"})
 	if err != nil || provider != "searxng" {
 		t.Fatalf("search after refresh: provider=%q err=%v", provider, err)
 	}
@@ -252,7 +252,7 @@ func TestRefreshPreservesCooldownDeadlineAcrossUnchangedRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := svc.ChainHash()
-	if _, provider, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
+	if provider, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
 		t.Fatalf("first search: provider=%q err=%v", provider, err)
 	}
 	if err := svc.Refresh(ctx); err != nil {
@@ -260,7 +260,7 @@ func TestRefreshPreservesCooldownDeadlineAcrossUnchangedRefresh(t *testing.T) {
 	}
 
 	now = now.Add(9 * time.Second)
-	if _, provider, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
+	if provider, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
 		t.Fatalf("before expiry: provider=%q err=%v", provider, err)
 	}
 	if *counters["tinysearch"] != 1 {
@@ -268,7 +268,7 @@ func TestRefreshPreservesCooldownDeadlineAcrossUnchangedRefresh(t *testing.T) {
 	}
 
 	now = now.Add(2 * time.Second)
-	if _, provider, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
+	if provider, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
 		t.Fatalf("after expiry: provider=%q err=%v", provider, err)
 	}
 	if *counters["tinysearch"] != 2 {
@@ -297,7 +297,7 @@ func TestRefreshDerivesDisabledStateFromPersistedEnabled(t *testing.T) {
 	if err := svc.Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, provider, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
+	if provider, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
 		t.Fatalf("disabled provider was attempted: provider=%q err=%v", provider, err)
 	}
 	if *counters["tinysearch"] != 0 {

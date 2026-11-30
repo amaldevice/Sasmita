@@ -1,15 +1,19 @@
 ---- MODULE ChatRunUI ----
 EXTENDS FiniteSets, Integers
 
-\* Faithful bounded model of frontend/src/lib/run.svelte.ts (ChatRun)
-\* and its callers in frontend/src/App.svelte.
+\* Faithful bounded model of the single ChatRun reducer introduced by #123:
+\* frontend/src/lib/runState.ts (reduceRun) and its callers in App.svelte.
+\* Actions below are named after the RunUIAction variants. `streaming` and
+\* `cancelling` model what the UI observes through ChatRun's getters:
+\* streaming = liveStream /\ isActiveStatus(status), cancelling = status = "cancelling".
 
 VARIABLES status, streaming, cancelling, visualPending, hasApproval, lastVisualEvent
 
 vars == <<status, streaming, cancelling, visualPending, hasApproval, lastVisualEvent>>
 
 SettledStatuses == {"completed", "failed", "cancelled", "interrupted"}
-ActiveStatuses == {"queued", "preparing", "running", "awaiting_approval", "cancelling"}
+ActiveStatuses == {"queued", "preparing", "running", "awaiting_approval", "awaiting_user", "paused", "cancelling"}
+VisualEvents == {"none", "proposed", "executed", "failed", "denied"}
 
 Init ==
   /\ status = "none"
@@ -19,68 +23,88 @@ Init ==
   /\ hasApproval = FALSE
   /\ lastVisualEvent = "none"
 
-\* App.svelte onMount: hydrates pending approvals without setting status = "awaiting_approval".
+\* hydrateApproval: one action sets both the card and its awaiting status.
 HydratePendingApproval ==
   /\ status = "none"
   /\ ~streaming
   /\ ~hasApproval
-  /\ hasApproval' = TRUE
-  /\ UNCHANGED <<status, streaming, cancelling, visualPending, lastVisualEvent>>
-
-\* ChatRun.begin() before startRun / resumeRun
-Begin ==
-  /\ ~streaming
-  /\ status' = "none"
+  /\ status' = "awaiting_approval"
   /\ streaming' = TRUE
+  /\ hasApproval' = TRUE
   /\ cancelling' = FALSE
   /\ visualPending' = FALSE
-  /\ hasApproval' = FALSE
   /\ lastVisualEvent' = "none"
 
-\* App.svelte send() catch branch: rolls back streaming without resetting status.
+\* begin: called by send() and continueRun(); code sets status = "queued".
+Begin ==
+  /\ ~streaming
+  /\ status' = "queued"
+  /\ streaming' = TRUE
+  /\ cancelling' = FALSE
+  /\ hasApproval' = FALSE
+  /\ visualPending' = FALSE
+  /\ lastVisualEvent' = "none"
+
+\* sendFailed: startRun rejected; reset to idle and drop all run artifacts.
 SendCatchError ==
   /\ streaming
-  /\ status = "none"
+  /\ status' = "none"
   /\ streaming' = FALSE
-  /\ UNCHANGED <<status, cancelling, visualPending, hasApproval, lastVisualEvent>>
+  /\ cancelling' = FALSE
+  /\ hasApproval' = FALSE
+  /\ visualPending' = FALSE
+  /\ lastVisualEvent' = "none"
 
-\* run.queued / run.preparing / run.started
+\* event: run.queued / run.preparing / run.started
+\* Leaving a waiting state retires the card so it always agrees with status.
 EventQueued ==
   /\ streaming
   /\ status' = "queued"
-  /\ UNCHANGED <<streaming, cancelling, visualPending, hasApproval, lastVisualEvent>>
+  /\ hasApproval' = FALSE
+  /\ UNCHANGED <<streaming, cancelling, visualPending, lastVisualEvent>>
 
 EventPreparing ==
   /\ streaming
   /\ status' = "preparing"
-  /\ UNCHANGED <<streaming, cancelling, visualPending, hasApproval, lastVisualEvent>>
+  /\ hasApproval' = FALSE
+  /\ UNCHANGED <<streaming, cancelling, visualPending, lastVisualEvent>>
 
 EventStarted ==
   /\ streaming
   /\ status' = "running"
-  /\ UNCHANGED <<streaming, cancelling, visualPending, hasApproval, lastVisualEvent>>
+  /\ hasApproval' = FALSE
+  /\ UNCHANGED <<streaming, cancelling, visualPending, lastVisualEvent>>
 
-\* run.cancelling
+\* event: run.cancelling
 EventCancelling ==
   /\ streaming
   /\ status' = "cancelling"
   /\ cancelling' = TRUE
-  /\ UNCHANGED <<streaming, visualPending, hasApproval, lastVisualEvent>>
+  /\ hasApproval' = FALSE
+  /\ UNCHANGED <<streaming, visualPending, lastVisualEvent>>
 
-\* tool.approval_required
+\* event: tool.approval_required
 EventApprovalRequired ==
   /\ streaming
   /\ status' = "awaiting_approval"
   /\ hasApproval' = TRUE
   /\ UNCHANGED <<streaming, cancelling, visualPending, lastVisualEvent>>
 
-\* App.svelte resolveApproval(): calls run.clearApproval() optimistically without changing status.
+\* approvalResolved: clear the card optimistically, keep the waiting status.
 ResolveApprovalOptimistic ==
   /\ hasApproval
   /\ hasApproval' = FALSE
   /\ UNCHANGED <<status, streaming, cancelling, visualPending, lastVisualEvent>>
 
-\* tool.proposed for render_ui / create_artifact
+\* approvalResolveFailed: IPC refused the decision, restore the card.
+ApprovalResolveFailed ==
+  /\ status = "awaiting_approval"
+  /\ ~hasApproval
+  /\ hasApproval' = TRUE
+  /\ streaming' = TRUE
+  /\ UNCHANGED <<status, cancelling, visualPending, lastVisualEvent>>
+
+\* event: tool.proposed for render_ui / create_artifact
 EventVisualProposed ==
   /\ streaming
   /\ status \in {"running", "awaiting_approval"}
@@ -88,7 +112,7 @@ EventVisualProposed ==
   /\ lastVisualEvent' = "proposed"
   /\ UNCHANGED <<status, streaming, cancelling, hasApproval>>
 
-\* tool.executed / tool.artifact / ui.block for visual tools
+\* event: tool.executed / tool.artifact / ui.block for a visual tool
 EventVisualExecuted ==
   /\ streaming
   /\ visualPending
@@ -97,22 +121,24 @@ EventVisualExecuted ==
   /\ lastVisualEvent' = "executed"
   /\ UNCHANGED <<status, streaming, cancelling>>
 
-\* tool.failed for a visual tool. True to code: does NOT clear visualPending.
+\* event: tool.failed for a visual tool - every visual result closes the skeleton.
 EventVisualFailed ==
   /\ streaming
   /\ visualPending
+  /\ visualPending' = FALSE
   /\ lastVisualEvent' = "failed"
-  /\ UNCHANGED <<status, streaming, cancelling, visualPending, hasApproval>>
+  /\ UNCHANGED <<status, streaming, cancelling, hasApproval>>
 
-\* tool.denied for a visual tool. True to code: clears approval, does NOT clear visualPending.
+\* event: tool.denied for a visual tool
 EventVisualDenied ==
   /\ streaming
   /\ visualPending
+  /\ visualPending' = FALSE
   /\ hasApproval' = FALSE
   /\ lastVisualEvent' = "denied"
-  /\ UNCHANGED <<status, streaming, cancelling, visualPending>>
+  /\ UNCHANGED <<status, streaming, cancelling>>
 
-\* run.completed / run.failed / run.cancelled
+\* event: run.completed / run.failed / run.cancelled - one settle() helper.
 EventTerminal(nextStatus) ==
   /\ streaming
   /\ nextStatus \in {"completed", "failed", "cancelled"}
@@ -123,22 +149,41 @@ EventTerminal(nextStatus) ==
   /\ visualPending' = FALSE
   /\ lastVisualEvent' = "none"
 
-\* run.interrupted
+\* event: run.interrupted also clears the approval card (no stale Continue card).
 EventInterrupted ==
   /\ streaming
   /\ status' = "interrupted"
   /\ streaming' = FALSE
+  /\ cancelling' = FALSE
   /\ visualPending' = FALSE
+  /\ hasApproval' = FALSE
   /\ lastVisualEvent' = "none"
-  /\ UNCHANGED <<cancelling, hasApproval>>
 
-\* ChatRun.restore() on an active run forces streaming = FALSE.
+\* restore: an active snapshot stays live; visualPending mirrors the replayed
+\* last visual event; the card is reconciled with what is still pending.
 RestoreActive ==
   /\ ~streaming
-  /\ status' = "running"
-  /\ streaming' = FALSE
-  /\ cancelling' = FALSE
-  /\ UNCHANGED <<visualPending, hasApproval, lastVisualEvent>>
+  /\ \E s \in ActiveStatuses:
+     \E v \in VisualEvents:
+       /\ \E a \in BOOLEAN:
+            /\ status' = s
+            /\ streaming' = TRUE
+            /\ cancelling' = (s = "cancelling")
+            /\ lastVisualEvent' = v
+            /\ visualPending' = (v = "proposed")
+            /\ hasApproval' = a
+            /\ a => status' = "awaiting_approval"
+
+\* restore: a settled snapshot clears every stale live artifact.
+RestoreSettled ==
+  /\ ~streaming
+  /\ \E s \in SettledStatuses:
+       /\ status' = s
+       /\ streaming' = FALSE
+       /\ cancelling' = FALSE
+       /\ visualPending' = FALSE
+       /\ hasApproval' = FALSE
+       /\ lastVisualEvent' = "none"
 
 Done ==
   /\ status \in SettledStatuses
@@ -154,6 +199,7 @@ Next == HydratePendingApproval
      \/ EventCancelling
      \/ EventApprovalRequired
      \/ ResolveApprovalOptimistic
+     \/ ApprovalResolveFailed
      \/ EventVisualProposed
      \/ EventVisualExecuted
      \/ EventVisualFailed
@@ -161,6 +207,7 @@ Next == HydratePendingApproval
      \/ (\E s \in {"completed", "failed", "cancelled"} : EventTerminal(s))
      \/ EventInterrupted
      \/ RestoreActive
+     \/ RestoreSettled
      \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -179,5 +226,10 @@ VisualFailureClearsPending ==
 
 ApprovalCardHasAwaitingStatus ==
   hasApproval => status = "awaiting_approval"
+
+\* A settled run may stand still (Done) and an idle run can begin; every active
+\* run keeps a live surface so a terminal action is always available.
+NoDeadlock ==
+  status \in SettledStatuses \/ status = "none" \/ streaming
 
 ====

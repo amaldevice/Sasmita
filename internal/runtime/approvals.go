@@ -58,6 +58,14 @@ type ApprovalResult struct {
 	Reason     string
 }
 
+// conversationAllowance is the process-local web search bypass. It is keyed by
+// conversation and carries the exact policy snapshot and provider chain that
+// created it, so a redeploy, chain change or explicit clear revokes it.
+type conversationAllowance struct {
+	PolicyHash string
+	ChainHash  string
+}
+
 // ApprovalCoordinator binds an approval to exact arguments and a policy
 // snapshot, blocks the run while it waits, and resolves decisions. Waiters are
 // process-local; decisions and checkpoints are not (TAD §15.8, §14.3).
@@ -67,7 +75,7 @@ type ApprovalCoordinator struct {
 	mu      sync.Mutex
 	waiters map[string]chan ApprovalResult
 	// conversationAllow remembers "Allow for this conversation" for web search.
-	conversationAllow map[string]string
+	conversationAllow map[string]conversationAllowance
 	// webSearchChainHash invalidates project grants when the chain changes.
 	webSearchChainHash func() string
 	now                func() time.Time
@@ -80,13 +88,21 @@ func NewApprovalCoordinator(store ApprovalStore, engine *policy.Engine) *Approva
 	}
 	return &ApprovalCoordinator{
 		store: store, engine: engine, waiters: make(map[string]chan ApprovalResult),
-		conversationAllow: make(map[string]string), now: time.Now, newID: randomApprovalID,
+		conversationAllow: make(map[string]conversationAllowance), now: time.Now, newID: randomApprovalID,
 	}
 }
 
 // SetWebSearchChainHash wires the current provider-chain identity into grant
 // validation. A chain change makes old web search grants stale.
 func (c *ApprovalCoordinator) SetWebSearchChainHash(fn func() string) { c.webSearchChainHash = fn }
+
+// ClearConversationAllowance is the explicit invalidation for a deleted or
+// restarted conversation. A process-local allowance must never outlive it.
+func (c *ApprovalCoordinator) ClearConversationAllowance(conversationID string) {
+	c.mu.Lock()
+	delete(c.conversationAllow, conversationID)
+	c.mu.Unlock()
+}
 
 // Authorize evaluates policy and, if needed, waits for a user decision. A
 // previously resolved decision is reused by a resumed attempt without asking
@@ -101,7 +117,7 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	if req.ToolID == "websearch" {
 		scope := c.conversationScope(snapshot.Hash)
 		c.mu.Lock()
-		allowed := scope != "" && c.conversationAllow[req.ConversationID] == scope
+		allowed := c.conversationAllow[req.ConversationID] == scope && scope.PolicyHash != ""
 		c.mu.Unlock()
 		if allowed {
 			return ApprovalResult{Allowed: true}, nil
@@ -139,14 +155,22 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 			if existing.Decision == domain.ApprovalAllowConversation {
 				// The allowance was process-local and is gone after a restart.
 				// Do not deny the resumed call silently: ask on a fresh card.
-				_ = c.store.SupersedeApproval(ctx, existing.ID)
+				// Resolved is terminal, so a rejected supersede is expected;
+				// other errors still fail closed.
+				if err := c.store.SupersedeApproval(ctx, existing.ID); err != nil &&
+					!errors.Is(err, domain.ErrIllegalTransition) {
+					return ApprovalResult{}, err
+				}
 				break
 			}
 			return decisionResult(existing.Decision, existing.ID, decision.Reason), nil
 		case domain.ApprovalPending:
 			return c.wait(ctx, existing, decision.Reason)
 		default:
-			_ = c.store.SupersedeApproval(ctx, existing.ID)
+			if err := c.store.SupersedeApproval(ctx, existing.ID); err != nil &&
+				!errors.Is(err, domain.ErrIllegalTransition) {
+				return ApprovalResult{}, err
+			}
 		}
 	}
 
@@ -169,18 +193,12 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	return c.wait(ctx, a, decision.Reason)
 }
 
-// Resolve verifies the binding before persisting the decision. The caller must
-// send back the exact arguments shown on the card: an empty or changed request
-// cannot be bound, so it fails closed instead of silently inheriting a decision.
-// The policy snapshot is always rechecked as well (TAD §15.8).
-func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision string, arguments json.RawMessage) error {
-	if decision != domain.ApprovalAllowOnce && decision != domain.ApprovalAllowConversation &&
-		decision != domain.ApprovalAlways && decision != domain.ApprovalDeny {
+// canResolve is the one binding check used before a decision is persisted. The
+// caller must echo the exact arguments shown on the card, the stored bytes must
+// still hash to that binding, and the policy snapshot must be unchanged.
+func (c *ApprovalCoordinator) canResolve(a *domain.Approval, decision string, arguments json.RawMessage) error {
+	if !domain.ValidDecision(decision) {
 		return domain.ErrInvalidDecision
-	}
-	a, err := c.store.GetApproval(ctx, approvalID)
-	if err != nil {
-		return err
 	}
 	if a.Status != domain.ApprovalPending {
 		return domain.ErrApprovalResolved
@@ -191,9 +209,21 @@ func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision 
 	if policy.HashArguments(a.Arguments) != a.ArgsHash {
 		return domain.ErrApprovalStale
 	}
-	snapshot := c.engine.Snapshot()
-	if snapshot.Hash != a.PolicyHash {
+	if c.engine.Snapshot().Hash != a.PolicyHash {
 		return domain.ErrApprovalStale
+	}
+	return nil
+}
+
+// Resolve verifies the binding before persisting a decision: a changed or empty
+// echo, stale stored bytes or a new policy snapshot all fail closed (TAD §15.8).
+func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision string, arguments json.RawMessage) error {
+	a, err := c.store.GetApproval(ctx, approvalID)
+	if err != nil {
+		return err
+	}
+	if err := c.canResolve(a, decision, arguments); err != nil {
+		return err
 	}
 	if decision == domain.ApprovalAlways {
 		resourceHash := hashString(a.Resource)
@@ -209,13 +239,15 @@ func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision 
 		}
 	}
 	if decision == domain.ApprovalAllowConversation && a.ToolID == "websearch" && a.ConversationID != "" {
+		scope := c.conversationScope(a.PolicyHash)
 		c.mu.Lock()
-		c.conversationAllow[a.ConversationID] = c.conversationScope(a.PolicyHash)
+		c.conversationAllow[a.ConversationID] = scope
 		c.mu.Unlock()
 	}
 	now := c.now()
 	if err := c.store.ResolveApproval(ctx, approvalID, domain.ApprovalResolved, decision, now); err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
+		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrIllegalApprovalTransition) ||
+			errors.Is(err, domain.ErrApprovalResolved) {
 			return domain.ErrApprovalResolved
 		}
 		return err
@@ -240,9 +272,21 @@ func (c *ApprovalCoordinator) wait(ctx context.Context, a *domain.Approval, reas
 	c.mu.Lock()
 	if existing := c.waiters[a.ID]; existing != nil {
 		c.mu.Unlock()
-		return <-existing, nil
+		select {
+		case result := <-existing:
+			if result.Reason == "" {
+				result.Reason = reason
+			}
+			return result, nil
+		case <-ctx.Done():
+			return ApprovalResult{}, ctx.Err()
+		}
 	}
 	c.waiters[a.ID] = ch
+	// Re-check the persisted status under the same lock: a decision may have
+	// landed between Authorize's lookup and waiter registration. Its wake-up
+	// can only reach a registered waiter, so we must not block a settled card.
+	current, getErr := c.store.GetApproval(ctx, a.ID)
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
@@ -251,6 +295,14 @@ func (c *ApprovalCoordinator) wait(ctx context.Context, a *domain.Approval, reas
 		}
 		c.mu.Unlock()
 	}()
+	if getErr == nil {
+		switch current.Status {
+		case domain.ApprovalResolved:
+			return decisionResult(current.Decision, current.ID, reason), nil
+		case domain.ApprovalSuperseded:
+			return ApprovalResult{Denied: true, ApprovalID: current.ID, Reason: "approval was superseded"}, nil
+		}
+	}
 	select {
 	case result := <-ch:
 		if result.Reason == "" {
@@ -302,10 +354,10 @@ func resourceOf(toolID string, args json.RawMessage) string {
 // conversationScope ties a process-local conversation allowance to the policy
 // snapshot and provider chain that created it. A redeploy or chain change
 // invalidates the allowance instead of silently carrying it forward.
-func (c *ApprovalCoordinator) conversationScope(policyHash string) string {
-	scope := policyHash
+func (c *ApprovalCoordinator) conversationScope(policyHash string) conversationAllowance {
+	scope := conversationAllowance{PolicyHash: policyHash}
 	if c.webSearchChainHash != nil {
-		scope += "|" + c.webSearchChainHash()
+		scope.ChainHash = c.webSearchChainHash()
 	}
 	return scope
 }

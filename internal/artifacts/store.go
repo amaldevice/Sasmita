@@ -97,6 +97,13 @@ func (s *Store) Create(a *Artifact, v Version) error {
 
 // AppendVersion adds a new immutable version to an existing artifact.
 func (s *Store) AppendVersion(id string, v Version) error {
+	return s.AppendVersionWithArtifact(id, nil, v)
+}
+
+// AppendVersionWithArtifact adds a version together with the caller's metadata
+// changes in one write. Rewrite needs it so manifest and sourceKind reach
+// meta.json alongside the new immutable version instead of being dropped.
+func (s *Store) AppendVersionWithArtifact(id string, meta *Artifact, v Version) error {
 	a, err := s.Load(id)
 	if err != nil {
 		return err
@@ -104,7 +111,30 @@ func (s *Store) AppendVersion(id string, v Version) error {
 	if v.Number != len(a.Versions)+1 {
 		return fmt.Errorf("expected version %d, got %d", len(a.Versions)+1, v.Number)
 	}
+	if meta != nil {
+		if meta.Status != a.Status {
+			if err := checkStatusTransition(a.Status, meta.Status); err != nil {
+				return err
+			}
+		}
+		a.Manifest = meta.Manifest
+		a.SourceKind = meta.SourceKind
+		a.Status = meta.Status
+	}
 	return s.writeVersion(&a, v, false)
+}
+
+// checkStatusTransition is the single status guard for disk writes. Repeating
+// the current status is not a transition: watchdog and recovery callers must
+// not silently succeed on an artifact that is already in that state.
+func checkStatusTransition(from, to Status) error {
+	if to != StatusOK && to != StatusFrozeView {
+		return fmt.Errorf("unknown artifact status %q", to)
+	}
+	if from == to || !from.CanTransitionTo(to) {
+		return ErrIllegalArtifactTransition
+	}
+	return nil
 }
 
 func (s *Store) writeVersion(a *Artifact, v Version, isNew bool) error {
@@ -252,11 +282,11 @@ func (s *Store) List() ([]Artifact, error) {
 
 // SetStatus records a watchdog decision without touching any version.
 func (s *Store) SetStatus(id string, status Status) error {
-	if status != StatusOK && status != StatusFrozeView {
-		return fmt.Errorf("unknown artifact status %q", status)
-	}
 	a, err := s.Load(id)
 	if err != nil {
+		return err
+	}
+	if err := checkStatusTransition(a.Status, status); err != nil {
 		return err
 	}
 	a.Status = status
