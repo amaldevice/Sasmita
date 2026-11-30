@@ -91,12 +91,17 @@ test('a superseded edit is never persisted', async ({ page }) => {
   await page.getByTestId('send-button').click();
   await expect(page.getByTestId('assistant-answer')).toContainText('Lihat visual berikut.');
 
-  const block = page.getByTestId('ui-block');
-  await block.getByTestId('ui-slider').evaluate((el: HTMLInputElement) => {
-    el.value = '3';
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+  // Both commits must happen in one browser task: two separate Playwright
+  // actions let the 300 ms debounce expire between them.
+  await page.evaluate(() => {
+    const block = document.querySelector('[data-testid="ui-block"]');
+    const slider = block?.querySelector<HTMLInputElement>('[data-testid="ui-slider"]');
+    const tab = block?.querySelector<HTMLButtonElement>('[data-testid="ui-tab-sample"]');
+    if (!slider || !tab) throw new Error('UI controls not found');
+    slider.value = '3';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    tab.click();
   });
-  await block.getByTestId('ui-tab-sample').click();
   await page.waitForTimeout(450);
 
   const patches = await page.evaluate(() => {
