@@ -309,6 +309,9 @@ func setup(shell *shellService) error {
 		if err := configfile.Seed(context.Background(), file, store, keyStore, time.Now); err != nil {
 			log.Printf("config seed: %v", err)
 		}
+		if err := configfile.SeedWebSearch(context.Background(), file, store, keyStore, time.Now); err != nil {
+			log.Printf("websearch config seed: %v", err)
+		}
 	}
 	// Models marked limited support by the S3 gate (via config) lose the
 	// meta-tools and visual-first instructions on every run.
