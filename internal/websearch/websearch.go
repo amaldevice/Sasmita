@@ -138,41 +138,36 @@ func (p providerFunc) Search(ctx context.Context, q Query, key string) ([]Result
 	return p.search(ctx, q, key)
 }
 
-// Chain tries providers in order, skipping unavailable ones.
+// Chain tries providers in order, skipping unavailable ones. Health lives in
+// one explicit per-provider state (see chain_state.go); keys and enabled are
+// configuration inputs that derive disabled / no_key / ready.
 type Chain struct {
 	mu       sync.Mutex
 	order    []Provider
 	keys     map[string]string
 	enabled  map[string]bool
-	cooldown map[string]time.Time
-	disabled map[string]bool
+	needsKey map[string]bool
+	health   map[string]*providerHealth
 	now      func() time.Time
 }
 
+// New builds a chain with no prior health. Use NewWithHealth on refresh.
 func New(order []Provider, keys map[string]string, enabled map[string]bool) *Chain {
-	if keys == nil {
-		keys = map[string]string{}
-	}
-	if enabled == nil {
-		enabled = map[string]bool{}
-	}
-	return &Chain{
-		order: append([]Provider(nil), order...), keys: keys, enabled: enabled,
-		cooldown: map[string]time.Time{}, disabled: map[string]bool{}, now: time.Now,
-	}
+	return NewWithHealth(order, keys, enabled, nil, HealthPolicyReset)
 }
 
 // SetNow is used by tests to make cooldowns deterministic.
-func (c *Chain) SetNow(now func() time.Time) { c.now = now }
+func (c *Chain) SetNow(now func() time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = now
+}
 
 // Search returns the id of the provider that answered and normalized results.
 func (c *Chain) Search(ctx context.Context, q Query) (string, []Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, SearchTimeout)
 	defer cancel()
-	now := c.now
-	if now == nil {
-		now = time.Now
-	}
+	now := c.clock()
 	var worst ErrorKind
 	for _, p := range c.order {
 		if err := ctx.Err(); err != nil {
@@ -180,19 +175,13 @@ func (c *Chain) Search(ctx context.Context, q Query) (string, []Result, error) {
 		}
 		id := p.ID()
 		c.mu.Lock()
-		enabled := true
-		if v, ok := c.enabled[id]; ok {
-			enabled = v
-		}
-		skip := c.disabled[id] || !enabled || (c.needsKey(p) && strings.TrimSpace(c.keys[id]) == "")
-		if until, ok := c.cooldown[id]; ok && now().Before(until) {
-			skip = true
-		}
+		state := c.stateLocked(id, now())
+		key := c.keys[id]
 		c.mu.Unlock()
-		if skip {
+		if state != StateReady {
 			continue
 		}
-		raw, err := p.Search(ctx, q, c.keys[id])
+		raw, err := p.Search(ctx, q, key)
 		if err == nil {
 			out := normalize(raw, id, q.NumResults)
 			if len(out) > 0 {
@@ -204,41 +193,12 @@ func (c *Chain) Search(ctx context.Context, q Query) (string, []Result, error) {
 		if kindRank[kind] > kindRank[worst] {
 			worst = kind
 		}
-		c.applyCooldown(id, err, now())
+		c.applyError(id, err, now())
 	}
 	if worst == "" {
 		worst = ErrorConfig
 	}
 	return "", nil, &Error{Kind: worst, Message: "all web search providers failed; check Settings"}
-}
-
-func (c *Chain) needsKey(p Provider) bool { return p.NeedsKey() }
-
-func (c *Chain) applyCooldown(id string, err error, now time.Time) {
-	var pe *ProviderError
-	if !errors.As(err, &pe) {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	switch pe.Kind {
-	case ErrorAuth:
-		c.disabled[id] = true
-	case ErrorQuota:
-		d := pe.RetryAfter
-		if d <= 0 {
-			if pe.Status == 402 {
-				d = 15 * time.Minute
-			} else {
-				d = time.Minute
-			}
-		}
-		c.cooldown[id] = now.Add(d)
-	case ErrorConfig:
-		c.disabled[id] = true
-	case ErrorTransient, ErrorNetwork:
-		c.cooldown[id] = now.Add(30 * time.Second)
-	}
 }
 
 // Classify maps provider errors onto the shared taxonomy.

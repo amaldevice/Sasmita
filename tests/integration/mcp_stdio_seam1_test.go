@@ -364,7 +364,8 @@ func TestSeam1MCPStdioLifecycle(t *testing.T) {
 	waitProcessAlive(t, idlePID)
 	waitProcessGone(t, idlePID)
 
-	// App exit is the last shutdown path: Close must kill a live process too.
+	// App exit shuts the manager down; the lifecycle property test covers the
+	// in-flight case where Close itself has to drain and kill a live process.
 	if err := mgr.Enable(ctx, server.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -373,11 +374,9 @@ func TestSeam1MCPStdioLifecycle(t *testing.T) {
 	}
 	exitPID := mcpPID(t, pidFile)
 	waitProcessAlive(t, exitPID)
-	if err := mgr.Close(); err != nil {
-		t.Fatal(err)
-	}
-	waitProcessGone(t, exitPID)
 
+	// Clean up while the manager is still open: every public method fails
+	// closed once Close has run.
 	if err := mgr.Remove(ctx, server.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -391,6 +390,11 @@ func TestSeam1MCPStdioLifecycle(t *testing.T) {
 
 	// No credential in any SQLite column, and no process left behind.
 	assertNoSecretInSQLite(t, db, mcpTokenValue)
+
+	if err := mgr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitProcessGone(t, exitPID)
 }
 
 // TestSeam1MCPReportActionableErrors checks that a broken command and a server

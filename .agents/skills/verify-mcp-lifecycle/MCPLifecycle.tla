@@ -1,113 +1,202 @@
 ---- MODULE MCPLifecycle ----
 EXTENDS FiniteSets, Integers
 
-\* Faithful bounded model of one MCP server's lifecycle in internal/mcp/manager.go
-\* and internal/domain/mcp.go.
+\* Bounded model of one MCP server's lifecycle after ticket #124.
+\* Mirrors internal/mcp/manager.go: explicit server state, a generation token,
+\* a single semaphore-waiting call, a Test that commits only while current, and
+\* an idle reaper that never closes a session with queued/in-flight calls.
 
-VARIABLES enabled, hasSession, hasError, closed, waitingCalls, executedWhileDisabled
+VARIABLES enabled, state, gen, hasError, hasSession, closed,
+          waitingCalls, inFlight, executedWhileDisabled, testInFlight, testGen
 
-vars == <<enabled, hasSession, hasError, closed, waitingCalls, executedWhileDisabled>>
+vars == <<enabled, state, gen, hasError, hasSession, closed,
+          waitingCalls, inFlight, executedWhileDisabled, testInFlight, testGen>>
 
+\* ListStatus derives the Settings status. A disabled server never shows error.
 ListStatus ==
-  IF hasError THEN "error"
+  IF ~enabled THEN "disabled"
+  ELSE IF hasError THEN "error"
   ELSE IF hasSession THEN "connected"
-  ELSE IF enabled THEN "enabled"
-  ELSE "disabled"
+  ELSE "enabled"
+
+\* gen is monotonic but bounded so TLC explores a finite graph.
+Bump(g) == IF g < 3 THEN g + 1 ELSE g
 
 Init ==
   /\ enabled = FALSE
-  /\ hasSession = FALSE
+  /\ state = "disabled"
+  /\ gen = 0
   /\ hasError = FALSE
+  /\ hasSession = FALSE
   /\ closed = FALSE
   /\ waitingCalls = 0
+  /\ inFlight = 0
   /\ executedWhileDisabled = FALSE
+  /\ testInFlight = 0
+  /\ testGen = 0
 
-\* Manager.Test on success: works even when disabled, disconnects before returning,
-\* and deletes any prior error from m.errors.
-TestSuccess ==
+\* Test performs network I/O before it commits. Capture the generation now.
+TestStart ==
   /\ ~closed
+  /\ testInFlight = 0
+  /\ testInFlight' = 1
+  /\ testGen' = gen
+  /\ UNCHANGED <<enabled, state, gen, hasError, hasSession, closed,
+                 waitingCalls, inFlight, executedWhileDisabled>>
+
+\* A fresh success clears the recorded error; a stale one is discarded.
+TestOK ==
+  /\ testInFlight = 1
+  /\ ~closed
+  /\ testGen = gen
+  /\ state /= "removed"
+  /\ testInFlight' = 0
   /\ hasError' = FALSE
-  /\ UNCHANGED <<enabled, hasSession, closed, waitingCalls, executedWhileDisabled>>
+  /\ state' = state
+  /\ UNCHANGED <<enabled, gen, hasSession, closed, waitingCalls, inFlight,
+                 executedWhileDisabled, testGen>>
 
-\* Manager.Test on failure: sets m.errors[id] even when server is disabled.
+\* A fresh failure on an enabled server records the error. If Disable/Enable/
+\* Remove/Close bumped gen while the test ran, nothing is committed.
 TestFail ==
+  /\ testInFlight = 1
   /\ ~closed
-  /\ hasError' = TRUE
-  /\ UNCHANGED <<enabled, hasSession, closed, waitingCalls, executedWhileDisabled>>
+  /\ testInFlight' = 0
+  /\ IF testGen = gen /\ enabled /\ state /= "removed" /\ state /= "disabled"
+     THEN /\ hasError' = TRUE
+          /\ state' = state
+     ELSE /\ hasError' = hasError
+          /\ state' = state
+  /\ UNCHANGED <<enabled, gen, hasSession, closed, waitingCalls, inFlight,
+                 executedWhileDisabled, testGen>>
 
-\* Manager.Enable: sets Enabled = true and deletes m.errors[id].
+\* Enable persists the flag, clears the error and invalidates in-flight work.
 Enable ==
   /\ ~closed
-  /\ ~enabled
+  /\ state \in {"disabled", "error", "enabled"}
   /\ enabled' = TRUE
+  /\ state' = "enabled"
   /\ hasError' = FALSE
-  /\ UNCHANGED <<hasSession, closed, waitingCalls, executedWhileDisabled>>
+  /\ gen' = Bump(gen)
+  /\ UNCHANGED <<hasSession, closed, waitingCalls, inFlight,
+                 executedWhileDisabled, testInFlight, testGen>>
 
-\* Manager.Disable: closes any live session and sets Enabled = false.
-\* True to current code: it does NOT delete m.errors[id].
+\* Disable persists the flag, clears the error, fails queued calls and closes
+\* the session. A disabled server can never surface an error afterwards.
 Disable ==
   /\ ~closed
-  /\ enabled
+  /\ state /= "removed"
   /\ enabled' = FALSE
+  /\ state' = "disabled"
   /\ hasSession' = FALSE
-  /\ UNCHANGED <<hasError, closed, waitingCalls, executedWhileDisabled>>
+  /\ hasError' = FALSE
+  /\ waitingCalls' = 0
+  /\ inFlight' = 0
+  /\ gen' = Bump(gen)
+  /\ UNCHANGED <<closed, executedWhileDisabled, testInFlight, testGen>>
 
-\* Manager.CallTool (first half): checks server.Enabled and Manager.closed,
-\* connects lazily if needed, and queues on conn.sem.
+\* Remove is terminal for the server and discards every in-flight outcome.
+Remove ==
+  /\ ~closed
+  /\ enabled' = FALSE
+  /\ state' = "removed"
+  /\ hasSession' = FALSE
+  /\ hasError' = FALSE
+  /\ waitingCalls' = 0
+  /\ inFlight' = 0
+  /\ gen' = Bump(gen)
+  /\ testInFlight' = 0
+  /\ UNCHANGED <<closed, executedWhileDisabled, testGen>>
+
+\* CallTool reserves a semaphore slot under the manager guard, connecting
+\* lazily only from a state that permits execution.
 StartCall ==
   /\ ~closed
   /\ enabled
+  /\ state \in {"enabled", "connected", "error"}
   /\ waitingCalls = 0
   /\ hasSession' = TRUE
+  /\ state' = "connected"
   /\ waitingCalls' = 1
-  /\ UNCHANGED <<enabled, hasError, closed, executedWhileDisabled>>
+  /\ UNCHANGED <<enabled, gen, hasError, closed, inFlight,
+                 executedWhileDisabled, testInFlight, testGen>>
 
-\* Manager.CallTool (second half): rechecks current == conn (m.sessions[id])
-\* after acquiring conn.sem.
-FinishCall ==
+\* After acquiring conn.sem the call rechecks state/session. It executes only
+\* if the session is still current; otherwise it fails closed.
+BeginCall ==
   /\ waitingCalls = 1
   /\ waitingCalls' = 0
-  /\ IF hasSession
+  /\ inFlight' = 1
+  /\ IF hasSession /\ state = "connected" /\ ~closed
      THEN executedWhileDisabled' = (~enabled \/ executedWhileDisabled)
      ELSE executedWhileDisabled' = executedWhileDisabled
-  /\ UNCHANGED <<enabled, hasSession, hasError, closed>>
+  /\ UNCHANGED <<enabled, state, gen, hasError, hasSession, closed,
+                 testInFlight, testGen>>
 
-\* Manager.reapIdle closes idle sessions from m.sessions.
+EndCall ==
+  /\ inFlight = 1
+  /\ inFlight' = 0
+  /\ UNCHANGED <<enabled, state, gen, hasError, hasSession, closed,
+                 waitingCalls, executedWhileDisabled, testInFlight, testGen>>
+
+\* reapIdle only touches a connected session with no queued or in-flight call.
 ReapIdle ==
   /\ ~closed
   /\ hasSession
+  /\ state = "connected"
+  /\ waitingCalls = 0
+  /\ inFlight = 0
   /\ hasSession' = FALSE
-  /\ UNCHANGED <<enabled, hasError, closed, waitingCalls, executedWhileDisabled>>
+  /\ state' = "enabled"
+  /\ gen' = Bump(gen)
+  /\ UNCHANGED <<enabled, hasError, closed, waitingCalls, inFlight,
+                 executedWhileDisabled, testInFlight, testGen>>
 
-\* Manager.Close shuts down all sessions on app exit.
+\* Close fails every late operation closed and drains all calls.
 CloseManager ==
   /\ ~closed
   /\ closed' = TRUE
   /\ hasSession' = FALSE
-  /\ UNCHANGED <<enabled, hasError, waitingCalls, executedWhileDisabled>>
+  /\ hasError' = FALSE
+  /\ waitingCalls' = 0
+  /\ inFlight' = 0
+  /\ testInFlight' = 0
+  /\ gen' = Bump(gen)
+  /\ UNCHANGED <<enabled, state, executedWhileDisabled, testGen>>
 
+\* Self-loop keeps TLC's deadlock check satisfiable after shutdown.
 Done ==
   /\ closed
   /\ ~hasSession
   /\ waitingCalls = 0
+  /\ inFlight = 0
   /\ UNCHANGED vars
 
-Next == TestSuccess
+Next == TestStart
+     \/ TestOK
      \/ TestFail
      \/ Enable
      \/ Disable
+     \/ Remove
      \/ StartCall
-     \/ FinishCall
+     \/ BeginCall
+     \/ EndCall
      \/ ReapIdle
      \/ CloseManager
      \/ Done
 
 Spec == Init /\ [][Next]_vars
 
+\* Named invariants kept unchanged from the buggy model.
 DisabledNeverExecutes == ~executedWhileDisabled
 
 ClosedHasNoSessions == closed => ~hasSession
 
 DisabledNotShownAsError == (~enabled) => (ListStatus /= "error")
+
+\* Strengthened invariants for ticket #124.
+NoReapWhileWaiting == (waitingCalls > 0 \/ inFlight > 0) => hasSession
+
+NoStaleErrorResurrection == (closed \/ ~enabled \/ state = "removed") => ~hasError
 
 ====

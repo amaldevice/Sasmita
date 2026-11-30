@@ -192,6 +192,18 @@
         setReadingView('chat');
       })();
     });
+    // Reconnect to a live run: rebuild its UI from the persisted snapshot and
+    // reconcile the approval card with what is still pending.
+    window.addEventListener('sasmita:restore-run', (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (!id) return;
+      void (async () => {
+        const snapshot = await safe(() => shell.getRunSnapshot(id), null);
+        if (!snapshot) return;
+        const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
+        run.restore(snapshot, pending.find((item) => item.runId === id) ?? null);
+      })();
+    });
     installArtifactNavigationGuard();
     artifacts = await safe(() => createArtifactIPC().listArtifacts(), []);
     modeIPC = createModeIPC(shell);
@@ -227,12 +239,10 @@
     if (detail) moveProject = detail.conversation.projectId;
     await refreshRuns();
     await refreshReports();
-    // A run that was waiting when the app closed still needs its card.
+    // A run that was waiting when the app closed still needs its card and
+    // its awaiting_approval status: one reducer action sets both.
     const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-    if (pending.length > 0) {
-      run.setRunId(pending[0].runId);
-      run.approval = pending[0];
-    }
+    if (pending.length > 0) run.hydrateApproval(pending[0]);
     await refreshBadges();
     await hydrateSources();
   });
@@ -278,7 +288,14 @@
   async function resolveApproval(approval: Approval, decision: ApprovalDecision) {
     if (!ipc) return;
     run.clearApproval();
-    await ipc.resolveApproval(approval.approvalId, decision, approval.arguments ?? '');
+    try {
+      await ipc.resolveApproval(approval.approvalId, decision, approval.arguments ?? '');
+    } catch (cause) {
+      // The decision did not reach the shell: put the card back so the user
+      // can retry instead of staring at a run that waits forever.
+      run.approvalResolveFailed(approval);
+      handleSendError(cause);
+    }
   }
 
   // On terminal, reload canonical history from the typed binding so the
@@ -587,7 +604,8 @@
       // A refused send leaves no run and no optimistic user turn behind; the
       // attachments stay so a one-click switch can retry immediately.
       detail.messages = detail.messages.slice(0, before);
-      run.streaming = false;
+      const message = cause instanceof Error ? cause.message : String(cause);
+      run.sendFailed(message);
       handleSendError(cause);
     }
   }

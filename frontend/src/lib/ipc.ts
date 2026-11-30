@@ -7,6 +7,7 @@ import toolReplay from '../fixtures/tool-events.json';
 import uiDataFixture from '../fixtures/ui-data.json';
 import uiFallbackReplay from '../fixtures/ui-fallback.json';
 import uiReplay from '../fixtures/ui-blocks.json';
+import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
 import { shellService } from '../mygo';
@@ -926,6 +927,7 @@ export class FakeIPC implements IPC {
   async pauseGeneration(taskId: string): Promise<void> {
     const task = this.state.generations.find((item) => item.id === taskId);
     if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.status !== 'drafting') throw new Error(`task ${taskId} cannot be paused`);
     if (task.currentRunId) await this.cancelRun(task.currentRunId);
     task.status = 'paused';
     for (const section of task.sections) {
@@ -937,8 +939,11 @@ export class FakeIPC implements IPC {
   async resumeGeneration(taskId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
     const task = this.state.generations.find((item) => item.id === taskId);
     if (!task) throw new Error(`generation task ${taskId} not found`);
-    if (task.status !== 'paused' && task.status !== 'drafting') {
+    if (task.status !== 'paused' && task.status !== 'failed') {
       throw new Error(`task ${taskId} cannot be resumed`);
+    }
+    if (!task.outlineApproved) {
+      throw new Error(`task ${taskId} has no approved outline`);
     }
     for (const section of task.sections) {
       if (section.state === 'drafting') section.state = 'queued';
@@ -950,7 +955,15 @@ export class FakeIPC implements IPC {
   async cancelGeneration(taskId: string): Promise<void> {
     const task = this.state.generations.find((item) => item.id === taskId);
     if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.status === 'completed' || task.status === 'cancelled') {
+      throw new Error(`task ${taskId} cannot be cancelled`);
+    }
     if (task.currentRunId) await this.cancelRun(task.currentRunId);
+    // Cancel uses the same section durability boundary as the Go service: an
+    // in-flight draft returns to queued instead of staying "drafting" forever.
+    for (const section of task.sections) {
+      if (section.state === 'drafting') section.state = 'queued';
+    }
     task.status = 'cancelled';
     this.save();
   }
@@ -1183,6 +1196,8 @@ export class FakeIPC implements IPC {
     const params = new URLSearchParams(location.search);
     const stream = (params.get('websearch') === '1'
       ? webSearchReplay
+      : params.get('visualfail') === '1'
+      ? visualFailReplay
       : params.get('revision') === '1'
       ? artifactReviseReplay
       : params.get('visual') === '1'

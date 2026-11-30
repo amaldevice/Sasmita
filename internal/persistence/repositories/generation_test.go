@@ -66,6 +66,10 @@ func TestGenerationTaskAndSectionsSurviveReopen(t *testing.T) {
 	}
 
 	section := got.Sections[0]
+	section.State = domain.SectionDrafting
+	if err := store2.UpdateGenerationSection(ctx, &section); err != nil {
+		t.Fatalf("UpdateGenerationSection(drafting): %v", err)
+	}
 	section.State = domain.SectionDone
 	section.Content = "The introduction body."
 	section.ArtifactID = "report-task-1-s1"
