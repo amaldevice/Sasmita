@@ -1,4 +1,25 @@
 import { expect, test } from '@playwright/test';
+import { initialCommitState, reduceCommit } from '../src/lib/uiblocks/commitState';
+
+/**
+ * Ticket #128: a Tier 1 UI block commits view-local state through a small
+ * debounce machine. A block id change cancels the pending patch so it cannot
+ * land on a different block after a conversation switch.
+ */
+test('commit state cancels the pending patch when the block id changes', () => {
+  let s = initialCommitState('b1');
+  s = reduceCommit(s, { type: 'EDIT', blockId: 'b1', patch: { threshold: 3 } });
+  expect(s.phase).toBe('dirty');
+
+  s = reduceCommit(s, { type: 'RESET', blockId: 'b2' });
+  expect(s).toMatchObject({ blockId: 'b2', phase: 'clean', patch: {} });
+
+  s = reduceCommit(s, { type: 'EDIT', blockId: 'b2', patch: { showErrors: true } });
+  s = reduceCommit(s, { type: 'FLUSH' });
+  expect(s.phase).toBe('committing');
+  s = reduceCommit(s, { type: 'SAVED' });
+  expect(s.phase).toBe('saved');
+});
 
 /**
  * Seam 2: a recorded ui.block stream renders Tier 1 components with direct
@@ -61,6 +82,31 @@ test('sliders, tabs and toggles work without a model call', async ({ page }) => 
   expect(recorded.states.length).toBeGreaterThan(0);
   expect(recorded.states.at(-1)?.payload.patch).toEqual({ showErrors: true });
   expect(recorded.deltas).toHaveLength(1);
+});
+
+/** Two edits inside one debounce window collapse to a single final patch. */
+test('a superseded edit is never persisted', async ({ page }) => {
+  await page.goto('/?fake=1&ui=1');
+  await page.getByTestId('composer-input').fill('Ubah parameter');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('assistant-answer')).toContainText('Lihat visual berikut.');
+
+  const block = page.getByTestId('ui-block');
+  await block.getByTestId('ui-slider').evaluate((el: HTMLInputElement) => {
+    el.value = '3';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await block.getByTestId('ui-tab-sample').click();
+  await page.waitForTimeout(450);
+
+  const patches = await page.evaluate(() => {
+    const stored = JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}');
+    const runId = stored.runs?.[0]?.runId as string;
+    const events = stored.snapshots?.[runId]?.events as { type: string; payload: { patch?: Record<string, unknown> } }[];
+    return events.filter((event) => event.type === 'ui.state').map((event) => event.payload.patch);
+  });
+  expect(patches).toHaveLength(1);
+  expect(patches[0]).not.toHaveProperty('threshold');
 });
 
 /** The stored spec (and its artifact reference) survives a reload. */
