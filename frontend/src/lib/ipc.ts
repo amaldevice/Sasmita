@@ -7,6 +7,7 @@ import toolReplay from '../fixtures/tool-events.json';
 import uiDataFixture from '../fixtures/ui-data.json';
 import uiFallbackReplay from '../fixtures/ui-fallback.json';
 import uiReplay from '../fixtures/ui-blocks.json';
+import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
 import { shellService } from '../mygo';
@@ -1195,6 +1196,8 @@ export class FakeIPC implements IPC {
     const params = new URLSearchParams(location.search);
     const stream = (params.get('websearch') === '1'
       ? webSearchReplay
+      : params.get('visualfail') === '1'
+      ? visualFailReplay
       : params.get('revision') === '1'
       ? artifactReviseReplay
       : params.get('visual') === '1'
