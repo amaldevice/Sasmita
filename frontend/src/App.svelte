@@ -33,6 +33,7 @@
   import { i18n } from './lib/i18n.svelte';
   import { createIPC, type IPC } from './lib/ipc';
   import { readingMode } from './lib/layouts';
+  import { isActiveStatus } from './lib/runStatus';
   import { initialShellState, reduceShell, type ShellAction, type ShellState } from './lib/shellState';
   import {
     completeOnboarding,
@@ -142,6 +143,7 @@
   // Before sending, name the remote provider beside attached media (TAD §15).
   let egressLabel = $derived(egressProviderLabel(profiles.find((item) => item.id === providerId)));
   let artifacts = $state<ArtifactRecord[]>([]);
+  const artifactIPC = createArtifactIPC();
   let modeId = $state('chat');
   let modelId = $state('');
   let providerId = $state('');
@@ -197,19 +199,20 @@
       })();
     });
     // Reconnect to a live run: rebuild its UI from the persisted snapshot and
-    // reconcile the approval card with what is still pending.
+    // reconcile the approval card with what is still pending. The native shell
+    // asks through the event; startup asks from the persisted run record.
+    const restoreRun = async (id: string) => {
+      const snapshot = await safe(() => shell.getRunSnapshot(id), null);
+      if (!snapshot) return;
+      const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
+      run.restore(snapshot, pending.find((item) => item.runId === id) ?? null);
+    };
     window.addEventListener('sasmita:restore-run', (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
-      if (!id) return;
-      void (async () => {
-        const snapshot = await safe(() => shell.getRunSnapshot(id), null);
-        if (!snapshot) return;
-        const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-        run.restore(snapshot, pending.find((item) => item.runId === id) ?? null);
-      })();
+      if (id) void restoreRun(id);
     });
     installArtifactNavigationGuard();
-    artifacts = await safe(() => createArtifactIPC().listArtifacts(), []);
+    artifacts = await safe(() => artifactIPC.listArtifacts(), []);
     modeIPC = createModeIPC(shell);
     const onboarding = createOnboardingIPC();
     const connections = createConnectionIPC();
@@ -242,10 +245,18 @@
     detail = await safe(() => shell.getConversation(first.id), null);
     await refreshRuns();
     await refreshReports();
-    // A run that was waiting when the app closed still needs its card and
-    // its awaiting_approval status: one reducer action sets both.
-    const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-    if (pending.length > 0) run.hydrateApproval(pending[0]);
+    // A reload mid-run must rebuild the live UI from the persisted snapshot,
+    // not just show a card. Conversations without an active run still hydrate
+    // a pending card so an approval left behind at shutdown stays actionable.
+    const activeRun = runs.find(
+      (record) => record.conversationId === selectedId && isActiveStatus(record.status),
+    );
+    if (activeRun) {
+      await restoreRun(activeRun.runId);
+    } else {
+      const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
+      if (pending.length > 0) run.hydrateApproval(pending[0]);
+    }
     await refreshBadges();
     await hydrateSources();
   });
@@ -320,6 +331,17 @@
 
   function openPanel(artifact: ArtifactRecord) {
     dispatch({ type: 'OPEN_PANEL', artifact });
+  }
+
+  // The only user-driven edge out of froze_view. Never called on load, frame
+  // visibility changes or watchdog callbacks.
+  async function recoverArtifact(id: string) {
+    const recovered = await safe(() => artifactIPC.recoverArtifact(id).then(() => true), false);
+    if (!recovered) return;
+    const refreshed = await safe(() => artifactIPC.listArtifacts(), artifacts);
+    artifacts = refreshed;
+    const updated = refreshed.find((item) => item.id === id);
+    if (updated && panelArtifact?.id === id) dispatch({ type: 'OPEN_PANEL', artifact: updated });
   }
 
   function closePanel() {
@@ -1212,6 +1234,7 @@
         <h1>{i18n.t('artifacts')}</h1>
         <ArtifactLibrary
           {artifacts}
+          onRecover={(id) => void recoverArtifact(id)}
           data={fixtureArtifactData}
           pendingSource={new URLSearchParams(location.search).get('stream') === '1'
             ? 'export default () => <div className="pending">streaming…</div>;'
@@ -1367,7 +1390,7 @@
         ><Icon name="close" size={17} /></button>
       </div>
       <div class="panel-body">
-        <ArtifactFrame artifact={panelArtifact} />
+        <ArtifactFrame artifact={panelArtifact} onRecover={(id) => void recoverArtifact(id)} />
       </div>
     </aside>
   {/if}

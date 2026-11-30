@@ -10,8 +10,9 @@
     pendingSource?: string;
     data?: Record<string, unknown>;
     onSuggestPrompt?: (prompt: string) => void;
+    onRecover?: (id: string) => void;
   }
-  let { artifacts, source = '', pendingSource = '', data = {}, onSuggestPrompt }: Props = $props();
+  let { artifacts, source = '', pendingSource = '', data = {}, onSuggestPrompt, onRecover }: Props = $props();
 
   let chosen = $state('');
   let selected = $derived(artifacts.find((a) => a.id === chosen) ?? artifacts[0] ?? null);
@@ -46,14 +47,14 @@
           <li>v{version.version} · {version.sourceKind} · {version.sizeBytes} B · {version.sha256}</li>
         {/each}
       </ol>
-      <ArtifactFrame artifact={selected} {source} {data} {onSuggestPrompt} />
+      <ArtifactFrame artifact={selected} {source} {data} {onSuggestPrompt} {onRecover} />
     </div>
   {/if}
 
   {#if pendingSource}
     <div class="detail pending" data-testid="artifact-streaming">
       <h3>{i18n.t('writingArtifact')}</h3>
-      <ArtifactFrame artifact={pendingArtifact} source={pendingSource} {data} {onSuggestPrompt} />
+      <ArtifactFrame artifact={pendingArtifact} source={pendingSource} {data} {onSuggestPrompt} {onRecover} />
     </div>
   {/if}
 </section>

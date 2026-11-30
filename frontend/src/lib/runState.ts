@@ -47,8 +47,7 @@ export type RunUIAction =
   | { type: 'approvalResolveFailed'; approval: Approval }
   | { type: 'event'; event: RunEvent }
   | { type: 'sendFailed'; message: string }
-  | { type: 'restore'; snapshot: RunSnapshot; approval?: Approval | null }
-  | { type: 'reset' };
+  | { type: 'restore'; snapshot: RunSnapshot; approval?: Approval | null };
 
 interface EventPayload {
   text?: string;
@@ -290,7 +289,5 @@ export function reduceRun(state: ChatRunState, action: RunUIAction): ChatRunStat
         visualPending: active && restored.visualPending,
       };
     }
-    case 'reset':
-      return initialRunState();
   }
 }

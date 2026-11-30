@@ -175,8 +175,9 @@ func deriveStatus(rt *serverRuntime, server *domain.MCPServer) domain.MCPStatus 
 // commitTest writes a Test outcome only when the generation captured before
 // the network I/O is still current. The result is always returned to the
 // caller; only shared state is discarded when a Disable/Enable/Remove/Close
-// happened in the meantime. A failed test on a disabled server keeps lastTest
-// (so the failure text is visible) but records no error state.
+// happened in the meantime. An explicit test on a disabled server records
+// lastTest (so its failure text is visible) but no error state; the Disable and
+// Remove transitions themselves clear the recorded result.
 func (m *Manager) commitTest(id string, gen uint64, enabledAtStart bool, result domain.MCPTestResult) domain.MCPTestResult {
 	m.mu.Lock()
 	defer m.mu.Unlock()
