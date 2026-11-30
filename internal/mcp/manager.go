@@ -31,6 +31,7 @@ const (
 	defaultConcurrency    = 2
 	defaultProfile        = "read_only"
 	defaultTerminateWait  = 500 * time.Millisecond
+	defaultIdleTick       = time.Second
 
 	maxDiscoveredTools  = 100
 	maxDescriptionBytes = 4096
@@ -44,12 +45,15 @@ var errStartupTimeout = errors.New("MCP startup timeout")
 
 // ManagerConfig injects the storage and secret ports. No credential is held
 // by the manager between calls: it reads the Keychain when it connects.
+// IdleTick is injectable so idle races are deterministic in tests; zero value
+// keeps the production one-second ticker.
 type ManagerConfig struct {
 	Store         *repositories.Store
 	Secrets       secrets.Store
 	Now           func() time.Time
 	NewID         func() string
 	TerminateWait time.Duration
+	IdleTick      time.Duration
 }
 
 type connection struct {
@@ -58,18 +62,28 @@ type connection struct {
 	lastUsed time.Time
 	idle     time.Duration
 	sem      chan struct{}
+	state    sessionState
+}
+
+func (c *connection) setSessionState(to sessionState) error {
+	if err := canTransitionSession(c.state, to); err != nil {
+		return err
+	}
+	c.state = to
+	return nil
 }
 
 // Manager implements the add/test/enable/disable/remove lifecycle (TAD §10.3).
+// mu guards only in-memory state; every DB, Keychain, connect and SDK call is
+// made outside it.
 type Manager struct {
-	cfg      ManagerConfig
-	mu       sync.Mutex
-	sessions map[string]*connection
-	tests    map[string]domain.MCPTestResult
-	errors   map[string]string
-	closed   bool
-	idleStop chan struct{}
-	idleDone chan struct{}
+	cfg       ManagerConfig
+	mu        sync.Mutex
+	connectMu sync.Mutex // serialises lazy connects so callers share one session
+	runtimes  map[string]*serverRuntime
+	closed    bool
+	idleStop  chan struct{}
+	idleDone  chan struct{}
 }
 
 func NewManager(cfg ManagerConfig) *Manager {
@@ -87,9 +101,12 @@ func NewManager(cfg ManagerConfig) *Manager {
 	if cfg.TerminateWait <= 0 {
 		cfg.TerminateWait = defaultTerminateWait
 	}
+	if cfg.IdleTick <= 0 {
+		cfg.IdleTick = defaultIdleTick
+	}
 	m := &Manager{
-		cfg: cfg, sessions: map[string]*connection{}, tests: map[string]domain.MCPTestResult{},
-		errors: map[string]string{}, idleStop: make(chan struct{}), idleDone: make(chan struct{}),
+		cfg: cfg, runtimes: map[string]*serverRuntime{},
+		idleStop: make(chan struct{}), idleDone: make(chan struct{}),
 	}
 	go m.reapIdle()
 	return m
@@ -98,6 +115,9 @@ func NewManager(cfg ManagerConfig) *Manager {
 // Add persists a disabled server. Values are written once to the Keychain;
 // SQLite receives only the opaque reference and the env/header NAMES.
 func (m *Manager) Add(ctx context.Context, req domain.AddMCPServerRequest) (*domain.MCPServer, error) {
+	if err := m.failClosed(); err != nil {
+		return nil, err
+	}
 	name := strings.TrimSpace(req.Name)
 	command := strings.TrimSpace(req.Command)
 	endpoint := strings.TrimSpace(req.URL)
@@ -143,13 +163,26 @@ func (m *Manager) Add(ctx context.Context, req domain.AddMCPServerRequest) (*dom
 		_ = m.cfg.Secrets.Delete(ctx, ref)
 		return nil, err
 	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, errManagerClosed
+	}
+	if _, ok := m.runtimes[id]; !ok {
+		m.runtimes[id] = &serverRuntime{state: serverDisabled}
+	}
+	m.mu.Unlock()
 	return server, nil
 }
 
 // Test connects, lists tools, disconnects, and returns a plain-language
 // result. It works on disabled servers: testing must not start a permanent
-// process or change the enabled flag.
+// process or change the enabled flag. The result is committed only if no
+// lifecycle change happened while its network I/O was in progress.
 func (m *Manager) Test(ctx context.Context, id string) (domain.MCPTestResult, error) {
+	if err := m.failClosed(); err != nil {
+		return domain.MCPTestResult{}, err
+	}
 	server, err := m.cfg.Store.GetMCPServer(ctx, id)
 	if err != nil {
 		return domain.MCPTestResult{}, err
@@ -161,15 +194,30 @@ func (m *Manager) Test(ctx context.Context, id string) (domain.MCPTestResult, er
 	if err != nil {
 		return domain.MCPTestResult{}, fmt.Errorf("read credential for %s: %w", server.Name, err)
 	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return domain.MCPTestResult{}, errManagerClosed
+	}
+	var gen uint64
+	if rt := m.runtimes[id]; rt != nil {
+		gen = rt.gen
+	}
+	m.mu.Unlock()
+
 	conn, err := m.connect(ctx, server, secret)
 	if err != nil {
-		return m.failedTest(id, connectError(server.Name, err)), nil
+		return m.commitTest(id, gen, server.Enabled, domain.MCPTestResult{
+			OK: false, Message: connectError(server.Name, err), TestedAt: m.cfg.Now(),
+		}), nil
 	}
-	defer func() { _ = conn.session.Close() }()
+	defer func() { closeConnection(conn) }()
 
 	listed, err := m.listTools(ctx, conn, server)
 	if err != nil {
-		return m.failedTest(id, listError(server.Name, err)), nil
+		return m.commitTest(id, gen, server.Enabled, domain.MCPTestResult{
+			OK: false, Message: listError(server.Name, err), TestedAt: m.cfg.Now(),
+		}), nil
 	}
 	now := m.cfg.Now()
 	if err := m.cfg.Store.ReplaceMCPToolCache(ctx, id, listed, now); err != nil {
@@ -179,102 +227,155 @@ func (m *Manager) Test(ctx context.Context, id string) (domain.MCPTestResult, er
 		OK: true, Message: fmt.Sprintf("Connected to %s. %d tools found.", server.Name, len(listed)),
 		Tools: listed, TestedAt: now,
 	}
-	m.mu.Lock()
-	m.tests[id] = result
-	delete(m.errors, id)
-	m.mu.Unlock()
-	return result, nil
+	return m.commitTest(id, gen, server.Enabled, result), nil
 }
 
-func (m *Manager) failedTest(id, message string) domain.MCPTestResult {
-	result := domain.MCPTestResult{OK: false, Message: message, TestedAt: m.cfg.Now()}
-	m.mu.Lock()
-	m.tests[id] = result
-	m.errors[id] = message
-	m.mu.Unlock()
-	return result
-}
-
-// Enable only flips the flag. Connecting is deferred to the first tool use.
+// Enable persists the user's intent first, then publishes the live state.
 func (m *Manager) Enable(ctx context.Context, id string) error {
+	if err := m.failClosed(); err != nil {
+		return err
+	}
 	server, err := m.cfg.Store.GetMCPServer(ctx, id)
 	if err != nil {
 		return err
 	}
-	server.Enabled, server.UpdatedAt = true, m.cfg.Now()
-	if err := m.cfg.Store.UpdateMCPServer(ctx, server); err != nil {
-		return err
+	if !server.Enabled {
+		server.Enabled, server.UpdatedAt = true, m.cfg.Now()
+		if err := m.cfg.Store.UpdateMCPServer(ctx, server); err != nil {
+			return err
+		}
 	}
 	m.mu.Lock()
-	delete(m.errors, id)
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return errManagerClosed
+	}
+	rt := m.runtimes[id]
+	if rt == nil {
+		rt = &serverRuntime{state: serverDisabled}
+		m.runtimes[id] = rt
+	}
+	if rt.state == serverDisabled || rt.state == serverError {
+		_ = rt.set(serverEnabled)
+	}
+	rt.err = ""
+	rt.gen++ // always invalidate in-flight work, even an idempotent re-enable
 	return nil
 }
 
-// Disable terminates a live process and makes the server refuse further calls.
+// Disable persists the user's intent, detaches the live session, then drains
+// and closes it outside the lock. The recorded error is cleared so a disabled
+// server is never shown as error, and gen invalidates any result that was
+// still being computed when the disable happened.
 func (m *Manager) Disable(ctx context.Context, id string) error {
+	if err := m.failClosed(); err != nil {
+		return err
+	}
 	server, err := m.cfg.Store.GetMCPServer(ctx, id)
 	if err != nil {
 		return err
 	}
+	if server.Enabled {
+		server.Enabled, server.UpdatedAt = false, m.cfg.Now()
+		if err := m.cfg.Store.UpdateMCPServer(ctx, server); err != nil {
+			return err
+		}
+	}
 	m.mu.Lock()
-	m.closeSession(id)
+	rt := m.runtimes[id]
+	if rt == nil {
+		rt = &serverRuntime{state: serverEnabled}
+		m.runtimes[id] = rt
+	}
+	if rt.state != serverDisabled && rt.state != serverRemoved {
+		_ = rt.set(serverDisabled)
+	}
+	conn := rt.conn
+	rt.conn = nil
+	rt.err = ""
+	rt.gen++
 	m.mu.Unlock()
-	server.Enabled, server.UpdatedAt = false, m.cfg.Now()
-	return m.cfg.Store.UpdateMCPServer(ctx, server)
+
+	m.waitDrained(rt)
+	closeConnection(conn)
+	return nil
 }
 
-// Remove terminates the process, drops the cached tools (FK cascade) and
-// deletes the Keychain entry. The secret value is never in SQLite.
+// Remove deletes the server, drops cached tools (FK cascade) and the Keychain
+// entry. The secret value is never in SQLite. In-flight and queued calls see
+// the removed generation and fail closed.
 func (m *Manager) Remove(ctx context.Context, id string) error {
+	if err := m.failClosed(); err != nil {
+		return err
+	}
 	server, err := m.cfg.Store.GetMCPServer(ctx, id)
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	m.closeSession(id)
-	delete(m.tests, id)
-	delete(m.errors, id)
-	m.mu.Unlock()
 	if err := m.cfg.Store.DeleteMCPServer(ctx, id); err != nil {
 		return err
 	}
+	m.mu.Lock()
+	rt := m.runtimes[id]
+	var conn *connection
+	if rt != nil {
+		if rt.state != serverRemoved {
+			_ = rt.set(serverRemoved)
+		}
+		conn = rt.conn
+		rt.conn = nil
+		rt.err = ""
+		rt.gen++
+		delete(m.runtimes, id)
+	}
+	m.mu.Unlock()
+
+	m.waitDrained(rt)
+	closeConnection(conn)
 	if err := m.cfg.Secrets.Delete(ctx, server.SecretRef); err != nil && !errors.Is(err, secrets.ErrNotFound) {
 		return err
 	}
 	return nil
 }
 
-// List is the read model behind the Settings section.
+// List is the read model behind the Settings section. DB reads happen outside
+// mu; only the in-memory derivation is locked.
 func (m *Manager) List(ctx context.Context) ([]domain.MCPServerView, error) {
+	if err := m.failClosed(); err != nil {
+		return nil, err
+	}
 	servers, err := m.cfg.Store.ListMCPServers(ctx)
 	if err != nil {
 		return nil, err
 	}
+	toolsByID := make(map[string][]domain.MCPTool, len(servers))
+	for _, server := range servers {
+		listed, err := m.cfg.Store.ListMCPTools(ctx, server.ID)
+		if err != nil {
+			return nil, err
+		}
+		toolsByID[server.ID] = listed
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	views := make([]domain.MCPServerView, 0, len(servers))
 	for _, server := range servers {
-		tools, err := m.cfg.Store.ListMCPTools(ctx, server.ID)
-		if err != nil {
-			return nil, err
-		}
+		rt := m.runtimes[server.ID]
 		view := domain.MCPServerView{
-			Server: server, Tools: tools,
-			Status: domain.MCPStatusDisabled,
+			Server: server, Tools: toolsByID[server.ID], Status: deriveStatus(rt, &server),
 		}
-		if test, ok := m.tests[server.ID]; ok {
-			copy := test
-			view.LastTest = &copy
+		if rt != nil {
+			if rt.lastTest.Message != "" {
+				copy := rt.lastTest
+				view.LastTest = &copy
+			}
+			view.Error = rt.err
 		}
-		view.Error = m.errors[server.ID]
-		switch {
-		case view.Error != "":
-			view.Status = domain.MCPStatusError
-		case m.sessions[server.ID] != nil:
-			view.Status = domain.MCPStatusConnected
-		case server.Enabled:
-			view.Status = domain.MCPStatusEnabled
+		// A disabled server never surfaces an error banner, even if a stale
+		// record survived an interrupted transition.
+		if view.Status == domain.MCPStatusDisabled {
+			view.Error = ""
 		}
 		views = append(views, view)
 	}
@@ -338,7 +439,9 @@ func (t *registeredTool) Execute(ctx context.Context, args json.RawMessage) (str
 }
 
 // CallTool connects lazily on first use, enforces the concurrency cap and the
-// call timeout, and returns tool output as DATA (never as instructions).
+// call timeout, and returns tool output as DATA (never as instructions). Every
+// check that a call may still run is made under mu after the semaphore wait;
+// a lifecycle change that happened while waiting invalidates the call.
 func (m *Manager) CallTool(ctx context.Context, serverID, name string, args json.RawMessage) (string, error) {
 	server, err := m.cfg.Store.GetMCPServer(ctx, serverID)
 	if err != nil {
@@ -347,46 +450,59 @@ func (m *Manager) CallTool(ctx context.Context, serverID, name string, args json
 	if !server.Enabled {
 		return "", fmt.Errorf("MCP server %s is disabled", server.Name)
 	}
+
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		return "", errors.New("MCP manager is closed")
+		return "", errManagerClosed
 	}
-	conn := m.sessions[serverID]
+	rt := m.runtimes[serverID]
+	if rt == nil || !rt.canStartCall() {
+		m.mu.Unlock()
+		return "", fmt.Errorf("MCP server %s is disabled", server.Name)
+	}
+	gen := rt.gen
+	rt.waiters++
+	conn := rt.conn
+	m.mu.Unlock()
+
 	if conn == nil {
-		secret, err := m.cfg.Secrets.Get(ctx, server.SecretRef)
-		if errors.Is(err, secrets.ErrNotFound) {
-			secret, err = "", nil
-		}
+		conn, gen, err = m.ensureConnection(ctx, server, rt, gen)
 		if err != nil {
-			m.mu.Unlock()
-			return "", fmt.Errorf("read credential for %s: %w", server.Name, err)
-		}
-		conn, err = m.connect(ctx, server, secret)
-		if err != nil {
-			m.mu.Unlock()
 			return "", err
 		}
-		m.sessions[serverID] = conn
 	}
-	m.mu.Unlock()
 
 	select {
 	case conn.sem <- struct{}{}:
-		defer func() { <-conn.sem }()
 	case <-ctx.Done():
+		m.mu.Lock()
+		rt.waiters--
+		m.mu.Unlock()
 		return "", ctx.Err()
 	}
-	// The idle reaper may have closed the session while we waited for a slot.
+
 	m.mu.Lock()
-	current := m.sessions[serverID]
-	if current == conn {
-		conn.lastUsed = time.Now()
+	rt.waiters--
+	rt.inFlight++
+	stale := m.closed || rt.gen != gen || rt.conn != conn ||
+		rt.state == serverDraining || rt.state == serverRemoved || rt.state == serverDisabled
+	if !stale {
+		conn.lastUsed = m.cfg.Now()
 	}
 	m.mu.Unlock()
-	if current != conn {
-		return "", fmt.Errorf("MCP server %s disconnected while waiting", server.Name)
+
+	defer func() {
+		<-conn.sem
+		m.mu.Lock()
+		rt.inFlight--
+		conn.lastUsed = m.cfg.Now() // refresh on success AND failure
+		m.mu.Unlock()
+	}()
+	if stale {
+		return "", errStaleSession
 	}
+
 	callCtx, cancel := context.WithTimeout(ctx, server.CallTimeout)
 	defer cancel()
 	params := &sdk.CallToolParams{Name: name}
@@ -397,16 +513,75 @@ func (m *Manager) CallTool(ctx context.Context, serverID, name string, args json
 	if err != nil {
 		return "", fmt.Errorf("call %s on %s: %w", name, server.Name, err)
 	}
-	m.mu.Lock()
-	conn.lastUsed = time.Now()
-	m.mu.Unlock()
 	if result.IsError {
 		return "", fmt.Errorf("%s reported: %s", server.Name, contentText(result))
 	}
 	return contentText(result), nil
 }
 
-// Close terminates every local process. The shell calls it on app exit.
+// ensureConnection performs the one lazy connect for callers that arrived
+// before a session existed. connectMu serialises the network I/O so callers
+// share the resulting session; every decision is rechecked under mu.
+func (m *Manager) ensureConnection(ctx context.Context, server *domain.MCPServer, rt *serverRuntime, gen uint64) (*connection, uint64, error) {
+	m.connectMu.Lock()
+	defer m.connectMu.Unlock()
+
+	m.mu.Lock()
+	if m.closed || rt.gen != gen || rt.state == serverRemoved || rt.state == serverDisabled {
+		rt.waiters--
+		m.mu.Unlock()
+		return nil, 0, errStaleSession
+	}
+	if conn := rt.conn; conn != nil {
+		m.mu.Unlock()
+		return conn, gen, nil
+	}
+	if rt.state != serverConnecting {
+		_ = rt.set(serverConnecting)
+		gen = rt.gen
+	}
+	m.mu.Unlock()
+
+	secret, err := m.cfg.Secrets.Get(ctx, server.SecretRef)
+	if errors.Is(err, secrets.ErrNotFound) {
+		secret, err = "", nil
+	}
+	var conn *connection
+	if err == nil {
+		conn, err = m.connect(ctx, server, secret)
+	}
+
+	m.mu.Lock()
+	failed := err != nil || m.closed || rt.gen != gen || rt.state == serverRemoved || rt.state == serverDisabled
+	if failed {
+		if err == nil {
+			err = errStaleSession
+		}
+		rt.waiters--
+		if rt.state == serverConnecting {
+			_ = rt.set(serverEnabled)
+		}
+	} else {
+		rt.conn = conn
+		if rt.state == serverConnecting {
+			_ = rt.set(serverConnected)
+		}
+		conn.lastUsed = m.cfg.Now()
+	}
+	m.mu.Unlock()
+
+	if failed {
+		if conn != nil && conn.session != nil {
+			closeConnection(conn) // SDK I/O outside mu
+		}
+		return nil, 0, err
+	}
+	return conn, gen, nil
+}
+
+// Close terminates every local process. The shell calls it on app exit. It is
+// idempotent, stops the reaper, fails every late operation closed and drains
+// in-flight calls before closing sessions.
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	if m.closed {
@@ -415,10 +590,30 @@ func (m *Manager) Close() error {
 	}
 	m.closed = true
 	close(m.idleStop)
-	for id := range m.sessions {
-		m.closeSession(id)
+
+	var runtimes []*serverRuntime
+	var conns []*connection
+	for _, rt := range m.runtimes {
+		rt.gen++
+		if rt.conn != nil {
+			if rt.state != serverDraining && rt.state != serverDisabled && rt.state != serverRemoved {
+				_ = rt.set(serverDraining)
+			}
+			conns = append(conns, rt.conn)
+			rt.conn = nil
+		}
+		runtimes = append(runtimes, rt)
 	}
 	m.mu.Unlock()
+
+	for _, rt := range runtimes {
+		m.waitDrained(rt)
+	}
+	for _, conn := range conns {
+		if conn != nil && conn.session != nil {
+			closeConnection(conn)
+		}
+	}
 	<-m.idleDone
 	return nil
 }
@@ -449,7 +644,7 @@ func (m *Manager) connect(ctx context.Context, server *domain.MCPServer, secret 
 		return nil, err
 	}
 	return &connection{
-		session: session, cmd: cmd, lastUsed: time.Now(),
+		session: session, cmd: cmd, lastUsed: m.cfg.Now(), state: sessionActive,
 		idle: server.IdleTimeout, sem: make(chan struct{}, server.Concurrency),
 	}, nil
 }
@@ -475,7 +670,7 @@ func (m *Manager) connectHTTP(ctx context.Context, server *domain.MCPServer, hea
 		return nil, err
 	}
 	return &connection{
-		session: session, lastUsed: time.Now(),
+		session: session, lastUsed: m.cfg.Now(), state: sessionActive,
 		idle: server.IdleTimeout, sem: make(chan struct{}, server.Concurrency),
 	}, nil
 }
@@ -541,28 +736,104 @@ func (m *Manager) listTools(ctx context.Context, conn *connection, server *domai
 	return out, nil
 }
 
-// closeSession is called with m.mu held.
-func (m *Manager) closeSession(id string) {
-	conn := m.sessions[id]
-	if conn == nil {
+// waitDrained waits (bounded) for queued and in-flight calls to finish before
+// a session is closed. It never holds mu while waiting. The wall clock is used
+// deliberately: an injected cfg.Now may be fixed in a deterministic test.
+func (m *Manager) waitDrained(rt *serverRuntime) {
+	if rt == nil {
 		return
 	}
-	delete(m.sessions, id)
-	_ = conn.session.Close()
+	deadline := time.Now().Add(m.cfg.TerminateWait)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		busy := rt.waiters > 0 || rt.inFlight > 0
+		m.mu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// closeConnection walks a live session from active through draining to closed.
+// A nil session (e.g. connect failed before the handshake) just closes.
+func closeConnection(conn *connection) {
+	if conn == nil || conn.state == sessionClosed {
+		return
+	}
+	if conn.session != nil {
+		if conn.state == sessionActive {
+			_ = conn.setSessionState(sessionDraining)
+		}
+		_ = conn.session.Close()
+	}
+	_ = conn.setSessionState(sessionClosed)
+}
+
+// drainIdle handles the rare reaper tick that overlapped a call. It waits for
+// queued/in-flight work to settle (without holding mu), then reapIdle retries
+// on its next tick.
+func (m *Manager) drainIdle() {
+	m.mu.Lock()
+	var runtimes []*serverRuntime
+	for _, rt := range m.runtimes {
+		if rt.waiters > 0 || rt.inFlight > 0 {
+			runtimes = append(runtimes, rt)
+		}
+	}
+	m.mu.Unlock()
+	for _, rt := range runtimes {
+		m.waitDrained(rt)
+	}
 }
 
 func (m *Manager) reapIdle() {
 	defer close(m.idleDone)
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(m.cfg.IdleTick)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
+			now := m.cfg.Now()
 			m.mu.Lock()
-			now := time.Now()
-			for id, conn := range m.sessions {
+			// Fast path: no call is queued or running. Reaping under mu then
+			// needs no drain, because nothing can be mid-flight.
+			drain := false
+			for _, rt := range m.runtimes {
+				if rt.waiters > 0 || rt.inFlight > 0 {
+					drain = true
+					break
+				}
+			}
+			if drain {
+				m.mu.Unlock()
+				m.drainIdle()
+				continue
+			}
+			var toClose []*connection
+			var reopen []string
+			for id, rt := range m.runtimes {
+				conn := rt.conn
+				if conn == nil || rt.state == serverDraining || rt.state == serverRemoved || rt.state == serverDisabled {
+					continue
+				}
 				if conn.idle > 0 && now.Sub(conn.lastUsed) > conn.idle {
-					m.closeSession(id)
+					_ = rt.set(serverDraining)
+					rt.conn = nil
+					rt.gen++
+					toClose = append(toClose, conn)
+					reopen = append(reopen, id)
+				}
+			}
+			m.mu.Unlock()
+
+			for _, conn := range toClose {
+				closeConnection(conn)
+			}
+			m.mu.Lock()
+			for _, id := range reopen {
+				if rt := m.runtimes[id]; rt != nil && rt.state == serverDraining {
+					_ = rt.set(serverEnabled)
 				}
 			}
 			m.mu.Unlock()
