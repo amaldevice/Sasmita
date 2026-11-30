@@ -16,6 +16,9 @@
   let { status, cancelling = false, onCancel, steps = [], elapsedSeconds = 0 }: Props = $props();
   let expanded = $state(false);
   const working = $derived(isActiveStatus(status));
+  // Waiting states are active (the run is not settled) but show their own
+  // label rather than a generic elapsed-time spinner.
+  const showingProgress = $derived(['queued', 'preparing', 'running'].includes(status));
 
   function phaseLabel(phase: ToolStep['phase']): string {
     switch (phase) {
@@ -36,7 +39,7 @@
 <div class="activity" data-testid="run-status">
   <div class="line" data-testid="activity-line">
     <span class="spark" data-testid={working ? 'activity-spinner' : undefined}><Spark size={13} live={working} /></span>
-    <span>{working ? `${i18n.t('working').replace('…', '')} ${elapsedSeconds} ${i18n.t('seconds')}` : activityLabel(status)}</span>
+    <span>{working && showingProgress ? `${i18n.t('working').replace('…', '')} ${elapsedSeconds} ${i18n.t('seconds')}` : activityLabel(status)}</span>
     {#if steps.length > 0}
       <button
         class={['disclose', { open: expanded }]}

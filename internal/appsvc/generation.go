@@ -179,10 +179,7 @@ func (s *Service) ApproveOutline(ctx context.Context, taskID string) (*Generatio
 	if task.Status != domain.GenerationAwaitingOutline {
 		return nil, domain.ErrIllegalTransition
 	}
-	task.OutlineApproved = true
-	task.Status = domain.GenerationDrafting
-	task.UpdatedAt = s.cfg.Now()
-	return s.beginGenerationRun(ctx, task, "")
+	return s.beginGenerationRun(ctx, task, "", domain.GenerationAwaitingOutline)
 }
 
 // ResumeGeneration continues at the next queued section. A task whose run was
@@ -193,56 +190,63 @@ func (s *Service) ResumeGeneration(ctx context.Context, taskID string) (*Generat
 	if err != nil {
 		return nil, err
 	}
-	switch task.Status {
-	case domain.GenerationPaused, domain.GenerationDrafting, domain.GenerationFailed:
-	default:
+	from := task.Status
+	if from != domain.GenerationPaused && from != domain.GenerationFailed {
 		return nil, domain.ErrIllegalTransition
 	}
-	for i := range task.Sections {
-		if task.Sections[i].State == domain.SectionDrafting {
-			task.Sections[i].State = domain.SectionQueued
-		}
+	if !task.OutlineApproved {
+		return nil, domain.ErrIllegalTransition
 	}
-	return s.beginGenerationRun(ctx, task, task.CurrentRunID)
+	return s.beginGenerationRun(ctx, task, task.CurrentRunID, from)
 }
 
 // PauseGeneration stops work without discarding completed sections. The current
-// section goes back to queued and will be drafted again on resume.
+// section goes back to queued and will be drafted again on resume. Status and
+// section reset are one durable transition; a failed write is returned, not
+// left for the next reload to discover.
 func (s *Service) PauseGeneration(ctx context.Context, taskID string) error {
 	task, err := s.store.GetGenerationTask(ctx, taskID)
 	if err != nil {
 		return err
 	}
-	if task.Status == domain.GenerationCompleted || task.Status == domain.GenerationCancelled {
+	if !task.Status.CanTransitionTo(domain.GenerationPaused) {
 		return domain.ErrIllegalTransition
 	}
-	if runID := task.CurrentRunID; runID != "" {
+	runID := task.CurrentRunID
+	if runID != "" {
 		_ = s.runtime.Cancel(runID)
 	}
-	task.Status = domain.GenerationPaused
-	task.UpdatedAt = s.cfg.Now()
-	if err := s.store.UpdateGenerationTask(ctx, task); err != nil {
+	now := s.cfg.Now()
+	if err := s.store.SettleGenerationTask(ctx, taskID, task.Status, domain.GenerationPaused, runID, now); err != nil {
 		return err
 	}
-	s.resetDraftingSection(ctx, taskID, nil, nil)
+	task.Status = domain.GenerationPaused
+	task.UpdatedAt = now
 	return nil
 }
 
 // CancelGeneration ends a task permanently; unlike pause it cannot be resumed.
+// It uses the same section durability boundary as pause, so no in-flight draft
+// survives the cancellation.
 func (s *Service) CancelGeneration(ctx context.Context, taskID string) error {
 	task, err := s.store.GetGenerationTask(ctx, taskID)
 	if err != nil {
 		return err
 	}
-	if task.Status == domain.GenerationCompleted || task.Status == domain.GenerationCancelled {
+	if !task.Status.CanTransitionTo(domain.GenerationCancelled) {
 		return domain.ErrIllegalTransition
 	}
-	if runID := task.CurrentRunID; runID != "" {
+	runID := task.CurrentRunID
+	if runID != "" {
 		_ = s.runtime.Cancel(runID)
 	}
+	now := s.cfg.Now()
+	if err := s.store.SettleGenerationTask(ctx, taskID, task.Status, domain.GenerationCancelled, runID, now); err != nil {
+		return err
+	}
 	task.Status = domain.GenerationCancelled
-	task.UpdatedAt = s.cfg.Now()
-	return s.store.UpdateGenerationTask(ctx, task)
+	task.UpdatedAt = now
+	return nil
 }
 
 func (s *Service) GetGenerationTask(ctx context.Context, taskID string) (*domain.GenerationTask, error) {
@@ -253,7 +257,11 @@ func (s *Service) ListGenerationTasks(ctx context.Context, conversationID string
 	return s.store.ListGenerationTasks(ctx, conversationID)
 }
 
-func (s *Service) beginGenerationRun(ctx context.Context, task *domain.GenerationTask, originalRunID string) (*GenerationHandle, error) {
+// beginGenerationRun starts a drafting attempt from a state the caller has
+// already read. "from" is the optimistic token checked at the repository
+// boundary; approval, run ownership and section resets are persisted with the
+// status change rather than relying on the caller's in-memory copy.
+func (s *Service) beginGenerationRun(ctx context.Context, task *domain.GenerationTask, originalRunID string, from domain.GenerationStatus) (*GenerationHandle, error) {
 	provider, _, err := s.providerForRun(ctx, task.ProviderID)
 	if err != nil {
 		return nil, err
@@ -262,11 +270,12 @@ func (s *Service) beginGenerationRun(ctx context.Context, task *domain.Generatio
 		return nil, ErrProviderUnavailable
 	}
 	if _, next := nextGenerationSection(task); next == nil {
-		task.Status = domain.GenerationCompleted
-		task.UpdatedAt = s.cfg.Now()
-		if err := s.store.UpdateGenerationTask(ctx, task); err != nil {
+		now := s.cfg.Now()
+		if err := s.store.CompleteGenerationTask(ctx, task.ID, from, now); err != nil {
 			return nil, err
 		}
+		task.Status = domain.GenerationCompleted
+		task.UpdatedAt = now
 		return &GenerationHandle{Task: task}, nil
 	}
 	now := s.cfg.Now()
@@ -278,17 +287,27 @@ func (s *Service) beginGenerationRun(ctx context.Context, task *domain.Generatio
 	if err := s.store.StartRetryTx(ctx, run, now); err != nil {
 		return nil, err
 	}
-	task.CurrentRunID = run.ID
-	task.Status = domain.GenerationDrafting
-	task.UpdatedAt = now
-	if err := s.store.UpdateGenerationTask(ctx, task); err != nil {
+	switch from {
+	case domain.GenerationAwaitingOutline:
+		err = s.store.ApproveGenerationOutline(ctx, task.ID, run.ID, now)
+	case domain.GenerationPaused, domain.GenerationFailed:
+		err = s.store.ResumeGenerationRun(ctx, task.ID, from, run.ID, now)
+	default:
+		err = domain.ErrIllegalTransition
+	}
+	if err != nil {
 		return nil, err
 	}
+	task.CurrentRunID = run.ID
+	task.Status = domain.GenerationDrafting
+	task.OutlineApproved = true
+	task.UpdatedAt = now
 	stream := newEventStream(128)
 	if err := s.emit(ctx, stream, run.ID, domain.EventRunQueued,
 		domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunQueued)}); err != nil {
 		return nil, err
 	}
+	s.emitResetSections(ctx, stream, run, task)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	handle := &GenerationHandle{Task: task, RunID: run.ID, stream: stream}
 	s.runtime.Register(run.ID, cancel, func(eventType string, payload json.RawMessage, important bool) error {
@@ -296,6 +315,23 @@ func (s *Service) beginGenerationRun(ctx context.Context, task *domain.Generatio
 	})
 	go s.executeGeneration(runCtx, run, task.ID, provider, stream, cancel)
 	return handle, nil
+}
+
+// emitResetSections reports sections the caller saw in-flight but that the
+// guarded resume transition has already returned to queued in the database.
+func (s *Service) emitResetSections(ctx context.Context, stream *eventStream, run *domain.Run, task *domain.GenerationTask) {
+	if stream == nil || run == nil {
+		return
+	}
+	for i := range task.Sections {
+		if task.Sections[i].State != domain.SectionDrafting {
+			continue
+		}
+		section := task.Sections[i]
+		section.State = domain.SectionQueued
+		section.UpdatedAt = s.cfg.Now()
+		s.emitGenerationSection(ctx, stream, run, task, &section)
+	}
 }
 
 func nextGenerationSection(task *domain.GenerationTask) (int, *domain.ReportSection) {
@@ -375,18 +411,23 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		}
 		index, section := nextGenerationSection(task)
 		if section == nil {
-			task.Status = domain.GenerationCompleted
-			task.UpdatedAt = s.cfg.Now()
-			if err := s.store.UpdateGenerationTask(persistCtx, task); err != nil {
+			now := s.cfg.Now()
+			if err := s.store.CompleteGenerationTask(persistCtx, taskID, task.Status, now); err != nil {
 				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 				return
 			}
+			task.Status = domain.GenerationCompleted
+			task.UpdatedAt = now
 			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCompleted,
 				domain.EventRunCompleted, domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunCompleted)})
 			return
 		}
 		if ctx.Err() != nil {
-			s.resetDraftingSection(persistCtx, taskID, stream, run)
+			if err := s.store.ResetDraftingSections(persistCtx, taskID, s.cfg.Now()); err != nil {
+				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
+				return
+			}
+			s.emitResetSections(persistCtx, stream, run, task)
 			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
 				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: "report paused"})
 			return
@@ -397,9 +438,11 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		remaining := task.BudgetTokens - task.UsedTokens
 		if remaining <= 0 || estimate >= remaining {
 			s.emitGenerationBudget(persistCtx, stream, run.ID, task.ID, task.BudgetTokens, task.UsedTokens, true)
+			if err := s.store.SettleGenerationTask(persistCtx, taskID, task.Status, domain.GenerationPaused, run.ID, s.cfg.Now()); err != nil {
+				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
+				return
+			}
 			task.Status = domain.GenerationPaused
-			task.UpdatedAt = s.cfg.Now()
-			_ = s.store.UpdateGenerationTask(persistCtx, task)
 			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCompleted,
 				domain.EventRunCompleted, domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunCompleted)})
 			return
@@ -428,16 +471,25 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		})
 
 		if ctx.Err() != nil || errors.Is(streamErr, context.Canceled) {
-			s.resetDraftingSection(persistCtx, taskID, stream, run)
+			if err := s.store.ResetDraftingSections(persistCtx, taskID, s.cfg.Now()); err != nil {
+				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
+				return
+			}
+			s.emitResetSections(persistCtx, stream, run, task)
 			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
 				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: "report paused"})
 			return
 		}
-		// Startup recovery may have interrupted this run while a provider was
-		// still blocked. Recovery already returned the section to queued; the
-		// abandoned goroutine must not write a completed section over it.
+		// Startup recovery or a user action may have settled this run/task while
+		// a provider was still blocked. Both boundaries already returned the
+		// section to queued; the abandoned goroutine must not write a completed
+		// section or stale progress over the durable state.
 		live, err := s.store.GetRun(persistCtx, run.ID)
 		if err != nil || live.Status != domain.RunRunning {
+			return
+		}
+		liveTask, err := s.store.GetGenerationTask(persistCtx, taskID)
+		if err != nil || liveTask.Status != domain.GenerationDrafting || liveTask.CurrentRunID != run.ID {
 			return
 		}
 		if streamErr != nil {
@@ -557,35 +609,19 @@ func (s *Service) finishGenerationRun(ctx context.Context, stream *eventStream, 
 }
 
 func (s *Service) failGeneration(ctx, persistCtx context.Context, run *domain.Run, stream *eventStream, taskID string, cause error) {
-	s.resetDraftingSection(persistCtx, taskID, stream, run)
+	now := s.cfg.Now()
+	// Failure settles the task exactly like pause/cancel: status and section
+	// reset are one durable transition, guarded by the state the store owns.
 	task, err := s.store.GetGenerationTask(persistCtx, taskID)
 	if err == nil {
-		task.Status = domain.GenerationFailed
-		task.UpdatedAt = s.cfg.Now()
-		_ = s.store.UpdateGenerationTask(persistCtx, task)
+		resetErr := s.store.SettleGenerationTask(persistCtx, taskID, task.Status, domain.GenerationFailed, task.CurrentRunID, now)
+		if resetErr != nil && !errors.Is(resetErr, domain.ErrIllegalTransition) {
+			cause = resetErr
+		}
+		if resetErr == nil {
+			s.emitResetSections(persistCtx, stream, run, task)
+		}
 	}
 	s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunFailed,
 		domain.EventRunFailed, domain.ErrorPayload{Envelope: envelope(), Message: cause.Error()})
-}
-
-// resetDraftingSection returns an in-flight section to queued. It is called on
-// pause, cancel, failure and recovery; finished sections are never touched.
-func (s *Service) resetDraftingSection(ctx context.Context, taskID string, stream *eventStream, run *domain.Run) {
-	task, err := s.store.GetGenerationTask(ctx, taskID)
-	if err != nil {
-		return
-	}
-	for i := range task.Sections {
-		if task.Sections[i].State != domain.SectionDrafting {
-			continue
-		}
-		task.Sections[i].State = domain.SectionQueued
-		task.Sections[i].UpdatedAt = s.cfg.Now()
-		if err := s.store.UpdateGenerationSection(ctx, &task.Sections[i]); err != nil {
-			continue
-		}
-		if stream != nil && run != nil {
-			s.emitGenerationSection(ctx, stream, run, task, &task.Sections[i])
-		}
-	}
 }

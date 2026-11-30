@@ -6,6 +6,7 @@ package watchdog
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 )
 
@@ -55,6 +56,9 @@ type Detector struct {
 	reloader Reloader
 	timeout  time.Duration
 	interval time.Duration
+
+	mu                sync.Mutex
+	unresponsiveSince time.Time
 }
 
 func New(probe Probe, live LiveReporter, marker Marker, reloader Reloader, cfg Config) *Detector {
@@ -70,28 +74,40 @@ func New(probe Probe, live LiveReporter, marker Marker, reloader Reloader, cfg C
 	return &Detector{probe: probe, live: live, marker: marker, reloader: reloader, timeout: cfg.Timeout, interval: cfg.Interval}
 }
 
+// Reset clears the unresponsive streak so the detector can be re-armed after
+// a reload. It must be called between Watch invocations, not during one.
+func (d *Detector) Reset() {
+	d.mu.Lock()
+	d.unresponsiveSince = time.Time{}
+	d.mu.Unlock()
+}
+
 // Watch runs until the context ends or a hang is confirmed. A single missed
 // ping is not a freeze: the unresponsive state must persist for the timeout.
 func (d *Detector) Watch(ctx context.Context) (Report, error) {
 	ticker := time.NewTicker(d.interval)
 	defer ticker.Stop()
-	var unresponsiveSince time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return Report{}, ctx.Err()
 		case <-ticker.C:
 			alive, err := d.probe.Alive(ctx)
-			if err == nil && alive {
-				unresponsiveSince = time.Time{}
+			// A cancelled probe is a shutdown signal, not a hung renderer.
+			if (err == nil && alive) || (err != nil && !IsHang(err)) {
+				d.Reset()
 				continue
 			}
 			now := time.Now()
-			if unresponsiveSince.IsZero() {
-				unresponsiveSince = now
+			d.mu.Lock()
+			if d.unresponsiveSince.IsZero() {
+				d.unresponsiveSince = now
+				d.mu.Unlock()
 				continue
 			}
-			if now.Sub(unresponsiveSince) < d.timeout {
+			elapsed := now.Sub(d.unresponsiveSince)
+			d.mu.Unlock()
+			if elapsed < d.timeout {
 				continue
 			}
 			return d.escalate(ctx, err)

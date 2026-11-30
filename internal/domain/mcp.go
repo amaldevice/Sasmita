@@ -20,13 +20,15 @@ func (t MCPTransport) Valid() bool {
 	return t == MCPTransportStdio || t == MCPTransportHTTP
 }
 
-// Status values shown in the Settings section. "connected" is a live session
-// state; "enabled" means the server will connect lazily on first use.
+// MCPStatus is the status shown in the Settings section. "connected" is a live
+// session state; "enabled" means the server will connect lazily on first use.
+type MCPStatus string
+
 const (
-	MCPStatusDisabled  = "disabled"
-	MCPStatusEnabled   = "enabled"
-	MCPStatusConnected = "connected"
-	MCPStatusError     = "error"
+	MCPStatusDisabled  MCPStatus = "disabled"
+	MCPStatusEnabled   MCPStatus = "enabled"
+	MCPStatusConnected MCPStatus = "connected"
+	MCPStatusError     MCPStatus = "error"
 )
 
 // MCPServer is the user-facing record. EnvNames and HeaderNames are NAMES
@@ -74,7 +76,7 @@ type MCPTestResult struct {
 // MCPServerView is the Settings row: stored record plus live state.
 type MCPServerView struct {
 	Server   MCPServer      `json:"server"`
-	Status   string         `json:"status"`
+	Status   MCPStatus      `json:"status"`
 	LastTest *MCPTestResult `json:"lastTest,omitempty"`
 	Tools    []MCPTool      `json:"tools"`
 	Error    string         `json:"error,omitempty"`

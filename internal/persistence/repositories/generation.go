@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -228,21 +229,66 @@ func generationSectionArgs(section domain.ReportSection) []any {
 	}
 }
 
-// UpdateGenerationSection commits one finished section. This is the durability
-// boundary: the next section is only drafted after this call returns.
+// UpdateGenerationSection commits one section transition. This is the
+// durability boundary: the next section is only drafted after this call
+// returns, and the durable state decides whether the transition is legal.
 func (s *Store) UpdateGenerationSection(ctx context.Context, section *domain.ReportSection) error {
-	_, err := s.db.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(*section)...)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var current string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT state FROM generation_sections WHERE id = ?`, section.ID,
+	).Scan(&current); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	if !domain.SectionState(current).CanTransitionTo(section.State) {
+		return domain.ErrIllegalTransition
+	}
+	if _, err := tx.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(*section)...); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ResetDraftingSections returns every in-flight section of a task to queued.
+// It is used when only the sections settle, e.g. a cancelled execution context
+// whose task was already paused by PauseGeneration.
+func (s *Store) ResetDraftingSections(ctx context.Context, taskID string, updatedAt time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE generation_sections SET state = ?, updated_at = ? WHERE task_id = ? AND state = ?`,
+		string(domain.SectionQueued), stamp(updatedAt), taskID, string(domain.SectionDrafting))
 	return err
 }
 
-// UpdateGenerationTask persists task-level progress: status, budget usage, the
-// continuity summary, artifact references and the owning run.
+// UpdateGenerationTask persists task-level progress: budget usage, the
+// continuity summary, artifact references and the owning run. Status changes
+// are not allowed here: a stale in-memory task would otherwise revive a task
+// that has since been paused, cancelled or recovered. Lifecycle changes go
+// through the guarded semantic methods below.
 func (s *Store) UpdateGenerationTask(ctx context.Context, task *domain.GenerationTask) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var current string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status FROM generation_tasks WHERE id = ?`, task.ID,
+	).Scan(&current); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	if domain.GenerationStatus(current) != task.Status {
+		return domain.ErrIllegalTransition
+	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE generation_tasks SET title = ?, prompt = ?, model_ref = ?, provider_id = ?, status = ?, outline_json = ?,
 			outline_approved = ?, budget_tokens = ?, used_tokens = ?, continuity_summary = ?,
@@ -258,5 +304,153 @@ func (s *Store) UpdateGenerationTask(ctx context.Context, task *domain.Generatio
 	// Sections are committed only through UpdateGenerationSection, the
 	// per-section durability boundary. Upserting them here would let a stale
 	// in-memory copy overwrite a finished section.
+	return tx.Commit()
+}
+
+// UpdateGenerationStatus persists a task status change only when the durable
+// state allows the from -> to edge. The caller's "from" is an optimistic token:
+// a second writer still holding an older state is rejected.
+func (s *Store) UpdateGenerationStatus(ctx context.Context, taskID string, from, to domain.GenerationStatus, updatedAt time.Time) error {
+	return s.transitionGeneration(ctx, taskID, generationTransition{
+		from: from, to: to, updatedAt: updatedAt,
+	})
+}
+
+// ApproveGenerationOutline records approval, the owning run and the drafting
+// status in one transaction. Drafting is impossible without approval.
+func (s *Store) ApproveGenerationOutline(ctx context.Context, taskID, runID string, updatedAt time.Time) error {
+	if runID == "" {
+		return domain.ErrIllegalTransition
+	}
+	return s.transitionGeneration(ctx, taskID, generationTransition{
+		from: domain.GenerationAwaitingOutline, to: domain.GenerationDrafting,
+		updatedAt: updatedAt, runID: &runID, approveOutline: true,
+	})
+}
+
+// SettleGenerationTask pauses, cancels or fails a task and returns its in-flight
+// section to queued atomically. expectedRunID ties the write to the run the
+// caller saw, so an abandoned goroutine cannot settle a newer run's task.
+func (s *Store) SettleGenerationTask(ctx context.Context, taskID string, from, to domain.GenerationStatus, expectedRunID string, updatedAt time.Time) error {
+	if from == domain.GenerationDrafting && expectedRunID == "" {
+		return domain.ErrIllegalTransition
+	}
+	if to != domain.GenerationPaused && to != domain.GenerationCancelled && to != domain.GenerationFailed {
+		return domain.ErrIllegalTransition
+	}
+	return s.transitionGeneration(ctx, taskID, generationTransition{
+		from: from, to: to, updatedAt: updatedAt,
+		expectedRunID: expectedRunID, resetDrafting: true,
+	})
+}
+
+// ResumeGenerationRun restarts a settled task with a new run. The drafting
+// sections are reset in the same transaction, so executeGeneration reloads the
+// reset instead of overwriting it from an in-memory copy.
+func (s *Store) ResumeGenerationRun(ctx context.Context, taskID string, from domain.GenerationStatus, runID string, updatedAt time.Time) error {
+	if from != domain.GenerationPaused && from != domain.GenerationFailed {
+		return domain.ErrIllegalTransition
+	}
+	if runID == "" {
+		return domain.ErrIllegalTransition
+	}
+	return s.transitionGeneration(ctx, taskID, generationTransition{
+		from: from, to: domain.GenerationDrafting, updatedAt: updatedAt,
+		runID: &runID, resetDrafting: true,
+	})
+}
+
+// CompleteGenerationTask marks a task completed only when every section is
+// finished. Completion can happen from drafting or from a settled task whose
+// last section survived a crash or failure.
+func (s *Store) CompleteGenerationTask(ctx context.Context, taskID string, from domain.GenerationStatus, updatedAt time.Time) error {
+	return s.transitionGeneration(ctx, taskID, generationTransition{
+		from: from, to: domain.GenerationCompleted, updatedAt: updatedAt,
+		requireFinished: true,
+	})
+}
+
+type generationTransition struct {
+	from            domain.GenerationStatus
+	to              domain.GenerationStatus
+	updatedAt       time.Time
+	approveOutline  bool
+	runID           *string
+	expectedRunID   string
+	resetDrafting   bool
+	requireFinished bool
+}
+
+// transitionGeneration is the single guarded write path for task status. It
+// reads the durable status (and run token) inside the transaction and applies
+// the derived writes with it, so the task, approval, run and section states can
+// never disagree after a crash between statements.
+func (s *Store) transitionGeneration(ctx context.Context, taskID string, tr generationTransition) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var currentStatus, currentRunID string
+	var approved int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status, current_run_id, outline_approved FROM generation_tasks WHERE id = ?`, taskID,
+	).Scan(&currentStatus, &currentRunID, &approved); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	from := domain.GenerationStatus(currentStatus)
+	if from != tr.from || !from.CanTransitionTo(tr.to) {
+		return domain.ErrIllegalTransition
+	}
+	if tr.expectedRunID != "" && currentRunID != tr.expectedRunID {
+		return domain.ErrIllegalTransition
+	}
+	if tr.to == domain.GenerationDrafting && approved == 0 && !tr.approveOutline {
+		return domain.ErrIllegalTransition
+	}
+	if tr.approveOutline && approved != 0 {
+		return domain.ErrIllegalTransition
+	}
+	if tr.requireFinished {
+		var unfinished int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM generation_sections WHERE task_id = ? AND state NOT IN (?, ?)`,
+			taskID, string(domain.SectionDone), string(domain.SectionApproved),
+		).Scan(&unfinished); err != nil {
+			return err
+		}
+		if unfinished != 0 {
+			return domain.ErrIllegalTransition
+		}
+	}
+
+	set := []string{"status = ?", "updated_at = ?"}
+	args := []any{string(tr.to), stamp(tr.updatedAt)}
+	if tr.approveOutline {
+		set = append(set, "outline_approved = ?")
+		args = append(args, 1)
+	}
+	if tr.runID != nil {
+		set = append(set, "current_run_id = ?")
+		args = append(args, *tr.runID)
+	}
+	args = append(args, taskID)
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE generation_tasks SET `+strings.Join(set, ", ")+` WHERE id = ?`, args...,
+	); err != nil {
+		return err
+	}
+	if tr.resetDrafting {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE generation_sections SET state = ?, updated_at = ? WHERE task_id = ? AND state = ?`,
+			string(domain.SectionQueued), stamp(tr.updatedAt), taskID, string(domain.SectionDrafting),
+		); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }

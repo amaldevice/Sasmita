@@ -185,6 +185,13 @@ class FakeModeIPC implements ModeIPC {
   }
 
   async estimateSwitch(req: SwitchEstimateRequest): Promise<SwitchEstimate> {
+    // Test-only failure seam: `?estimate=error` (or the runtime flag) lets the
+    // switch reducer's error and retry transitions be exercised in the browser.
+    const override = (window as unknown as { __estimateError?: boolean }).__estimateError;
+    const fail = override === undefined
+      ? new URLSearchParams(location.search).get('estimate') === 'error'
+      : override;
+    if (fail) throw new Error('estimate failed');
     const detail = await this.ipc.getConversation(req.conversationId);
     return estimateHistory(detail.messages);
   }

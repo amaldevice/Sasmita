@@ -106,7 +106,7 @@ func (s *Service) AddMCPServer(ctx context.Context, req AddMCPServerRequestDTO) 
 		return MCPServerViewDTO{}, err
 	}
 	return MCPServerViewDTO{
-		Server: mcpServerDTO(*server), Status: domain.MCPStatusDisabled,
+		Server: mcpServerDTO(*server), Status: string(domain.MCPStatusDisabled),
 		Tools: []MCPToolDTO{},
 	}, nil
 }
@@ -169,7 +169,7 @@ func mcpToolDTO(tool domain.MCPTool) MCPToolDTO {
 
 func mcpViewDTO(view domain.MCPServerView) MCPServerViewDTO {
 	out := MCPServerViewDTO{
-		Server: mcpServerDTO(view.Server), Status: view.Status, Error: view.Error,
+		Server: mcpServerDTO(view.Server), Status: string(view.Status), Error: view.Error,
 		Tools: []MCPToolDTO{},
 	}
 	for _, tool := range view.Tools {

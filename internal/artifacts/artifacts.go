@@ -62,13 +62,31 @@ const (
 
 // Status is the lifecycle state of an artifact. "froze_view" is set by the Go
 // watchdog when an artifact blocks the shared WebContent main thread; the host
-// never auto-runs an artifact in that state.
+// never auto-runs an artifact in that state. A model revision never clears the
+// freeze: only an explicit user-authorized recovery returns to ok.
 type Status string
 
 const (
 	StatusOK        Status = "ok"
 	StatusFrozeView Status = "froze_view"
 )
+
+var legalStatusTransitions = map[Status]map[Status]bool{
+	StatusOK:        {StatusFrozeView: true},
+	StatusFrozeView: {StatusOK: true},
+}
+
+// CanTransitionTo reports whether to is an allowed successor. Both directions
+// are explicit edges; a repeated status is not a transition and is rejected.
+func (s Status) CanTransitionTo(to Status) bool {
+	return legalStatusTransitions[s][to]
+}
+
+// CanRevise reports whether another revision attempt is within the run budget.
+// It is the artifacts-side counterpart of the agent loop's rejection latch.
+func CanRevise(attempts int) bool {
+	return attempts < MaxReviseAttempts
+}
 
 // DataRefSpec declares one data reference an artifact will request through the
 // bridge. Only the declared reference and its declared size are visible to the
@@ -146,6 +164,9 @@ var (
 	ErrDataRefTooBig = fmt.Errorf("artifact data reference exceeds %d bytes", MaxDataRefBytes)
 	ErrNotFound      = errors.New("artifact not found")
 	ErrInvalidID     = errors.New("invalid artifact id")
+
+	ErrIllegalTransition         = errors.New("illegal artifact transition")
+	ErrIllegalArtifactTransition = fmt.Errorf("illegal artifact status transition: %w", ErrIllegalTransition)
 )
 
 func validID(id string) bool {
