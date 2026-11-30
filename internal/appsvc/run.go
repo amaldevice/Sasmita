@@ -331,18 +331,18 @@ func (s *Service) RecoverStaleRuns(ctx context.Context) ([]domain.Run, error) {
 		}
 		_ = s.runtime.Cancel(run.ID)
 		// A stale run owned by a long-form task pauses that task and returns its
-		// drafting section to queued; finished sections stay committed (#86).
-		if task, err := s.store.FindGenerationTaskByRun(ctx, run.ID); err == nil && task != nil {
-			task.Status = domain.GenerationPaused
-			task.UpdatedAt = now
-			for i := range task.Sections {
-				if task.Sections[i].State == domain.SectionDrafting {
-					task.Sections[i].State = domain.SectionQueued
-					task.Sections[i].UpdatedAt = now
-					_ = s.store.UpdateGenerationSection(ctx, &task.Sections[i])
+		// drafting section to queued in one transaction; finished sections stay
+		// committed (#86). A task already settled by another path is skipped.
+		task, err := s.store.FindGenerationTaskByRun(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		if task != nil {
+			if err := s.store.SettleGenerationTask(ctx, task.ID, task.Status, domain.GenerationPaused, run.ID, now); err != nil {
+				if !errors.Is(err, domain.ErrIllegalTransition) && !errors.Is(err, domain.ErrNotFound) {
+					return nil, err
 				}
 			}
-			_ = s.store.UpdateGenerationTask(ctx, task)
 		}
 		raw, err := json.Marshal(domain.StatusPayload{
 			Envelope: envelope(), Status: string(domain.RunInterrupted),
