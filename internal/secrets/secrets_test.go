@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +35,10 @@ func TestKeychainPutKeepsSecretOutOfArguments(t *testing.T) {
 	if len(runner.args) != 1 {
 		t.Fatalf("invocations = %d", len(runner.args))
 	}
+	want := []string{"add-generic-password", "-a", "profile-1", "-s", "Sasmita", "-T", "", "-U", "-w"}
+	if !slices.Equal(runner.args[0], want) {
+		t.Fatalf("args = %v, want %v", runner.args[0], want)
+	}
 	if strings.Contains(fmt.Sprint(runner.args[0]), "super-secret-key") {
 		t.Fatalf("secret leaked into argv: %v", runner.args[0])
 	}
@@ -52,6 +57,10 @@ func TestKeychainGetReadsSecretFromStdout(t *testing.T) {
 	if got != "super-secret-key" {
 		t.Fatalf("Get = %q", got)
 	}
+	want := []string{"find-generic-password", "-a", "profile-1", "-s", "Sasmita", "-w"}
+	if !slices.Equal(runner.args[0], want) {
+		t.Fatalf("args = %v, want %v", runner.args[0], want)
+	}
 }
 
 func TestKeychainGetMapsMissingItemToNotFound(t *testing.T) {
@@ -68,6 +77,22 @@ func TestKeychainDeleteMapsMissingItemToNotFound(t *testing.T) {
 	store := secrets.Keychain{Service: "Sasmita", Runner: runner}
 	if err := store.Delete(t.Context(), "missing"); !errors.Is(err, secrets.ErrNotFound) {
 		t.Fatalf("error = %v, want ErrNotFound", err)
+	}
+	want := []string{"delete-generic-password", "-a", "missing", "-s", "Sasmita"}
+	if !slices.Equal(runner.args[0], want) {
+		t.Fatalf("args = %v, want %v", runner.args[0], want)
+	}
+}
+
+// Every platform build must select a Store from New(); call sites use both names.
+var (
+	_ secrets.Store = secrets.New()
+	_ secrets.Store = secrets.NewKeychain()
+)
+
+func TestNewReturnsAStore(t *testing.T) {
+	if secrets.New() == nil || secrets.NewKeychain() == nil {
+		t.Fatal("constructor returned nil")
 	}
 }
 
