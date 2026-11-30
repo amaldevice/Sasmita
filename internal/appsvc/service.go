@@ -58,7 +58,9 @@ type Config struct {
 	// Media is the app-owned image store. Image parts reference IDs there;
 	// adapters resolve bytes only when encoding active context.
 	Media *media.Store
-	Agent agent.Engine
+	// WebSearch is the application-owned search chain exposed as a built-in tool.
+	WebSearch tools.WebSearchService
+	Agent     agent.Engine
 	// Policy and Approvals wire the TAD §15.3 engine into the agent tool loop.
 	// A nil Policy gets the default matrix; nil Approvals gets a SQLite-backed
 	// coordinator sharing the store passed to New.
@@ -217,6 +219,7 @@ func New(store *repositories.Store, cfg Config) *Service {
 				ArtifactsDir: cfg.ArtifactsDir, WorkspaceRoots: cfg.WorkspaceRoots,
 				AttachedFiles: cfg.AttachedFiles, OutputCap: cfg.ToolOutputCap,
 				Search: store, NewID: cfg.NewID, Artifacts: cfg.Artifacts,
+				WebSearch: cfg.WebSearch,
 			})
 			// Tier 1 GenUI reuses #22's registry and tool engine. The host store
 			// keeps validated specs out of the prompt and out of tool results.

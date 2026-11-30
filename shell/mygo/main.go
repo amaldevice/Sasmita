@@ -37,6 +37,7 @@ type shellService struct {
 	live        liveReporter
 	notifier    desktopNotifier
 	tray        *shellTray
+	webSearch   *appsvc.WebSearchService
 }
 
 func (s *shellService) CreateConversation(ctx context.Context, projectID, title, modeID string) (desktop.ConversationDTO, error) {
@@ -337,6 +338,12 @@ func setup(shell *shellService) error {
 		Secrets: keyStore,
 		Models:  configuredModels,
 	})
+	webSearch := appsvc.NewWebSearchService(store, keyStore)
+	if err := webSearch.Refresh(context.Background()); err != nil {
+		log.Printf("websearch chain refresh: %v", err)
+	}
+	appCfg.WebSearch = webSearch
+	shell.webSearch = webSearch
 	// A run carrying a profile ID resolves its base URL and keychain secret
 	// from this service instead of using the shell's default adapter.
 	app.SetProviderResolver(providerService.AdapterFor)
