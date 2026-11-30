@@ -7,9 +7,9 @@ import (
 	"github.com/amaldevice/sasmita/internal/domain"
 )
 
-// The approval machine mirrors RunStatus: only explicit edges may overwrite a
-// persisted decision, and the allow_conversation restart is the one edge out of
-// resolved (a process-local allowance is gone after a restart).
+// The approval machine mirrors RunStatus: only a pending card can move, and
+// both resolved and superseded are terminal. A resumed allow_conversation card
+// is left intact; the coordinator opens a fresh card instead of overwriting it.
 func TestApprovalStatusLegalTransitions(t *testing.T) {
 	tests := []struct {
 		from, to domain.ApprovalStatus
@@ -18,7 +18,7 @@ func TestApprovalStatusLegalTransitions(t *testing.T) {
 		{domain.ApprovalStatusPending, domain.ApprovalStatusResolved, true},
 		{domain.ApprovalStatusPending, domain.ApprovalStatusSuperseded, true},
 		{domain.ApprovalStatusPending, domain.ApprovalStatusPending, false},
-		{domain.ApprovalStatusResolved, domain.ApprovalStatusSuperseded, true},
+		{domain.ApprovalStatusResolved, domain.ApprovalStatusSuperseded, false},
 		{domain.ApprovalStatusResolved, domain.ApprovalStatusResolved, false},
 		{domain.ApprovalStatusResolved, domain.ApprovalStatusPending, false},
 		{domain.ApprovalStatusSuperseded, domain.ApprovalStatusPending, false},

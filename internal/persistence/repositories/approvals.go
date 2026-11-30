@@ -131,8 +131,9 @@ func (s *Store) ResolveApproval(ctx context.Context, id, status, decision string
 	return s.TransitionApproval(ctx, id, domain.ApprovalStatusResolved, domain.ApprovalDecision(decision), &at)
 }
 
-// SupersedeApproval marks an approval unusable when its request changed or a
-// process-local allowance has to be re-asked after a restart.
+// SupersedeApproval marks a pending approval unusable when its request changed.
+// A resolved card is terminal; the runtime opens a fresh card for a resumed
+// allow_conversation call instead of overwriting the persisted decision.
 func (s *Store) SupersedeApproval(ctx context.Context, id string) error {
 	return s.TransitionApproval(ctx, id, domain.ApprovalStatusSuperseded, "", nil)
 }

@@ -63,13 +63,14 @@ const (
 
 var legalApprovalTransitions = map[ApprovalStatus]map[ApprovalStatus]bool{
 	ApprovalStatusPending:    {ApprovalStatusResolved: true, ApprovalStatusSuperseded: true},
-	ApprovalStatusResolved:   {ApprovalStatusSuperseded: true}, // allow_conversation allowance was process-local
+	ApprovalStatusResolved:   {},
 	ApprovalStatusSuperseded: {},
 }
 
-// CanTransitionTo reports whether to is an allowed successor. Only pending may
-// be answered; the single edge out of resolved retires a process-local
-// allow_conversation decision on a resumed run. Superseded is terminal.
+// CanTransitionTo reports whether to is an allowed successor. Only a pending
+// card may be answered or set aside; resolved and superseded are terminal. A
+// resumed allow_conversation card is not overwritten: the coordinator tolerates
+// the rejected supersede and opens a fresh card instead.
 func (s ApprovalStatus) CanTransitionTo(to ApprovalStatus) bool {
 	return legalApprovalTransitions[s][to]
 }
