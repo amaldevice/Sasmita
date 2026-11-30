@@ -53,12 +53,12 @@ If a step in the path cannot happen in the code, the model is wrong: fix the mod
 
 ## Bounds and assumptions
 
-- Two argument sets (`a1`, `a2`) and two policy snapshots (`v1`, `v2`). Hashes are modeled as injective tags, which is faithful over this finite domain; SHA-256 collisions are out of scope.
+- Two argument sets (`a1`, `a2`) and two policy snapshots (`v1`, `v2`). Hashes are modeled as injective tags, which is faithful over this finite domain; SHA-256 collisions are out of scope. An argument tag stands for the whole tool call, including its tool id and resource; the separate `Tools` constant exists only to gate the websearch conversation allowance.
 - Three decisions: `allow_once`, `allow_conversation` (websearch only) and `always`. `deny` is left out of the default config to keep the chart small.
 - The provider chain is a second invalidation dimension: a chain change revokes a websearch grant without a policy deployment.
 - `allow_conversation` is process-local and conversation-keyed, so it bypasses the exact-argument and policy checks for later websearch calls in the same process. This is modelled as an explicit authority class, not as a pair-bound decision. A restart clears it; the evidence that a call ran under it lives in canonical history and persists.
 - History sets (`shown`, `resolved`, `grants`, `executed`, `convExec`, `convExecHistory`) are bounded to one pair each by `StateBound`. TLC still checks invariants past that bound.
-- Modeled as indivisible code steps: card creation, supersede, resolve, execute, request change, policy change, restart. Not modeled: Go channel wake-ups, filesystem/symlink races, real SQLite locking, and the frontend approval card.
+- Modeled as indivisible code steps: card creation, supersede, resolve, execute, conversation-allow use, request change, tool change, policy change, chain change, restart. Not modeled: Go channel wake-ups, filesystem/symlink races, real SQLite locking, and the frontend approval card.
 
 ## Evidence that this check can fail
 
