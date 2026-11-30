@@ -102,7 +102,7 @@ type Service struct {
 	store        *repositories.Store
 	cfg          Config
 	builder      ctxlayout.Builder
-	notes        *ctxlayout.NoteBuilder
+	notes        *ctxlayout.NoteRegistry
 	compactor    ctxlayout.Compactor
 	runtime      *runtime.Manager
 	approvals    *runtime.ApprovalCoordinator
@@ -271,7 +271,7 @@ func New(store *repositories.Store, cfg Config) *Service {
 		store:   store,
 		cfg:     cfg,
 		builder: builder,
-		notes:   ctxlayout.NewNoteBuilder(),
+		notes:   ctxlayout.NewNoteRegistry(),
 		compactor: ctxlayout.Compactor{
 			Provider:          cfg.Provider,
 			Builder:           builder,
