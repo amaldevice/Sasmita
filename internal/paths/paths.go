@@ -4,10 +4,13 @@
 package paths
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/amaldevice/sasmita/internal/backup"
 	"github.com/amaldevice/sasmita/internal/configfile"
@@ -69,14 +72,23 @@ func Ensure() (Layout, error) {
 		db = filepath.Join(home, "sasmita.db")
 	}
 	data := filepath.Dir(db)
-	return Layout{
+	layout := Layout{
 		Home:             home,
 		DB:               db,
 		Config:           configfile.ResolvePath(home),
 		Artifacts:        filepath.Join(data, "artifacts"),
 		Media:            filepath.Join(data, "media"),
 		AutomaticBackups: filepath.Join(data, backup.AutoDirName),
-	}, nil
+	}
+	for _, dir := range []string{layout.Artifacts, layout.Media, layout.AutomaticBackups} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return Layout{}, err
+		}
+	}
+	if err := ensureMarker(home); err != nil {
+		return Layout{}, err
+	}
+	return layout, nil
 }
 
 func resolveHome() (string, error) {
@@ -90,7 +102,9 @@ func resolveHome() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if exists(home) || exists(filepath.Join(home, Marker)) {
+	// Only the marker makes a home "already handled". A directory left behind
+	// by a failed marker write must not skip migration forever.
+	if exists(filepath.Join(home, Marker)) {
 		return home, nil
 	}
 	legacy, err := LegacyHome()
@@ -103,6 +117,27 @@ func resolveHome() (string, error) {
 		}
 	}
 	return home, nil
+}
+
+// ensureMarker completes the one-time setup for a fresh home, so the next
+// launch cannot mistake it for a directory that still needs migration.
+func ensureMarker(home string) error {
+	marker := filepath.Join(home, Marker)
+	if _, err := os.Lstat(marker); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("write migration marker: %w", err)
+	}
+	_, writeErr := io.WriteString(file, time.Now().UTC().Format(time.RFC3339Nano)+"\n")
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
 func exists(path string) bool {

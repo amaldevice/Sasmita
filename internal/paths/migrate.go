@@ -1,6 +1,8 @@
 package paths
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -36,18 +38,24 @@ func migrateLegacy(legacy, home string) error {
 	if err := copyTree(staging, legacy); err != nil {
 		return fmt.Errorf("stage legacy data: %w", err)
 	}
-	if exists(staged.DB) {
-		if err := writeMigrationBackup(staged, staging); err != nil {
-			return err
-		}
+	// Back up whatever exists in the legacy home, even a config-only install
+	// with no database. A failed backup must abort before anything is copied.
+	if err := writeMigrationBackup(staged, staging, staging); err != nil {
+		return err
 	}
 
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
-	if exists(filepath.Join(staging, "pre-migration.tar.gz")) {
-		if err := installMigrationBackup(staging, home); err != nil {
-			return err
+	if err := installMigrationBackup(staging, home); err != nil {
+		return err
+	}
+	// config.json is not part of backup.Service's snapshot; keep a plain copy
+	// beside the archive so the old seed configuration is recoverable too.
+	if cfg := filepath.Join(staging, "config.json"); exists(cfg) {
+		dst := filepath.Join(home, backup.AutoDirName, "pre-migration-config.json")
+		if err := copyFile(cfg, dst, time.Now().UTC()); err != nil {
+			return fmt.Errorf("back up legacy config: %w", err)
 		}
 	}
 	if err := copyTree(home, legacy); err != nil {
@@ -77,16 +85,83 @@ func dataPaths(dir string) backup.Paths {
 
 // writeMigrationBackup uses the same snapshot service as startup and Settings,
 // so the pre-migration copy is a restorable archive rather than a raw file copy.
-func writeMigrationBackup(staged backup.Paths, dir string) error {
-	db, err := sqlite.Open(staged.DB)
-	if err != nil {
-		return fmt.Errorf("open legacy database for backup: %w", err)
+func writeMigrationBackup(staged backup.Paths, dir, stagedRoot string) error {
+	dest := filepath.Join(dir, "pre-migration.tar.gz")
+	if exists(staged.DB) {
+		db, err := sqlite.Open(staged.DB)
+		if err != nil {
+			return fmt.Errorf("open legacy database for backup: %w", err)
+		}
+		defer db.Close()
+		if _, err := backup.NewService(staged).Snapshot(db, dest); err != nil {
+			return fmt.Errorf("legacy backup failed; nothing was migrated: %w", err)
+		}
+		return nil
 	}
-	defer db.Close()
-	if _, err := backup.NewService(staged).Snapshot(db, filepath.Join(dir, "pre-migration.tar.gz")); err != nil {
+	// No database: archive the rest of the legacy home instead of silently
+	// migrating without a safety copy.
+	if err := archiveTree(stagedRoot, dest); err != nil {
 		return fmt.Errorf("legacy backup failed; nothing was migrated: %w", err)
 	}
 	return nil
+}
+
+// archiveTree writes a plain tar.gz of a staged directory. It is the fallback
+// for legacy installs that have configuration but no database yet.
+func archiveTree(root, dest string) error {
+	out, err := os.Create(dest)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(out)
+	tw := tar.NewWriter(gz)
+	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		header, err := tar.FileInfoHeader(info, "")
+		if err != nil {
+			return err
+		}
+		header.Name = filepath.ToSlash(rel)
+		if err := tw.WriteHeader(header); err != nil {
+			return err
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(tw, file)
+		closeErr := file.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	})
+	twErr := tw.Close()
+	gzErr := gz.Close()
+	outErr := out.Close()
+	if walkErr != nil {
+		return walkErr
+	}
+	if twErr != nil {
+		return twErr
+	}
+	if gzErr != nil {
+		return gzErr
+	}
+	return outErr
 }
 
 // installMigrationBackup moves the completed archive into the new home. The

@@ -35,7 +35,7 @@ func TestEnsureEnvHomeWinsAndSkipsMigration(t *testing.T) {
 	if got != want {
 		t.Fatalf("layout = %+v, want %+v", got, want)
 	}
-	assertNotExist(t, filepath.Join(custom, paths.Marker))
+	assertFileExists(t, filepath.Join(custom, paths.Marker))
 	assertFileExists(t, legacyDB)
 }
 
@@ -47,12 +47,17 @@ func TestEnsureRejectsRelativeEnvHome(t *testing.T) {
 	}
 }
 
-func TestEnsureExistingHomeSkipsMigration(t *testing.T) {
+func TestEnsureExistingHomeWithoutMarkerStillMigrates(t *testing.T) {
 	_, home, legacy := isolateHome(t)
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(home, "sasmita.db"), []byte("current database"))
+	currentDB := filepath.Join(home, "sasmita.db")
+	writeFile(t, currentDB, []byte("current database"))
+	newer := time.Now().Add(time.Hour)
+	if err := os.Chtimes(currentDB, newer, newer); err != nil {
+		t.Fatal(err)
+	}
 	legacyDB := writeLegacy(t, legacy)
 	before := mustRead(t, legacyDB)
 
@@ -64,7 +69,10 @@ func TestEnsureExistingHomeSkipsMigration(t *testing.T) {
 		t.Fatalf("layout = %+v, want home %s", got, home)
 	}
 	assertFileContents(t, legacyDB, before)
-	assertNotExist(t, filepath.Join(home, paths.Marker))
+	// A directory left by a failed marker write must still get its one-time
+	// migration; only the marker itself skips it.
+	assertFileExists(t, filepath.Join(home, paths.Marker))
+	assertFileContents(t, filepath.Join(home, "sasmita.db"), "current database")
 }
 
 func TestEnsureHomeWithMarkerSkipsMigration(t *testing.T) {
@@ -111,6 +119,20 @@ func TestEnsureMigratesLegacyIntoNewHome(t *testing.T) {
 	assertFileContents(t, filepath.Join(legacy, "artifacts", "a1", "payload"), "artifact bytes")
 }
 
+func TestEnsureMigratesConfigOnlyLegacyWithBackup(t *testing.T) {
+	_, home, legacy := isolateHome(t)
+	writeFile(t, filepath.Join(legacy, "config.json"), []byte(`{"providers":{}}`))
+
+	if _, err := paths.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	assertFileContents(t, filepath.Join(home, "config.json"), `{"providers":{}}`)
+	assertFileExists(t, filepath.Join(home, "automatic-backups", "pre-migration-config.json"))
+	if archives := automaticArchives(t, filepath.Join(home, "automatic-backups")); len(archives) != 1 {
+		t.Fatalf("automatic backups = %q, want one archive", archives)
+	}
+}
+
 func TestEnsureFreshInstallCreatesHome(t *testing.T) {
 	_, home, legacy := isolateHome(t)
 
@@ -137,7 +159,13 @@ func TestEnsureFreshInstallCreatesHome(t *testing.T) {
 		t.Fatalf("home mode = %o, want 700", info.Mode().Perm())
 	}
 	assertNotExist(t, legacy)
-	assertNotExist(t, filepath.Join(home, paths.Marker))
+	assertFileExists(t, filepath.Join(home, paths.Marker))
+	for _, dir := range []string{"artifacts", "media", "automatic-backups"} {
+		info, err := os.Stat(filepath.Join(home, dir))
+		if err != nil || !info.IsDir() {
+			t.Fatalf("fresh home is missing %s directory (err %v)", dir, err)
+		}
+	}
 }
 
 func TestEnsureDBOverrideKeepsDataBesideDB(t *testing.T) {

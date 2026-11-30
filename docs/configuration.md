@@ -1,10 +1,12 @@
 # Configuration
 
-Sasmita keeps provider profiles in SQLite and credentials in the OS credential store — macOS Keychain, Windows Credential Manager, or Linux libsecret (`secret-tool`). An optional JSON file can **seed** profiles and model lists at startup; it never overwrites a profile you have edited in Settings.
+Sasmita keeps provider profiles in SQLite and credentials in the OS credential store — macOS Keychain, Windows Credential Manager, or Linux libsecret (`secret-tool`). The Windows and Linux backends are platform-ready code; packaged builds for those systems are still planned (issue #14), so today's supported release remains macOS. An optional JSON file can **seed** profiles and model lists at startup; it never overwrites a profile you have edited in Settings.
 
 ## Config file location
 
 Sasmita keeps all app state in one home directory: `~/.sasmita` on macOS and Linux, `%USERPROFILE%\.sasmita` on Windows. It contains `config.json`, `sasmita.db`, `artifacts/`, `media/`, `automatic-backups/` (pre-migration snapshots), and the `.migrated-v1` marker. Set `SASMITA_HOME` to an **absolute** path to move the home; the older `SASMITA_DB_PATH` and `SASMITA_CONFIG` overrides still work.
+
+When `SASMITA_DB_PATH` is set, the database and its sibling `artifacts/`, `media/` and `automatic-backups/` directories stay beside that file instead of inside the home; only `config.json` remains in the home. This legacy override is kept for compatibility — prefer `SASMITA_HOME` for new setups.
 
 The first existing config file wins:
 
@@ -135,7 +137,7 @@ Use the same account as `secretRef`. On macOS:
 security add-generic-password -a orvix -s Sasmita -w -U -T ""
 ```
 
-The command prompts for the key. On Windows and Linux the same account lives in Windows Credential Manager and libsecret (`secret-tool`) respectively. Alternatively, set `apiKeyEnv` and launch the app from a terminal with that environment variable; Sasmita copies the value into the credential store on startup and never writes it to disk.
+The command prompts for the key. On Windows and Linux the same account lives in Windows Credential Manager and libsecret (`secret-tool`) respectively — those backends are code-complete but their packaged builds are still planned (issue #14). Alternatively, set `apiKeyEnv` and launch the app from a terminal with that environment variable; Sasmita copies the value into the credential store on startup and never writes it to disk.
 
 ## How models are resolved
 

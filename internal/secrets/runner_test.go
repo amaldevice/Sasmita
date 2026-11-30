@@ -32,7 +32,13 @@ func TestMapNotFound(t *testing.T) {
 				}
 				return
 			}
-			if !errors.Is(got, tc.want) {
+			if tc.want == ErrNotFound {
+				if !errors.Is(got, ErrNotFound) {
+					t.Fatalf("mapNotFound = %v, want ErrNotFound", got)
+				}
+				return
+			}
+			if got == nil || got.Error() != tc.want.Error() {
 				t.Fatalf("mapNotFound = %v, want %v", got, tc.want)
 			}
 		})
