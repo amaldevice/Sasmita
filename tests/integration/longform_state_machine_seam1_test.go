@@ -91,7 +91,7 @@ func TestSeam1LongFormPausePersistsResetAndResume(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sasmita.db")
 	bodies := map[int]string{1: "one", 2: "two", 3: "three"}
 	first := newReportProvider(bodies, 2)
-	svc, store := stateTestService(t, path, first)
+	svc, _ := stateTestService(t, path, first)
 	start, err := svc.StartGeneration(ctx, domain.StartGenerationRequest{
 		ConversationID: "c1", Title: "Quarterly report", Outline: reportOutline(),
 		BudgetTokens: 20_000, ModelRef: "gpt-test",
