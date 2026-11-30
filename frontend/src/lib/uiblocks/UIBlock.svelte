@@ -3,6 +3,7 @@
   import type { UIData, UIBlock } from '../types';
   import { bindingKey, dataKey, displayValue, withState } from '../uiblocks';
   import { i18n } from '../i18n.svelte';
+  import { initialCommitState, reduceCommit, type CommitState } from './commitState';
   import Chart from './Chart.svelte';
   import Kpi from './Kpi.svelte';
   import Math from './Math.svelte';
@@ -22,7 +23,9 @@
   let uiState = $state<Record<string, unknown>>(untrack(() => ({ ...(block.spec?.state ?? {}) })));
   let dataRows = $state<Record<string, unknown>[]>([]);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let currentId = untrack(() => block.blockId);
+  const initialId = untrack(() => block.blockId);
+  let currentId = initialId;
+  let commitState = $state<CommitState>(initialCommitState(initialId));
 
   const chartComponent = $derived(block.spec?.components.find((c) => c.type === 'chart'));
   const threshold = $derived(Number(uiState.threshold ?? Number.MAX_SAFE_INTEGER));
@@ -30,9 +33,17 @@
   const showErrors = $derived(Boolean(uiState.showErrors));
   const chartPoints = $derived((chartComponent?.values ?? []).filter((point) => Number(point.value ?? 0) <= threshold));
 
+  function cancelPending(): void {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+  }
+
   $effect(() => {
     if (block.blockId === currentId) return;
     currentId = block.blockId;
+    // A patch still waiting for the 300 ms timer must not land on a new block.
+    cancelPending();
+    commitState = reduceCommit(commitState, { type: 'RESET', blockId: currentId });
     uiState = { ...(block.spec?.state ?? {}) };
     dataRows = [];
   });
@@ -52,17 +63,21 @@
     return () => { cancelled = true; };
   });
 
-  onDestroy(() => { if (timer) clearTimeout(timer); });
+  onDestroy(cancelPending);
 
   /** View-local update first, debounced persistence second. Never a model call. */
   function commit(bind: string | undefined, value: unknown): void {
     uiState = withState(uiState, bind, value);
     const key = bindingKey(bind);
     if (!key) return;
-    if (timer) clearTimeout(timer);
+    const id = block.blockId;
+    cancelPending();
+    commitState = reduceCommit(commitState, { type: 'EDIT', blockId: id, patch: { [key]: value } });
     timer = setTimeout(() => {
       timer = undefined;
-      onStateCommit(block.blockId, { [key]: value });
+      commitState = reduceCommit(commitState, { type: 'FLUSH' });
+      onStateCommit(id, { [key]: value });
+      commitState = reduceCommit(commitState, { type: 'SAVED' });
     }, 300);
   }
 
@@ -78,7 +93,7 @@
     <p class="hint">{i18n.t('textAnswerKept')}</p>
   </article>
 {:else}
-  <article class="block" data-testid="ui-block" data-block-id={block.blockId} aria-label={block.spec.title || block.spec.summary}>
+  <article class="block" data-testid="ui-block" data-block-id={block.blockId} data-commit-state={commitState.phase} aria-label={block.spec.title || block.spec.summary}>
     {#if block.spec.title}<h2>{block.spec.title}</h2>{/if}
     <p class="summary">{block.spec.summary}</p>
 

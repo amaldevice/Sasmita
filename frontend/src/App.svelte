@@ -32,7 +32,8 @@
   import Spark from './lib/Spark.svelte';
   import { i18n } from './lib/i18n.svelte';
   import { createIPC, type IPC } from './lib/ipc';
-  import { DEFAULT_FORMATS, readingMode, type AnswerFormat } from './lib/layouts';
+  import { readingMode } from './lib/layouts';
+  import { initialShellState, reduceShell, type ShellAction, type ShellState } from './lib/shellState';
   import {
     completeOnboarding,
     createOnboardingIPC,
@@ -63,7 +64,6 @@
     RunRecord,
     SearchResult,
     SearchSource,
-    ShellView,
     SidebarBadge,
   } from './lib/types';
   import UIBlock from './lib/uiblocks/UIBlock.svelte';
@@ -75,7 +75,6 @@
   let detail = $state<ConversationDetail | null>(null);
   let draft = $state('');
   let attachments = $state<Attachment[]>([]);
-  let lightbox = $state<Attachment | null>(null);
   let run = $state(new ChatRun());
   let runs = $state<RunRecord[]>([]);
   let generationTasks = $state<GenerationTask[]>([]);
@@ -95,28 +94,47 @@
   });
   let activeReport = $derived(generationTasks.length > 0 ? generationTasks[generationTasks.length - 1] : null);
 
-  let showConnections = $state(false);
-  let showWebSearch = $state(false);
+  // Ticket #128: the shell's mutually exclusive UI is one reducer. Every flag
+  // below is a projection of that state, never an independent boolean.
+  let shell = $state(initialShellState());
+
+  function dispatch(action: ShellAction): ShellState {
+    shell = reduceShell(shell, action);
+    return shell;
+  }
+
+  let view = $derived(shell.view);
+  let format = $derived(shell.format);
+  let collapsed = $derived(shell.sidebar.collapsed);
+  let panelArtifact = $derived(shell.panel.artifact);
+  let panelState = $derived(shell.panel.status === 'fullscreen' ? 'fullscreen' : 'side');
+  let menuOpen = $derived(shell.menu === 'conversation');
+  let lightbox = $derived(shell.lightbox);
+  let renaming = $derived(shell.conversationEdit.kind === 'renaming');
+  let renameDraft = $derived(shell.conversationEdit.draft);
+  let moving = $derived(shell.conversationEdit.kind === 'moving');
+  let moveProject = $derived(shell.conversationEdit.projectId);
+  let deleteTarget = $derived(shell.conversationEdit.kind === 'deleting' ? shell.conversationEdit.target : null);
+  let deleteError = $derived(shell.conversationEdit.error);
+  let showOnboarding = $derived(shell.overlay.kind === 'onboarding');
+  let showConnections = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'connections');
+  let showWebSearch = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'websearch');
+  let showMCP = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'mcp');
+  let showModes = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'modes');
+  let showData = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'data');
+  let showDiagnostics = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'diagnostics');
+  let sendNotice = $derived(shell.notice);
+  let sendRefusal = $derived(shell.refusal);
+
   let sourcesByRun = $state<Record<string, SearchSource[]>>({});
   let unavailableByRun = $state<Record<string, boolean>>({});
   let sourcesOpen = $state(false);
   let sourceHighlight = $state(0);
-  let showMCP = $state(false);
-  let showModes = $state(false);
-  let showData = $state(false);
-  let collapsed = $state(false);
-  let view = $state<ShellView>('chat');
   let searchQuery = $state('');
   let searchResults = $state<SearchResult[]>([]);
   let searched = $state(false);
-  let renaming = $state(false);
-  let renameDraft = $state('');
-  let moving = $state(false);
-  let moveProject = $state('');
-  let showOnboarding = $state(false);
   let examplePrompts = $state<ExamplePrompt[]>([]);
   let hoveredAnswer = $state('');
-  let showDiagnostics = $state(false);
   let compactionSummary = $state('');
   let modes = $state<Mode[]>([]);
   let models = $state<ModelInfo[]>([]);
@@ -127,21 +145,8 @@
   let modeId = $state('chat');
   let modelId = $state('');
   let providerId = $state('');
-  let sendNotice = $state('');
   // Export reports the folder it wrote to; the Markdown lives there with links.
   let exportPath = $state('');
-  // A typed send-gate refusal keeps the modalities and the models that can
-  // accept them so the composer can offer a one-click switch.
-  let sendRefusal = $state<{ modalities: Modality[]; candidates: string[] } | null>(null);
-  // Reading layout is view-local: Chat opens one column, Baca two columns below.
-  let format = $state<AnswerFormat>(DEFAULT_FORMATS.chat);
-  let panelArtifact = $state<ArtifactRecord | null>(null);
-  let panelState = $state<'side' | 'fullscreen'>('side');
-  let menuOpen = $state(false);
-  let deleteTarget = $state<Conversation | null>(null);
-  let deleteError = $state('');
-  // Opening the side panel tucks the sidebar into the rail; closing restores it.
-  let collapsedBeforePanel = false;
   // Injected once at mount. Reactive so Settings can open the Mode editor
   // after the IPC bridge is available (the shell never swaps it).
   let modeIPC = $state<ModeIPC | null>(null);
@@ -188,7 +193,6 @@
         conversations = [created.conversation, ...conversations.filter((c) => c.id !== id)];
         selectedId = id;
         detail = created;
-        moveProject = created.conversation.projectId;
         setReadingView('chat');
       })();
     });
@@ -225,7 +229,7 @@
       models = await safe(() => connections.listModels(providerId), []);
       modelId = models[0]?.id ?? 'gpt-test';
     }
-    showOnboarding = shouldShowOnboarding();
+    if (shouldShowOnboarding()) dispatch({ type: 'SHOW_ONBOARDING' });
     conversations = recent.items;
     projects = projectList;
     if (conversations.length === 0) {
@@ -236,7 +240,6 @@
     if (!first) return;
     selectedId = first.id;
     detail = await safe(() => shell.getConversation(first.id), null);
-    if (detail) moveProject = detail.conversation.projectId;
     await refreshRuns();
     await refreshReports();
     // A run that was waiting when the app closed still needs its card and
@@ -316,19 +319,11 @@
   });
 
   function openPanel(artifact: ArtifactRecord) {
-    if (!panelArtifact) {
-      collapsedBeforePanel = collapsed;
-      collapsed = true;
-    }
-    panelArtifact = artifact;
-    panelState = 'side';
+    dispatch({ type: 'OPEN_PANEL', artifact });
   }
 
   function closePanel() {
-    if (!panelArtifact) return;
-    panelArtifact = null;
-    panelState = 'side';
-    collapsed = collapsedBeforePanel;
+    dispatch({ type: 'CLOSE_PANEL' });
   }
 
   function focusOnMount(node: HTMLElement) {
@@ -336,47 +331,27 @@
   }
 
   function shortcut(event: KeyboardEvent) {
-    if (event.key === 'Escape' && lightbox) {
+    if (event.key === 'Escape') {
       event.preventDefault();
-      lightbox = null;
-      return;
-    }
-    if (event.key === 'Escape' && menuOpen) {
-      menuOpen = false;
-      return;
-    }
-    if (event.key === 'Escape' && deleteTarget) {
-      cancelDelete();
-      return;
-    }
-    if (event.key === 'Escape' && panelArtifact) {
-      event.preventDefault();
-      if (panelState === 'fullscreen') panelState = 'side';
-      else closePanel();
+      dispatch({ type: 'DISMISS_TOP' });
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.key === '\\') {
       event.preventDefault();
-      collapsed = !collapsed;
+      dispatch({ type: 'TOGGLE_SIDEBAR' });
     }
   }
 
   /** Chat and Baca are header views; each starts at its own reading format. */
   function setReadingView(next: 'chat' | 'baca') {
-    view = next;
-    collapsed = next === 'baca';
-    format = DEFAULT_FORMATS[readingMode(next)];
-    panelArtifact = null;
-    panelState = 'side';
+    dispatch({ type: 'NAVIGATE', view: next });
   }
 
   async function select(id: string) {
     if (!ipc || id === selectedId) return;
     selectedId = id;
     detail = await ipc.getConversation(id);
-    moveProject = detail.conversation.projectId;
-    renaming = false;
-    moving = false;
+    dispatch({ type: 'RESET_FOR_CONVERSATION' });
     await refreshRuns();
     await refreshReports();
   }
@@ -442,9 +417,7 @@
     conversations = [created, ...conversations];
     selectedId = created.id;
     detail = await ipc.getConversation(created.id);
-    moveProject = created.projectId;
-    renaming = false;
-    moving = false;
+    dispatch({ type: 'RESET_FOR_CONVERSATION' });
   }
 
   async function estimateSelection(kind: 'mode' | 'model', value: string) {
@@ -483,7 +456,7 @@
   function handleSendError(cause: unknown) {
     const message = cause instanceof Error ? cause.message : String(cause);
     if (!message.includes('media_unsupported')) {
-      sendNotice = message;
+      dispatch({ type: 'SET_NOTICE', notice: message });
       return;
     }
     const raw = message.match(/modalities=([a-z,]+)/)?.[1] ?? '';
@@ -495,14 +468,16 @@
       .filter((model) => model.id !== selected?.id)
       .filter((model) => modalities.every((m) => capabilityOf(model, m) === 'supported'))
       .map((model) => model.id);
-    sendRefusal = { modalities, candidates };
-    sendNotice = [...modalities.map(refusalCopy), i18n.t('chooseAnotherModel')].join(' ');
+    dispatch({ type: 'SET_REFUSAL', refusal: { modalities, candidates } });
+    dispatch({
+      type: 'SET_NOTICE',
+      notice: [...modalities.map(refusalCopy), i18n.t('chooseAnotherModel')].join(' '),
+    });
   }
 
   function switchModelTo(id: string) {
     selectChoice('model', id);
-    sendRefusal = null;
-    sendNotice = '';
+    dispatch({ type: 'CLEAR_NOTICE' });
   }
 
   // Picker, paste and drop all converge here: one deduplicated list of typed
@@ -516,10 +491,9 @@
     if (!ipc) return;
     try {
       addAttachments(await ipc.pickAttachments(selectedId));
-      sendNotice = '';
-      sendRefusal = null;
+      dispatch({ type: 'CLEAR_NOTICE' });
     } catch (cause) {
-      sendNotice = attachErrorNotice(cause);
+      dispatch({ type: 'SET_NOTICE', notice: attachErrorNotice(cause) });
     }
   }
 
@@ -528,9 +502,9 @@
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       addAttachments(await ipc.attachMedia(selectedId, file.name || 'clipboard.png', bytes));
-      sendNotice = '';
+      dispatch({ type: 'CLEAR_NOTICE' });
     } catch (cause) {
-      sendNotice = attachErrorNotice(cause);
+      dispatch({ type: 'SET_NOTICE', notice: attachErrorNotice(cause) });
     }
   }
 
@@ -539,7 +513,7 @@
       (file) => file.type.startsWith('image/') || file.type === 'video/mp4' || file.type === 'video/webm',
     );
     if (media.length === 0) {
-      sendNotice = i18n.t('imageUnsupported');
+      dispatch({ type: 'SET_NOTICE', notice: i18n.t('imageUnsupported') });
       return;
     }
     for (const file of media) await attachFileBytes(file);
@@ -552,8 +526,7 @@
   // A provider switch changes the adapter for the next run, not just the model.
   async function selectProfile(id: string) {
     providerId = id;
-    sendNotice = '';
-    sendRefusal = null;
+    dispatch({ type: 'CLEAR_NOTICE' });
     models = [];
     if (!id || !connectionIPC) return;
     models = await connectionIPC.listModels(id);
@@ -563,11 +536,10 @@
   async function send(text: string) {
     if (!ipc || !detail || run.streaming) return;
     if (!providerId) {
-      sendNotice = i18n.t('connectProviderFirst');
+      dispatch({ type: 'SET_NOTICE', notice: i18n.t('connectProviderFirst') });
       return;
     }
-    sendNotice = '';
-    sendRefusal = null;
+    dispatch({ type: 'CLEAR_NOTICE' });
     const refs = modelId || 'gpt-test';
     const model = models.find((item) => item.id === refs);
     const media = attachments.filter(
@@ -577,7 +549,7 @@
     const paths = attachments.filter((item) => item.kind === 'document').map((item) => item.path ?? item.id);
     // Unknown support is not a refusal: the run proceeds with a gentle notice.
     if (media.some((item) => capabilityOf(model, item.kind) === 'unknown')) {
-      sendNotice = i18n.t('mediaUnknownNotice');
+      dispatch({ type: 'SET_NOTICE', notice: i18n.t('mediaUnknownNotice') });
     }
     const before = detail.messages.length;
     const userMessage = {
@@ -632,7 +604,7 @@
 
   async function exportConversation() {
     if (!ipc || !selectedId) return;
-    menuOpen = false;
+    dispatch({ type: 'CLOSE_MENU' });
     const result = await ipc.exportConversation(selectedId);
     if (result.path) exportPath = result.markdownPath;
   }
@@ -766,16 +738,13 @@
   }
 
   async function openResult(result: SearchResult) {
-    view = 'chat';
+    setReadingView('chat');
     await select(result.conversationId);
   }
 
   function startRename() {
-    menuOpen = false;
     if (!detail) return;
-    renameDraft = detail.conversation.title;
-    renaming = true;
-    moving = false;
+    dispatch({ type: 'START_RENAME', draft: detail.conversation.title });
   }
 
   async function saveRename(event: SubmitEvent) {
@@ -787,28 +756,25 @@
     detail = { ...detail, conversation: updated };
     conversations = conversations.map((c) => (c.id === updated.id ? updated : c));
     searchResults = searchResults.map((r) => (r.conversationId === updated.id ? { ...r, title } : r));
-    renaming = false;
+    dispatch({ type: 'EDIT_SUCCEEDED' });
   }
 
   async function saveMove() {
     if (!ipc || !detail) return;
-    const updated = await ipc.moveConversation(detail.conversation.id, moveProject);
+    const updated = await ipc.moveConversation(detail.conversation.id, shell.conversationEdit.projectId);
     detail = { ...detail, conversation: updated };
     conversations = conversations.map((c) => (c.id === updated.id ? updated : c));
-    moving = false;
+    dispatch({ type: 'EDIT_SUCCEEDED' });
   }
 
   // Deletion is always confirmed by the user, never inferred or automatic.
   function askDelete() {
-    menuOpen = false;
     if (!detail) return;
-    deleteTarget = detail.conversation;
-    deleteError = '';
+    dispatch({ type: 'ASK_DELETE', target: detail.conversation });
   }
 
   function cancelDelete() {
-    deleteTarget = null;
-    deleteError = '';
+    dispatch({ type: 'CANCEL_EDIT' });
   }
 
   async function refreshSearch() {
@@ -826,10 +792,10 @@
     try {
       await client.deleteConversation(target.id);
     } catch {
-      deleteError = i18n.t('deleteConversationFailed');
+      dispatch({ type: 'DELETE_FAILED', error: i18n.t('deleteConversationFailed') });
       return;
     }
-    deleteTarget = null;
+    dispatch({ type: 'DELETE_SUCCEEDED' });
     // Drop every read model owned by the conversation before the next paint.
     const removedRuns = runs.filter((record) => record.conversationId === target.id).map((record) => record.runId);
     for (const runId of removedRuns) seenRuns.delete(runId);
@@ -845,9 +811,6 @@
       const next = conversations[0];
       selectedId = next?.id ?? '';
       detail = next ? await safe(() => client.getConversation(next.id), null) : null;
-      if (detail) moveProject = detail.conversation.projectId;
-      renaming = false;
-      moving = false;
       run = new ChatRun();
       await refreshRuns();
       await refreshReports();
@@ -857,18 +820,20 @@
   }
 </script>
 
-<svelte:window onkeydown={shortcut} onclick={() => (menuOpen = false)} />
+<svelte:window onkeydown={shortcut} onclick={() => dispatch({ type: 'CLOSE_MENU' })} />
 
 <div class="shell">
   <Sidebar
-    bind:collapsed
-    bind:view
+    {collapsed}
+    {view}
     {conversations}
     {selectedId}
     {badges}
     instant={view === 'baca'}
     onnewchat={() => void newChat()}
+    onnavigate={(next) => dispatch({ type: 'NAVIGATE', view: next })}
     onselect={(id) => void select(id)}
+    ontogglecollapse={() => dispatch({ type: 'TOGGLE_SIDEBAR' })}
   />
 
   <main class={['panel', { hidden: panelArtifact && panelState === 'fullscreen' }]}>
@@ -895,9 +860,9 @@
             >{i18n.t('bacaView')}</button>
           </div>
           <div class="segmented icons format-bar" role="group" aria-label={i18n.t('readingFormat')}>
-            <button data-testid="format-one" aria-pressed={format === 'one'} aria-label={i18n.t('formatOne')} title={i18n.t('formatOne')} onclick={() => (format = 'one')}><Icon name="layoutOne" size={16} /></button>
-            <button data-testid="format-two-below" aria-pressed={format === 'twoBelow'} aria-label={i18n.t('formatTwoBelow')} title={i18n.t('formatTwoBelow')} onclick={() => (format = 'twoBelow')}><Icon name="layoutTwo" size={16} /></button>
-            <button data-testid="format-side-by-side" aria-pressed={format === 'sideBySide'} aria-label={i18n.t('formatSideBySide')} title={i18n.t('formatSideBySide')} onclick={() => (format = 'sideBySide')}><Icon name="layoutSide" size={16} /></button>
+            <button data-testid="format-one" aria-pressed={format === 'one'} aria-label={i18n.t('formatOne')} title={i18n.t('formatOne')} onclick={() => dispatch({ type: 'SET_FORMAT', format: 'one' })}><Icon name="layoutOne" size={16} /></button>
+            <button data-testid="format-two-below" aria-pressed={format === 'twoBelow'} aria-label={i18n.t('formatTwoBelow')} title={i18n.t('formatTwoBelow')} onclick={() => dispatch({ type: 'SET_FORMAT', format: 'twoBelow' })}><Icon name="layoutTwo" size={16} /></button>
+            <button data-testid="format-side-by-side" aria-pressed={format === 'sideBySide'} aria-label={i18n.t('formatSideBySide')} title={i18n.t('formatSideBySide')} onclick={() => dispatch({ type: 'SET_FORMAT', format: 'sideBySide' })}><Icon name="layoutSide" size={16} /></button>
           </div>
           <select
             class="provider-select"
@@ -931,16 +896,16 @@
               title={i18n.t('conversationActions')}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              onclick={(event) => { event.stopPropagation(); menuOpen = !menuOpen; }}
+              onclick={(event) => { event.stopPropagation(); dispatch({ type: 'TOGGLE_MENU' }); }}
             ><Icon name="dots" size={18} /></button>
             {#if menuOpen}
               <div class="menu" role="menu">
                 <button role="menuitem" data-testid="rename-button" onclick={startRename}><Icon name="pencil" size={16} />{i18n.t('rename')}</button>
-                <button role="menuitem" data-testid="move-button" onclick={() => { moving = !moving; renaming = false; menuOpen = false; }}>
+                <button role="menuitem" data-testid="move-button" onclick={() => dispatch({ type: 'TOGGLE_MOVE', projectId: detail?.conversation.projectId ?? '' })}>
                   <Icon name="folder" size={16} />{i18n.t('move')}
                 </button>
                 {#if hasFolder}
-                  <button role="menuitem" data-testid="open-folder" onclick={() => (menuOpen = false)}>
+                  <button role="menuitem" data-testid="open-folder" onclick={() => dispatch({ type: 'CLOSE_MENU' })}>
                     <Icon name="expand" size={16} />{i18n.t('openFolder')}
                   </button>
                 {/if}
@@ -958,21 +923,31 @@
 
       {#if renaming}
         <form class="inline-edit" onsubmit={saveRename}>
-          <input data-testid="rename-input" bind:value={renameDraft} aria-label={i18n.t('rename')} />
+          <input
+            data-testid="rename-input"
+            value={renameDraft}
+            oninput={(event) => dispatch({ type: 'DRAFT_RENAME', draft: event.currentTarget.value })}
+            aria-label={i18n.t('rename')}
+          />
           <button type="submit" class="primary" data-testid="rename-save">{i18n.t('save')}</button>
-          <button type="button" data-testid="rename-cancel" onclick={() => (renaming = false)}>{i18n.t('cancel')}</button>
+          <button type="button" data-testid="rename-cancel" onclick={() => dispatch({ type: 'CANCEL_EDIT' })}>{i18n.t('cancel')}</button>
         </form>
       {/if}
       {#if moving}
         <div class="inline-edit" data-testid="move-editor">
-          <select data-testid="move-select" bind:value={moveProject} aria-label={i18n.t('project')}>
+          <select
+            data-testid="move-select"
+            value={moveProject}
+            onchange={(event) => dispatch({ type: 'DRAFT_MOVE', projectId: event.currentTarget.value })}
+            aria-label={i18n.t('project')}
+          >
             <option value="">{i18n.t('noProject')}</option>
             {#each projects as project (project.id)}
               <option value={project.id}>{project.name}</option>
             {/each}
           </select>
           <button class="primary" data-testid="move-save" onclick={() => void saveMove()}>{i18n.t('save')}</button>
-          <button data-testid="move-cancel" onclick={() => (moving = false)}>{i18n.t('cancel')}</button>
+          <button data-testid="move-cancel" onclick={() => dispatch({ type: 'CANCEL_EDIT' })}>{i18n.t('cancel')}</button>
         </div>
       {/if}
       {#if deleteTarget}
@@ -1056,7 +1031,7 @@
                         class="bubble-image-open"
                         data-testid="bubble-image-open"
                         aria-label={`${i18n.t('imageLightbox')}: ${image.name}`}
-                        onclick={() => (lightbox = image)}
+                        onclick={() => dispatch({ type: 'OPEN_LIGHTBOX', attachment: image })}
                       >
                         <img
                           data-testid="bubble-image"
@@ -1304,7 +1279,7 @@
           <button
             class="setting-button"
             data-testid="open-diagnostics"
-            onclick={() => (showDiagnostics = !showDiagnostics)}
+            onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'diagnostics' })}
           >{showDiagnostics ? i18n.t('close') : i18n.t('open')}</button>
         </div>
         {#if showDiagnostics}<Diagnostics />{/if}
@@ -1313,34 +1288,34 @@
           <button
             class="setting-button"
             data-testid="open-connections"
-            onclick={() => (showConnections = !showConnections)}
+            onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'connections' })}
           >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showConnections}<Connections onClose={() => (showConnections = false)} />{/if}
+        {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
         <div class="setting-row">
           <span>{i18n.locale === 'id' ? 'Pencarian web' : 'Web search'}</span>
           <button
             class="setting-button"
             data-testid="open-websearch"
-            onclick={() => (showWebSearch = !showWebSearch)}
+            onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'websearch' })}
           >{showWebSearch ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showWebSearch}<WebSearchSettings onClose={() => (showWebSearch = false)} />{/if}
+        {#if showWebSearch}<WebSearchSettings onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
         <div class="setting-row">
           <span>{i18n.t('mcpServers')}</span>
           <button
             class="setting-button"
             data-testid="open-mcp"
-            onclick={() => (showMCP = !showMCP)}
+            onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'mcp' })}
           >{showMCP ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showMCP}<MCPServers onClose={() => (showMCP = false)} />{/if}
+        {#if showMCP}<MCPServers onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
         <div class="setting-row">
           <span>{i18n.t('customModes')}</span>
           <button
             class="setting-button"
             data-testid="open-modes"
-            onclick={() => (showModes = !showModes)}
+            onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'modes' })}
           >{showModes ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
         {#if showModes && modeIPC}
@@ -1348,7 +1323,7 @@
             ipc={modeIPC}
             {modes}
             onChanged={(list) => (modes = list)}
-            onClose={() => (showModes = false)}
+            onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })}
           />
         {/if}
         <div class="setting-row">
@@ -1356,10 +1331,10 @@
           <button
             class="setting-button"
             data-testid="open-data"
-            onclick={() => (showData = !showData)}
+            onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'data' })}
           >{showData ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showData && ipc}<DataSettings {ipc} onClose={() => (showData = false)} />{/if}
+        {#if showData && ipc}<DataSettings {ipc} onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
       </section>
     {/if}
   </main>
@@ -1381,7 +1356,7 @@
           aria-pressed={panelState === 'fullscreen'}
           aria-label={panelState === 'fullscreen' ? i18n.t('exitFullScreen') : i18n.t('fullScreen')}
           title={panelState === 'fullscreen' ? `${i18n.t('exitFullScreen')} (Esc)` : i18n.t('fullScreen')}
-          onclick={() => (panelState = panelState === 'fullscreen' ? 'side' : 'fullscreen')}
+          onclick={() => dispatch({ type: 'TOGGLE_FULLSCREEN' })}
         ><Icon name={panelState === 'fullscreen' ? 'shrink' : 'expand'} size={16} /></button>
         <button
           class="icon-button"
@@ -1412,14 +1387,14 @@
         data-testid="lightbox-close"
         aria-label={i18n.t('closeLightbox')}
         title={`${i18n.t('closeLightbox')} (Esc)`}
-        onclick={() => (lightbox = null)}
+        onclick={() => dispatch({ type: 'CLOSE_LIGHTBOX' })}
         {@attach focusOnMount}
       ><Icon name="close" size={20} /></button>
     </div>
   {/if}
 
   {#if showOnboarding}
-    <Onboarding onDone={() => { completeOnboarding(); showOnboarding = false; }} />
+    <Onboarding onDone={() => { completeOnboarding(); dispatch({ type: 'COMPLETE_ONBOARDING' }); }} />
   {/if}
 </div>
 

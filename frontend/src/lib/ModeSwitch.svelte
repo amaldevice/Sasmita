@@ -3,8 +3,16 @@
   import Icon from './Icon.svelte';
   import { i18n } from './i18n.svelte';
   import { modeLabel, type Mode, type SwitchEstimate } from './modes';
+  import {
+    initialSwitchState,
+    isSwitchBusy,
+    reduceSwitch,
+    type SwitchAction,
+    type SwitchChoice,
+    type SwitchState,
+  } from './switchSelection';
 
-  type Choice = 'mode' | 'model';
+  type Choice = SwitchChoice;
 
   let {
     modes,
@@ -22,46 +30,60 @@
     onselect: (kind: Choice, value: string) => void;
   } = $props();
 
-  let open = $state<Choice | null>(null);
-  let pending = $state<{ kind: Choice; value: string; tokens: number } | null>(null);
-  let busy = $state(false);
+  let sw = $state<SwitchState>(initialSwitchState());
 
-  const activeMode = $derived(modes.find((mode) => mode.id === modeId));
-
-  function toggle(kind: Choice) {
-    pending = null;
-    open = open === kind ? null : kind;
+  function send(action: SwitchAction): SwitchState {
+    sw = reduceSwitch(sw, action);
+    return sw;
   }
 
-  async function choose(kind: Choice, value: string) {
-    if (busy) return;
+  const activeMode = $derived(modes.find((mode) => mode.id === modeId));
+  const open = $derived(sw.phase === 'menu' || sw.phase === 'estimating' ? sw.kind : null);
+  const pending = $derived(sw.phase === 'awaiting-confirm' ? sw : null);
+  const busy = $derived(isSwitchBusy(sw));
+
+  function toggle(kind: Choice) {
+    send({ type: 'TOGGLE', kind });
+  }
+
+  async function runEstimate(kind: Choice, value: string) {
     const current = kind === 'mode' ? modeId : modelId;
     if (value === current) {
-      open = null;
+      send({ type: 'DISMISS' });
       return;
     }
-    busy = true;
+    const next = send({ type: 'CHOOSE', kind, value });
+    const requestId = next.requestId;
     try {
       const result = await estimate(kind, value);
-      open = null;
-      if (result.warn) {
-        pending = { kind, value, tokens: result.estimatedTokens };
-      } else {
+      const after = send({
+        type: 'ESTIMATED', requestId, warn: result.warn, tokens: result.estimatedTokens,
+      });
+      // Estimation without a warning applies immediately; the phase guard
+      // makes a second click in the same frame a no-op.
+      if (after.phase === 'applying') {
         onselect(kind, value);
+        send({ type: 'APPLIED' });
       }
-    } finally {
-      busy = false;
+    } catch (cause) {
+      send({
+        type: 'ESTIMATE_FAILED',
+        requestId,
+        message: cause instanceof Error ? cause.message : String(cause),
+      });
     }
   }
 
   function confirm() {
-    if (!pending) return;
-    onselect(pending.kind, pending.value);
-    pending = null;
+    const after = send({ type: 'CONFIRM' });
+    if (after.phase === 'applying' && after.kind && after.value) {
+      onselect(after.kind, after.value);
+      send({ type: 'APPLIED' });
+    }
   }
 </script>
 
-<div class="chips">
+<div class="chips" aria-busy={busy}>
   <div class="chip-wrap">
     <button
       type="button"
@@ -85,7 +107,7 @@
               class:active={mode.id === modeId}
               data-testid={`mode-option-${mode.id}`}
               disabled={!mode.available}
-              onclick={() => void choose('mode', mode.id)}
+              onclick={() => void runEstimate('mode', mode.id)}
             >
               <span>{modeLabel(mode, i18n.locale)}</span>
               {#if !mode.available}<small>{i18n.t('comingLater')}</small>{/if}
@@ -121,7 +143,7 @@
               aria-selected={model.id === modelId}
               class:active={model.id === modelId}
               data-testid={`model-option-${model.id}`}
-              onclick={() => void choose('model', model.id)}
+              onclick={() => void runEstimate('model', model.id)}
             >
               <span>{model.id}</span>
               {#if model.limitedSupport}
@@ -141,8 +163,23 @@
     <div class="popover" role="dialog" aria-label={i18n.t('rereadWarning')} data-testid="reread-warning">
       <p>{i18n.t('rereadWarning')} ≈ {i18n.formatNumber(pending.tokens)} {i18n.t('tokens')}</p>
       <div class="popover-actions">
-        <button type="button" data-testid="reread-cancel" onclick={() => (pending = null)}>{i18n.t('cancel')}</button>
+        <button type="button" data-testid="reread-cancel" onclick={() => send({ type: 'CANCEL' })}>{i18n.t('cancel')}</button>
         <button type="button" class="primary" data-testid="reread-confirm" onclick={confirm}>{i18n.t('continue')}</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if sw.phase === 'error'}
+    <div class="popover" role="alert" data-testid="switch-estimate-error">
+      <p>{i18n.t('switchEstimateFailed')}</p>
+      <div class="popover-actions">
+        <button type="button" data-testid="switch-estimate-dismiss" onclick={() => send({ type: 'DISMISS' })}>{i18n.t('cancel')}</button>
+        <button
+          type="button"
+          class="primary"
+          data-testid="switch-estimate-retry"
+          onclick={() => void runEstimate(sw.kind ?? 'mode', sw.value)}
+        >{i18n.t('retry')}</button>
       </div>
     </div>
   {/if}

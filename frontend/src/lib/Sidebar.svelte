@@ -7,15 +7,17 @@
   import type { Conversation, ShellView, SidebarBadge } from './types';
 
   let {
-    collapsed = $bindable(false),
-    view = $bindable<ShellView>('chat'),
+    collapsed = false,
+    view = 'chat',
     conversations = [],
     selectedId = '',
     badges = {},
     /** Baca switches to the rail instantly; no reading-view transition. */
     instant = false,
     onnewchat,
+    onnavigate,
     onselect,
+    ontogglecollapse,
   }: {
     collapsed?: boolean;
     view?: ShellView;
@@ -24,7 +26,9 @@
     badges?: Record<string, SidebarBadge>;
     instant?: boolean;
     onnewchat: () => void;
+    onnavigate: (view: ShellView) => void;
     onselect: (id: string) => void;
+    ontogglecollapse: () => void;
   } = $props();
 
   const items: { view: ShellView; icon: string; key: StringKey; test: string }[] = [
@@ -35,13 +39,15 @@
     { view: 'report', icon: 'file', key: 'report', test: 'nav-report' },
   ];
 
+  // Navigation always goes through the shell reducer; no two-way bind can set
+  // `view` or `collapsed` behind its back (#128).
   function choose(next: ShellView) {
     if (next === 'chat') onnewchat();
-    else view = next;
+    else onnavigate(next);
   }
 
   function open(id: string) {
-    view = 'chat';
+    onnavigate('chat');
     onselect(id);
   }
 </script>
@@ -62,7 +68,7 @@
       data-testid="collapse-button"
       aria-label={collapsed ? i18n.t('expand') : i18n.t('collapse')}
       title={`${collapsed ? i18n.t('expand') : i18n.t('collapse')} (⌘\\)`}
-      onclick={() => (collapsed = !collapsed)}
+      onclick={ontogglecollapse}
     >
       <Icon name="panel" size={18} />
     </button>

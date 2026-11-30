@@ -5,17 +5,22 @@
  */
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
 
+/** The two observable views of a sent image, mirroring the artifact lifecycle. */
+export type MediaView = 'live' | 'parked';
+
+const MEDIA_VIEW: Record<MediaView, MediaView> = { live: 'live', parked: 'parked' };
+
 export function mediaVisibility(node: HTMLImageElement, previewUrl: string) {
   let src = previewUrl;
-  node.dataset.mediaView = 'live';
+  node.dataset.mediaView = MEDIA_VIEW.live;
 
   const park = () => {
     node.src = BLANK;
-    node.dataset.mediaView = 'parked';
+    node.dataset.mediaView = MEDIA_VIEW.parked;
   };
   const live = () => {
     node.src = src;
-    node.dataset.mediaView = 'live';
+    node.dataset.mediaView = MEDIA_VIEW.live;
   };
 
   if (typeof IntersectionObserver === 'undefined') return { update(next: string) { src = next; live(); } };
