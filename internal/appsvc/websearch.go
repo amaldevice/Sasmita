@@ -30,13 +30,28 @@ var webSearchGlobalEnv = map[string]string{
 type WebSearchService struct {
 	store   *repositories.Store
 	secrets secrets.Store
-	mu      sync.RWMutex
-	chain   *websearch.Chain
-	hash    string
+	// providerFactory is injectable so integration tests can use fake adapters
+	// without network access.
+	providerFactory func(id, baseURL string) websearch.Provider
+	mu              sync.RWMutex
+	chain           *websearch.Chain
+	hash            string
 }
 
 func NewWebSearchService(store *repositories.Store, keyStore secrets.Store) *WebSearchService {
 	return &WebSearchService{store: store, secrets: keyStore}
+}
+
+// SetProviderFactory replaces adapter construction with a fake for tests.
+func (s *WebSearchService) SetProviderFactory(fn func(id, baseURL string) websearch.Provider) {
+	s.providerFactory = fn
+}
+
+func (s *WebSearchService) newProvider(id, baseURL string) websearch.Provider {
+	if s.providerFactory != nil {
+		return s.providerFactory(id, baseURL)
+	}
+	return providerForWebSearchID(id, baseURL)
 }
 
 func providerForWebSearchID(id, baseURL string) websearch.Provider {
@@ -71,7 +86,7 @@ func (s *WebSearchService) Refresh(ctx context.Context) error {
 	enabled := make(map[string]bool, len(rows))
 	var digest strings.Builder
 	for _, row := range rows {
-		p := providerForWebSearchID(row.ID, row.BaseURL)
+		p := s.newProvider(row.ID, row.BaseURL)
 		if p == nil {
 			continue
 		}
@@ -130,7 +145,7 @@ func (s *WebSearchService) Test(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	p := providerForWebSearchID(row.ID, row.BaseURL)
+	p := s.newProvider(row.ID, row.BaseURL)
 	if p == nil {
 		return domain.ErrWebSearchProviderNotFound
 	}
