@@ -246,7 +246,7 @@ func TestChainHealthBudgetExhaustionWithRandomErrors(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, failure := chainHealthToolOutput(t, out)
+				_, failure := chainHealthToolOutput(t, out.Output)
 				exhausted := failure != nil && strings.Contains(failure.Message, "budget exhausted")
 				if i < tc.limit && exhausted {
 					t.Fatalf("call %d exhausted the budget early", i)
@@ -291,7 +291,7 @@ func TestChainHealthStickyDisableAcrossToolCalls(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		provider, failure := chainHealthToolOutput(t, out)
+		provider, failure := chainHealthToolOutput(t, out.Output)
 		if failure != nil || provider != "searxng" {
 			t.Fatalf("call %d: provider=%q failure=%+v", i, provider, failure)
 		}
