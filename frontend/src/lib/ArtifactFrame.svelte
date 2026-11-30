@@ -15,8 +15,10 @@
     source?: string;
     data?: Record<string, unknown>;
     onSuggestPrompt?: (prompt: string) => void;
+    /** Explicit user Run for a frozen artifact; no other path clears froze_view. */
+    onRecover?: (id: string) => void;
   }
-  let { artifact, source = '', data = {}, onSuggestPrompt }: Props = $props();
+  let { artifact, source = '', data = {}, onSuggestPrompt, onRecover }: Props = $props();
 
   let frameEl = $state<HTMLIFrameElement | null>(null);
   let width = $state(0);
@@ -49,10 +51,15 @@
   });
 </script>
 
-<section class="artifact" data-testid="artifact-frame">
+<section class="artifact" data-testid="artifact-frame" data-status={artifact.status}>
   <header class="artifact-bar">
     <span data-testid="artifact-status">{artifact.status === 'ok' ? 'berjalan' : 'dibekukan'}</span>
     <span class="num" data-testid="artifact-version">v{versionCount}</span>
+    {#if artifact.status === 'froze_view'}
+      <button class="recover" data-testid="artifact-recover" onclick={() => onRecover?.(artifact.id)}>
+        {i18n.t('runArtifact')}
+      </button>
+    {/if}
     {#if width > 0 && height > 0}
       <span class="num" data-testid="artifact-size">{width}×{height}</span>
     {/if}
@@ -92,5 +99,6 @@
   .code { margin: 0; padding: 12px; max-height: 160px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
   .note { margin: 0; color: var(--mute); font-size: 12px; }
   .store { align-self: flex-start; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-size: 12px; }
+  .recover { padding: 6px 10px; border: 1px solid var(--flow); border-radius: 6px; color: var(--text); font-size: 12px; }
   .error { margin: 0; color: var(--danger); font-size: 12px; }
 </style>

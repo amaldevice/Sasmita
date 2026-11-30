@@ -143,6 +143,7 @@
   // Before sending, name the remote provider beside attached media (TAD §15).
   let egressLabel = $derived(egressProviderLabel(profiles.find((item) => item.id === providerId)));
   let artifacts = $state<ArtifactRecord[]>([]);
+  const artifactIPC = createArtifactIPC();
   let modeId = $state('chat');
   let modelId = $state('');
   let providerId = $state('');
@@ -211,7 +212,7 @@
       if (id) void restoreRun(id);
     });
     installArtifactNavigationGuard();
-    artifacts = await safe(() => createArtifactIPC().listArtifacts(), []);
+    artifacts = await safe(() => artifactIPC.listArtifacts(), []);
     modeIPC = createModeIPC(shell);
     const onboarding = createOnboardingIPC();
     const connections = createConnectionIPC();
@@ -330,6 +331,17 @@
 
   function openPanel(artifact: ArtifactRecord) {
     dispatch({ type: 'OPEN_PANEL', artifact });
+  }
+
+  // The only user-driven edge out of froze_view. Never called on load, frame
+  // visibility changes or watchdog callbacks.
+  async function recoverArtifact(id: string) {
+    const recovered = await safe(() => artifactIPC.recoverArtifact(id).then(() => true), false);
+    if (!recovered) return;
+    const refreshed = await safe(() => artifactIPC.listArtifacts(), artifacts);
+    artifacts = refreshed;
+    const updated = refreshed.find((item) => item.id === id);
+    if (updated && panelArtifact?.id === id) dispatch({ type: 'OPEN_PANEL', artifact: updated });
   }
 
   function closePanel() {
@@ -1222,6 +1234,7 @@
         <h1>{i18n.t('artifacts')}</h1>
         <ArtifactLibrary
           {artifacts}
+          onRecover={(id) => void recoverArtifact(id)}
           data={fixtureArtifactData}
           pendingSource={new URLSearchParams(location.search).get('stream') === '1'
             ? 'export default () => <div className="pending">streaming…</div>;'
@@ -1377,7 +1390,7 @@
         ><Icon name="close" size={17} /></button>
       </div>
       <div class="panel-body">
-        <ArtifactFrame artifact={panelArtifact} />
+        <ArtifactFrame artifact={panelArtifact} onRecover={(id) => void recoverArtifact(id)} />
       </div>
     </aside>
   {/if}

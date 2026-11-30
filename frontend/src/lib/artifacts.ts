@@ -1,3 +1,5 @@
+import { bind, isMyGo } from 'mygo-runtime';
+
 /** UI-facing artifact records (TAD §13.3 + Tier 2 fields). */
 export interface ArtifactVersionRecord {
   version: number;
@@ -21,7 +23,15 @@ export interface ArtifactRecord {
 export interface ArtifactIPC {
   listArtifacts(): Promise<ArtifactRecord[]>;
   openArtifact(id: string): Promise<ArtifactRecord | null>;
+  /** Explicit user Run: the only edge out of froze_view. */
+  recoverArtifact(id: string): Promise<void>;
 }
+
+// Bound directly here: mygo.ts is generated and the artifact list is still a
+// seam-2 fixture, so only the recovery command crosses IPC for now.
+const recoverArtifactBinding = bind<[string], void>(
+  'shellService.RecoverArtifact', (id: string) => [id],
+);
 
 // Seam-2 fixture: replayed exactly like the RunEvent fixtures in ipc.ts.
 export const fixtureArtifacts: ArtifactRecord[] = [
@@ -68,12 +78,20 @@ export const pendingArtifact: ArtifactRecord = {
 };
 
 export function createArtifactIPC(): ArtifactIPC {
+  const fake = new URLSearchParams(location.search).get('fake') === '1' || !isMyGo();
   return {
     async listArtifacts() {
       return structuredClone(fixtureArtifacts);
     },
     async openArtifact(id: string) {
       return structuredClone(fixtureArtifacts.find((a) => a.id === id) ?? null);
+    },
+    async recoverArtifact(id: string) {
+      if (!fake) await recoverArtifactBinding(id);
+      // The fixture is the list's state in both paths, so it follows the
+      // successful command and the refreshed record shows the artifact running.
+      const artifact = fixtureArtifacts.find((a) => a.id === id);
+      if (artifact?.status === 'froze_view') artifact.status = 'ok';
     },
   };
 }

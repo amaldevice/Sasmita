@@ -128,6 +128,30 @@ test('bridge rejects wrong origin, wrong source, unknown types and oversized sta
   await expect(page.getByTestId('artifact-size')).toHaveCount(0);
 });
 
+test('explicit Run clears a frozen artifact without auto-running it', async ({ page }) => {
+  await page.goto('/?fake=1');
+  await openLibrary(page);
+  await page.getByTestId('artifact-row').nth(1).click();
+
+  const frame = page.getByTestId('artifact-frame');
+  await expect(frame).toHaveAttribute('data-status', 'froze_view');
+  await expect(frame.getByTestId('artifact-status')).toHaveText(/dibekukan|frozen/);
+  // The watchdog freeze is sticky: nothing runs until the user asks for it.
+  expect(await frame.getByTestId('artifact-iframe').getAttribute('src')).toBeNull();
+
+  await frame.getByTestId('artifact-recover').click();
+  await expect(frame).toHaveAttribute('data-status', 'ok');
+  await expect(frame.getByTestId('artifact-status')).toHaveText(/berjalan|running/);
+  await expect.poll(async () => frame.getByTestId('artifact-iframe').getAttribute('src')).toContain('artifact://def456/');
+
+  // The refreshed record is the one shown after leaving and reopening the view.
+  await page.getByTestId('nav-search').click();
+  await page.getByTestId('nav-artifacts').click();
+  await expect(page.getByTestId('artifacts-library')).toBeVisible();
+  await page.getByTestId('artifact-row').nth(1).click();
+  await expect(page.getByTestId('artifact-frame')).toHaveAttribute('data-status', 'ok');
+});
+
 test('streaming code is visible before storage and cannot run yet', async ({ page }) => {
   await page.goto('/?fake=1&stream=1');
   await openLibrary(page);
