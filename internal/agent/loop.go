@@ -233,7 +233,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 				continue
 			}
 			effective, viaMeta = real, true
-			l.engine.cfg.Discovery.Note(l.req.ConversationID, real.Name)
+			l.engine.cfg.Discovery.Discover(l.req.ConversationID, real.Name, l.limitedSupport)
 		}
 		risk := domain.ToolRisk("unknown")
 		var source domain.ToolSource

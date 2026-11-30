@@ -15,7 +15,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -388,21 +387,8 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		return fmt.Errorf("provider returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
 
-	var usage model.Usage
-	usageSeen, usageEmitted := false, false
-	emitUsage := func() {
-		if usageSeen && !usageEmitted {
-			usage = model.FinalizeUsage(usage)
-			emit(model.StreamEvent{Kind: model.EventUsage, Usage: &usage})
-			usageEmitted = true
-		}
-	}
-	pendingTools := map[int]*model.ToolCall{}
-	type blockState struct {
-		typ, text, thinking, signature, id, name, input string
-	}
-	blockStates := map[int]*blockState{}
-	var rawBlocks []json.RawMessage
+	acc := newStreamAccumulator()
+	emitUsage := func() { acc.usage.emit(emit) }
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
@@ -424,7 +410,7 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 			if ev.Message != nil {
 				if ev.Message.Usage != nil {
 					u := ev.Message.Usage
-					usage = model.Usage{
+					acc.usage.observe(model.Usage{
 						ProviderID:       a.Name(),
 						ModelID:          req.Model,
 						InputTokens:      u.InputTokens,
@@ -432,66 +418,33 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 						CacheWriteTokens: u.CacheCreationInputTokens,
 						// Anthropic's input_tokens already excludes cached tokens.
 						UncachedTokens: u.InputTokens,
-					}
-					usageSeen = true
+					})
 				}
 				if len(ev.Message.Content) > 0 {
 					var blocks []json.RawMessage
 					if json.Unmarshal(ev.Message.Content, &blocks) == nil {
-						rawBlocks = blocks
+						acc.rawBlocks = blocks
 					}
 				}
 			}
 		case "content_block_start":
 			if ev.ContentBlock != nil {
-				blockStates[ev.Index] = &blockState{typ: ev.ContentBlock.Type}
-				if ev.ContentBlock.Type == "tool_use" {
-					state := blockStates[ev.Index]
-					state.id, state.name, state.input = ev.ContentBlock.ID, ev.ContentBlock.Name, ""
-					pendingTools[ev.Index] = &model.ToolCall{
-						ID: ev.ContentBlock.ID, Name: ev.ContentBlock.Name,
-					}
-				}
+				acc.startBlock(ev.Index, ev.ContentBlock.Type, ev.ContentBlock.ID, ev.ContentBlock.Name)
 			}
 		case "content_block_delta":
 			if ev.Delta == nil {
 				continue
 			}
-			state := blockStates[ev.Index]
-			if state == nil {
-				state = &blockState{}
-				blockStates[ev.Index] = state
-			}
-			switch ev.Delta.Type {
-			case "text_delta":
-				state.text += ev.Delta.Text
-				if ev.Delta.Text != "" {
-					emit(model.StreamEvent{Kind: model.EventTextDelta, Text: ev.Delta.Text})
-				}
-			case "thinking_delta":
-				state.thinking += ev.Delta.Thinking
-			case "signature_delta":
-				state.signature += ev.Delta.Signature
-			case "input_json_delta":
-				if ev.Delta.PartialJSON != "" {
-					state.input += ev.Delta.PartialJSON
-					if tc := pendingTools[ev.Index]; tc != nil {
-						tc.Input = append(tc.Input, ev.Delta.PartialJSON...)
-					}
-				}
-			}
+			acc.applyDelta(ev.Index, streamDelta{
+				Type: ev.Delta.Type, Text: ev.Delta.Text, Thinking: ev.Delta.Thinking,
+				Signature: ev.Delta.Signature, PartialJSON: ev.Delta.PartialJSON,
+			}, emit)
 		case "content_block_stop":
-			if tc := pendingTools[ev.Index]; tc != nil {
-				if len(tc.Input) == 0 {
-					tc.Input = json.RawMessage(`{}`)
-				}
-				emit(model.StreamEvent{Kind: model.EventToolUse, ToolCall: tc})
-				delete(pendingTools, ev.Index)
-			}
+			acc.stopBlock(ev.Index, emit)
 		case "message_delta":
 			if ev.Usage != nil {
-				usage.OutputTokens = ev.Usage.OutputTokens
-				usageSeen = true
+				outputTokens := ev.Usage.OutputTokens
+				acc.usage.patch(func(u *model.Usage) { u.OutputTokens = outputTokens })
 			}
 			emitUsage()
 		case "message_stop":
@@ -506,46 +459,8 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 	if err := scanner.Err(); err != nil {
 		return err
 	}
-	// Rebuild streamed blocks only when the provider did not supply the raw
-	// array. Key order is fixed so tool_use serialization stays deterministic.
-	if len(rawBlocks) == 0 && len(blockStates) > 0 {
-		indices := make([]int, 0, len(blockStates))
-		for index := range blockStates {
-			indices = append(indices, index)
-		}
-		sort.Ints(indices)
-		for _, index := range indices {
-			state := blockStates[index]
-			var block []byte
-			switch state.typ {
-			case "thinking":
-				block, _ = model.MarshalDeterministic(struct {
-					Type      string `json:"type"`
-					Thinking  string `json:"thinking"`
-					Signature string `json:"signature"`
-				}{Type: "thinking", Thinking: state.thinking, Signature: state.signature})
-			case "tool_use":
-				input := json.RawMessage(state.input)
-				if len(input) == 0 {
-					input = json.RawMessage(`{}`)
-				}
-				block, _ = model.MarshalDeterministic(struct {
-					Type  string          `json:"type"`
-					ID    string          `json:"id"`
-					Name  string          `json:"name"`
-					Input json.RawMessage `json:"input"`
-				}{Type: "tool_use", ID: state.id, Name: state.name, Input: input})
-			default:
-				block, _ = model.MarshalDeterministic(struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				}{Type: "text", Text: state.text})
-			}
-			rawBlocks = append(rawBlocks, block)
-		}
-	}
-	if len(rawBlocks) > 0 {
-		emit(model.StreamEvent{Kind: model.EventContentBlocks, ContentBlocks: rawBlocks})
+	if blocks := acc.assemble(); len(blocks) > 0 {
+		emit(model.StreamEvent{Kind: model.EventContentBlocks, ContentBlocks: blocks})
 	}
 	emitUsage()
 	return nil
