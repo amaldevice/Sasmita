@@ -4,6 +4,9 @@ EXTENDS FiniteSets, Integers
 \* Faithful bounded model of long-form report generation and section editing in
 \* internal/appsvc/generation.go, generation_edit.go, run.go (RecoverStaleRuns),
 \* and internal/persistence/repositories/generation.go.
+\* Ticket #122: task/section transitions are guarded at the repository boundary.
+\* Pause requires a drafting task, cancel returns in-flight drafts to queued,
+\* and resume requires an approved outline and persists its section resets.
 
 CONSTANTS Sections
 
@@ -26,12 +29,14 @@ ApproveOutline ==
   /\ runState' = "running"
   /\ UNCHANGED <<secState, staleTarget>>
 
-\* executeGeneration picks the first queued/drafting section and commits SectionDrafting.
+\* executeGeneration picks the first unfinished section and commits
+\* SectionDrafting. The repository only allows queued -> drafting; every
+\* settling action has already returned an interrupted draft to queued.
 BeginSection(s) ==
   /\ taskStatus = "drafting"
   /\ runState = "running"
   /\ s \in Sections
-  /\ secState[s] \in {"queued", "drafting"}
+  /\ secState[s] = "queued"
   /\ ~\E prev \in Sections : prev < s /\ secState[prev] \in {"queued", "drafting"}
   /\ secState' = [secState EXCEPT ![s] = "drafting"]
   /\ UNCHANGED <<taskStatus, outlineApproved, runState, staleTarget>>
@@ -54,23 +59,26 @@ CompleteTask ==
   /\ runState' = "none"
   /\ UNCHANGED <<outlineApproved, secState, staleTarget>>
 
-\* PauseGeneration cancels any active run, sets GenerationPaused, and calls resetDraftingSection.
+\* PauseGeneration uses SettleGenerationTask: only the drafting task can be
+\* paused, and the status and section resets are one durable transition.
 Pause ==
-  /\ taskStatus \notin {"completed", "cancelled"}
+  /\ taskStatus = "drafting"
+  /\ runState = "running"
   /\ taskStatus' = "paused"
+  /\ runState' = "none"
+  /\ secState' = [s \in Sections |-> IF secState[s] = "drafting" THEN "queued" ELSE secState[s]]
+  /\ UNCHANGED <<outlineApproved, staleTarget>>
+
+\* CancelGeneration uses the same guarded durability boundary as pause: any
+\* in-flight drafting section returns to queued in the same transaction.
+Cancel ==
+  /\ taskStatus \in {"awaiting_outline", "drafting", "paused", "failed"}
+  /\ taskStatus' = "cancelled"
   /\ runState' = IF runState = "running" THEN "none" ELSE runState
   /\ secState' = [s \in Sections |-> IF secState[s] = "drafting" THEN "queued" ELSE secState[s]]
   /\ UNCHANGED <<outlineApproved, staleTarget>>
 
-\* CancelGeneration cancels any active run and sets GenerationCancelled.
-\* True to current code: it does NOT call resetDraftingSection.
-Cancel ==
-  /\ taskStatus \notin {"completed", "cancelled"}
-  /\ taskStatus' = "cancelled"
-  /\ runState' = IF runState = "running" THEN "none" ELSE runState
-  /\ UNCHANGED <<outlineApproved, secState, staleTarget>>
-
-\* failGeneration calls resetDraftingSection and sets GenerationFailed.
+\* failGeneration settles the task and resets in-flight sections atomically.
 Fail ==
   /\ runState = "running"
   /\ taskStatus' = "failed"
@@ -78,22 +86,26 @@ Fail ==
   /\ secState' = [s \in Sections |-> IF secState[s] = "drafting" THEN "queued" ELSE secState[s]]
   /\ UNCHANGED <<outlineApproved, staleTarget>>
 
-\* ResumeGeneration allows paused/drafting/failed, leaves DB sections untouched,
-\* and starts a new run (or completes if all sections are already done/approved).
+\* ResumeGeneration requires an approved outline and a settled task. The guard
+\* in ResumeGenerationRun persists the section reset with the status change, so
+\* the reloaded task never sees an in-flight draft again.
 Resume ==
-  /\ taskStatus \in {"paused", "drafting", "failed"}
+  /\ outlineApproved
+  /\ taskStatus \in {"paused", "failed"}
   /\ runState = "none"
+  /\ secState' = [s \in Sections |-> IF secState[s] = "drafting" THEN "queued" ELSE secState[s]]
   /\ IF \A s \in Sections : secState[s] \in {"done", "approved"}
      THEN /\ taskStatus' = "completed"
           /\ runState' = "none"
      ELSE /\ taskStatus' = "drafting"
           /\ runState' = "running"
-  /\ UNCHANGED <<outlineApproved, secState, staleTarget>>
+  /\ UNCHANGED <<outlineApproved, staleTarget>>
 
 \* RecoverStaleRuns interrupts the active run, pauses the task, resets any
 \* drafting section to queued, and leaves any in-flight goroutine to exit via live.Status check.
 CrashAndRecover ==
   /\ runState = "running"
+  /\ taskStatus = "drafting"
   /\ taskStatus' = "paused"
   /\ secState' = [s \in Sections |-> IF secState[s] = "drafting" THEN "queued" ELSE secState[s]]
   /\ IF \E s \in Sections : secState[s] = "drafting"
@@ -102,6 +114,14 @@ CrashAndRecover ==
      ELSE /\ runState' = "none"
           /\ staleTarget' = "none"
   /\ UNCHANGED outlineApproved
+
+\* executeGeneration also re-checks the task before a stale goroutine commits a
+\* finished section; a concurrent settle is safe.
+StaleTaskExit ==
+  /\ runState = "running"
+  /\ taskStatus /= "drafting"
+  /\ runState' = "none"
+  /\ UNCHANGED <<taskStatus, outlineApproved, secState, staleTarget>>
 
 \* Abandoned goroutine checks live.Status != RunRunning and exits cleanly without writing.
 StaleGoroutineExit ==
@@ -143,6 +163,7 @@ Next == ApproveOutline
      \/ Fail
      \/ Resume
      \/ CrashAndRecover
+     \/ StaleTaskExit
      \/ StaleGoroutineExit
      \/ (\E s \in Sections : ApproveSection(s))
      \/ (\E s \in Sections : ReviseSection(s))
@@ -162,5 +183,10 @@ NoActiveRunWhenSettled ==
 
 CancelledHasNoDraftingSection ==
   (taskStatus = "cancelled") => \A s \in Sections : secState[s] /= "drafting"
+
+\* Strengthened for #122: a queued->drafting section write only happens while a
+\* live run can finish it; every settling action returns it to queued first.
+NoDraftingSectionWithoutRun ==
+  (\E s \in Sections : secState[s] = "drafting") => runState = "running"
 
 ====
