@@ -233,9 +233,9 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	// since the previous note (GLOSSARY "context note").
 	var note string
 	if s.cfg.NoteSource != nil {
-		note = s.notes.Next(now, s.cfg.NoteSource())
+		note = s.notes.Next(req.ConversationID, now, s.cfg.NoteSource())
 	} else if s.cfg.ContextNote != nil {
-		note = s.notes.Observe(now, s.cfg.ContextNote())
+		note = s.notes.Observe(req.ConversationID, now, s.cfg.ContextNote())
 	}
 	if note = strings.TrimSpace(note); note != "" {
 		content = append(content, domain.ContentPart{Type: "context_note", Text: note})
