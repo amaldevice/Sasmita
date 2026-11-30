@@ -12,6 +12,7 @@ ADR ini ditulis ketika hanya macOS yang didukung, sehingga menyebut "kunci di ma
 - `websearch.providers[]` di `config.json` men-seed SQLite; Keychain menang atas env, `apiKeyEnv` menyalin hanya bila kosong, dan env global dikenal hanya dideteksi di Settings.
 - Hasil dinormalisasi menjadi URL, title, excerpt, `published`, dan provider; output dibatasi 4096 byte dengan maksimal 10 hasil; error dikembalikan sebagai JSON bertipe. Model tidak bisa memilih provider per panggilan.
 - Approval first-use per conversation + project grant; grant dibatalkan saat rantai berubah. Semua provider gagal menghasilkan label "web search unavailable" tanpa sumber rekaan.
+- Kesehatan provider adalah state eksplisit (`disabled`, `no_key`, `ready`, `cooling_down`, `disabled_for_session`). Refresh mempertahankan cooldown/disable sesi untuk provider dengan identitas yang sama; reset memerlukan keputusan eksplisit. `ChainHash` hanya mencakup identitas rantai yang tersimpan (id, `enabled`, `secretRef`, `baseUrl`, urutan): rotasi nilai kunci di bawah `secretRef` yang sama dan perubahan kesehatan tidak membatalkan allowance conversation maupun project grant.
 - Detail kontrak dan urutan implementasi ada di [spec web search v1](../websearch-v1.md).
 
 ## Considered Options
