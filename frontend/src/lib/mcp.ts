@@ -123,6 +123,8 @@ interface StoredServer extends MCPServer {
   secretRef: string;
   lastTest?: MCPTestResult | null;
   error?: string;
+  /** A live session, so status can be 'connected' as well as 'enabled'. */
+  live?: boolean;
 }
 
 interface StoredState {
@@ -173,7 +175,7 @@ export class FakeMCPIPC implements MCPIPC {
   }
 
   private view(server: StoredServer): MCPServerView {
-    const { secretRef: _secretRef, lastTest, error, ...rest } = server;
+    const { secretRef: _secretRef, lastTest, error, live: _live, ...rest } = server;
     return {
       server: rest, status: this.status(server), tools: structuredClone(this.state.tools[server.id] ?? []),
       ...(lastTest ? { lastTest: structuredClone(lastTest) } : {}),
@@ -182,8 +184,10 @@ export class FakeMCPIPC implements MCPIPC {
   }
 
   private status(server: StoredServer): MCPStatus {
+    // Disabled always wins over a stale error, matching deriveStatus in Go.
+    if (!server.enabled) return 'disabled';
     if (server.error) return 'error';
-    return server.enabled ? 'enabled' : 'disabled';
+    return server.live ? 'connected' : 'enabled';
   }
 
   async listServers(): Promise<MCPServerView[]> {
@@ -227,6 +231,7 @@ export class FakeMCPIPC implements MCPIPC {
         };
     server.lastTest = result;
     server.error = ok ? undefined : result.message;
+    server.live = ok && server.enabled;
     if (ok && !this.state.tools[id]) {
       this.state.tools[id] = [
         {
@@ -244,6 +249,7 @@ export class FakeMCPIPC implements MCPIPC {
     if (!server) throw new Error('not found');
     server.enabled = true;
     server.error = undefined;
+    server.live = false; // connections are lazy until the next tool call
     server.updatedAt = new Date().toISOString();
     this.save();
   }
@@ -252,6 +258,9 @@ export class FakeMCPIPC implements MCPIPC {
     const server = this.state.servers.find((item) => item.id === id);
     if (!server) throw new Error('not found');
     server.enabled = false;
+    server.error = undefined; // parity with Manager.Disable: no stale error status
+    server.live = false;
+    // lastTest is deliberately kept so the failure text stays visible.
     server.updatedAt = new Date().toISOString();
     this.save();
   }
