@@ -259,13 +259,14 @@ export class FakeMCPIPC implements MCPIPC {
     if (!server) throw new Error('not found');
     server.enabled = false;
     server.error = undefined; // parity with Manager.Disable: no stale error status
+    server.lastTest = undefined; // and no stale failure text in the result panel
     server.live = false;
-    // lastTest is deliberately kept so the failure text stays visible.
     server.updatedAt = new Date().toISOString();
     this.save();
   }
 
   async removeServer(id: string): Promise<void> {
+    // Dropping the record clears both its error and lastTest with it.
     this.state.servers = this.state.servers.filter((server) => server.id !== id);
     delete this.state.tools[id];
     this.save();

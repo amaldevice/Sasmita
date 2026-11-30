@@ -147,8 +147,9 @@ func TestCommitTestRejectsStaleGeneration(t *testing.T) {
 		t.Fatalf("fresh success did not clear error: %+v", rt)
 	}
 
-	// A failed test on a disabled server keeps lastTest (the result panel still
-	// shows why it failed) but never records an error status.
+	// An explicit failed test on a disabled server records lastTest (the result
+	// panel still shows why it failed) but never records an error status. Disable
+	// and Remove, unlike this test, clear the recorded result.
 	rt.state, rt.gen, rt.err = serverDisabled, 6, ""
 	m.commitTest("s1", 6, false, failure)
 	if rt.err != "" {

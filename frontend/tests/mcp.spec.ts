@@ -34,12 +34,13 @@ test('MCP servers lifecycle in Settings', async ({ page }) => {
   await expect(page.getByTestId('mcp-test-result')).toContainText('Could not start');
   await expect(page.getByTestId('mcp-status')).toHaveAttribute('data-status', 'error');
 
-  // Disabling after a failed test clears the status/error banner but keeps the
-  // last test result so the failure text is still visible in the result panel.
+  // Disabling after a failed test clears both the status/error banner and the
+  // recorded result, so the failure text no longer survives in the result panel.
   await page.getByTestId('mcp-disable').click();
   await expect(page.getByTestId('mcp-status')).toHaveAttribute('data-status', 'disabled');
   await expect(page.getByTestId('mcp-server-error')).toHaveCount(0);
-  await expect(page.getByTestId('mcp-test-result')).toContainText('Could not start');
+  await expect(page.getByTestId('mcp-test-result')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('Could not start');
 
   // A new server stays disabled and its secret never reaches the UI or fake DB.
   await page.getByTestId('mcp-name').fill('My tools');
