@@ -221,15 +221,15 @@ func TestChainHashIgnoresHealthChurnAndKeyRotation(t *testing.T) {
 	if _, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if *counters["tinysearch"] != 1 {
-		t.Fatalf("key rotation silently cleared a sticky disable: calls=%d", *counters["tinysearch"])
+	if *counters["tinysearch"] != 2 {
+		t.Fatalf("key rotation did not clear the sticky disable: calls=%d", *counters["tinysearch"])
 	}
 
 	svc.ResetSessionHealth()
 	if _, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if *counters["tinysearch"] != 2 {
+	if *counters["tinysearch"] != 3 {
 		t.Fatalf("explicit reset did not clear sticky disable: calls=%d", *counters["tinysearch"])
 	}
 	if svc.ChainHash() != before {
@@ -316,5 +316,134 @@ func TestRefreshDerivesDisabledStateFromPersistedEnabled(t *testing.T) {
 	}
 	if *counters["tinysearch"] != 1 {
 		t.Fatalf("re-enabled provider calls = %d, want 1", *counters["tinysearch"])
+	}
+}
+
+// Rotating the resolved secret under an unchanged secretRef must let the new
+// credential be tried; only the chain identity (and thus the grant hash) is
+// grant-relevant.
+func TestRefreshKeyRotationClearsCooldownWithoutChangingHash(t *testing.T) {
+	ctx := context.Background()
+	_, svc, secrets := chainHealthFixture(t)
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	svc.SetNow(func() time.Time { return now })
+	tinyCalls, searxCalls := 0, 0
+	svc.SetProviderFactory(func(id, _ string) websearch.Provider {
+		if id == "tinysearch" {
+			var err error
+			if tinyCalls == 0 {
+				err = &websearch.ProviderError{Kind: websearch.ErrorQuota, Status: 429, RetryAfter: 10 * time.Second}
+			}
+			return chainHealthProvider{id: id, needsKey: true, err: err, calls: &tinyCalls}
+		}
+		return chainHealthProvider{id: id, calls: &searxCalls}
+	})
+	if err := svc.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := svc.ChainHash()
+	if provider, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
+		t.Fatalf("first search: provider=%q err=%v", provider, err)
+	}
+
+	if err := secrets.Put(ctx, "ref-tiny", "key-rotated"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if svc.ChainHash() != before {
+		t.Fatal("key rotation changed the grant-binding chain hash")
+	}
+	if provider, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "tinysearch" {
+		t.Fatalf("new key was not tried: provider=%q err=%v", provider, err)
+	}
+	if tinyCalls != 2 || searxCalls != 1 {
+		t.Fatalf("calls after rotation: tiny=%d searx=%d, want 2/1", tinyCalls, searxCalls)
+	}
+}
+
+// A config change to one provider must not clear another provider's health.
+func TestRefreshUnrelatedProviderConfigChangePreservesHealth(t *testing.T) {
+	ctx := context.Background()
+	store, svc, _ := chainHealthFixture(t)
+	counters := installChainHealthProviders(svc, authErrFor)
+	if err := svc.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := svc.ChainHash()
+	if provider, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
+		t.Fatalf("first search: provider=%q err=%v", provider, err)
+	}
+
+	row, err := store.GetWebSearchProvider(ctx, "searxng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.BaseURL = "http://127.0.0.1:9999"
+	if err := store.UpdateWebSearchProvider(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if svc.ChainHash() == before {
+		t.Fatal("unrelated config change did not change chain hash")
+	}
+	if provider, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err != nil || provider != "searxng" {
+		t.Fatalf("search after config change: provider=%q err=%v", provider, err)
+	}
+	if *counters["tinysearch"] != 1 {
+		t.Fatalf("unrelated config change reset sticky disable: calls=%d", *counters["tinysearch"])
+	}
+}
+
+// Rotating one credential must leave every other provider's failure state alone.
+func TestRefreshKeyRotationResetsOnlyRotatedProvider(t *testing.T) {
+	ctx := context.Background()
+	_, svc, secrets := chainHealthFixture(t)
+	tinyCalls, searxCalls := 0, 0
+	svc.SetProviderFactory(func(id, _ string) websearch.Provider {
+		switch id {
+		case "tinysearch":
+			var err error
+			if tinyCalls <= 1 {
+				err = &websearch.ProviderError{Kind: websearch.ErrorAuth, Status: 401}
+			}
+			return chainHealthProvider{id: id, needsKey: true, err: err, calls: &tinyCalls}
+		case "searxng":
+			return chainHealthProvider{id: id,
+				err: &websearch.ProviderError{Kind: websearch.ErrorAuth, Status: 401}, calls: &searxCalls}
+		}
+		return nil
+	})
+	if err := svc.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := svc.ChainHash()
+	if _, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err == nil {
+		t.Fatal("both providers failed, want an error")
+	}
+	if tinyCalls != 1 || searxCalls != 1 {
+		t.Fatalf("calls before rotation: tiny=%d searx=%d, want 1/1", tinyCalls, searxCalls)
+	}
+
+	if err := secrets.Put(ctx, "ref-tiny", "key-rotated"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if svc.ChainHash() != before {
+		t.Fatal("key rotation changed the grant-binding chain hash")
+	}
+	if _, _, err := svc.Search(ctx, websearch.Query{Text: "x"}); err == nil {
+		t.Fatal("both providers failed again, want an error")
+	}
+	if tinyCalls != 2 {
+		t.Fatalf("rotated provider was not retried: calls=%d, want 2", tinyCalls)
+	}
+	if searxCalls != 1 {
+		t.Fatalf("other provider's sticky disable was cleared: calls=%d, want 1", searxCalls)
 	}
 }

@@ -286,15 +286,33 @@ func (c *Chain) applyError(id string, err error, now time.Time) {
 	_ = c.transition(id, ev, now, retryAfter, status)
 }
 
-// ResetSessionHealth is the only way to clear sticky disables. It never
-// changes persisted config and never changes chain identity.
+// ResetSessionHealth clears cooldowns and sticky disables for every provider.
+// It never changes persisted config and never changes chain identity.
 func (c *Chain) ResetSessionHealth() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for id, h := range c.health {
-		if h.state == StateCoolingDown || h.state == StateDisabledForSession {
-			h.state = c.baseState(id)
-			h.cooldownUntil = time.Time{}
-		}
+	for id := range c.health {
+		c.resetProviderHealthLocked(id)
+	}
+}
+
+// ResetProviderHealth clears only id's cooldown or sticky disable back to the
+// config-derived base state. It never changes persisted config or chain
+// identity, and leaves every other provider untouched.
+func (c *Chain) ResetProviderHealth(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.resetProviderHealthLocked(id)
+}
+
+// resetProviderHealthLocked requires c.mu to be held by the caller.
+func (c *Chain) resetProviderHealthLocked(id string) {
+	h := c.health[id]
+	if h == nil {
+		return
+	}
+	if h.state == StateCoolingDown || h.state == StateDisabledForSession {
+		h.state = c.baseState(id)
+		h.cooldownUntil = time.Time{}
 	}
 }
