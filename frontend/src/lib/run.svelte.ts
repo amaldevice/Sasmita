@@ -85,8 +85,4 @@ export class ChatRun {
   sendFailed(message: string): void {
     this.dispatch({ type: 'sendFailed', message });
   }
-
-  reset(): void {
-    this.dispatch({ type: 'reset' });
-  }
 }
