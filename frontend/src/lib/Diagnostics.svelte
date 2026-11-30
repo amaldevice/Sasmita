@@ -1,24 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { i18n } from './i18n.svelte';
-  import { createUsageIPC, formatCost, formatPercent, type UsageReport } from './usage';
+  import { createUsageIPC, formatCost, formatCount, formatPercent, type UsageReport } from './usage';
 
   let report = $state<UsageReport | null>(null);
   let failed = $state(false);
-  const ws = $derived(i18n.locale === 'id'
-    ? {
-        title: 'Pencarian web per provider', days: 'Pencarian web per hari',
-        provider: 'Provider', day: 'Hari', calls: 'Panggilan', results: 'Hasil',
-        success: 'Sukses', quota: 'Kuota', cooldown: 'Cooldown', budget: 'Budget',
-        auth: 'Auth', config: 'Config', other: 'Lainnya',
-      }
-    : {
-        title: 'Web search by provider', days: 'Web search by day',
-        provider: 'Provider', day: 'Day', calls: 'Calls', results: 'Results',
-        success: 'Success', quota: 'Quota', cooldown: 'Cooldown', budget: 'Budget',
-        auth: 'Auth', config: 'Config', other: 'Other',
-      });
-
   onMount(() => {
     void createUsageIPC()
       .getUsageReport()
@@ -96,39 +82,41 @@
     </tbody>
   </table>
 
-  <h3>{ws.title}</h3>
+  <h3>{i18n.t('webSearchByProvider')}</h3>
   <table data-testid="diagnostics-websearch-providers">
     <thead><tr>
-      <th>{ws.provider}</th><th>{ws.calls}</th><th>{ws.results}</th><th>{ws.success}</th>
-      <th>{ws.quota}</th><th>{ws.cooldown}</th><th>{ws.budget}</th><th>{ws.auth}</th>
-      <th>{ws.config}</th><th>{ws.other}</th>
+      <th>{i18n.t('provider')}</th><th>{i18n.t('calls')}</th><th>{i18n.t('results')}</th><th>{i18n.t('success')}</th>
+      <th>{i18n.t('quota')}</th><th>{i18n.t('cooldown')}</th><th>{i18n.t('budget')}</th><th>{i18n.t('auth')}</th>
+      <th>{i18n.t('configLabel')}</th><th>{i18n.t('other')}</th>
     </tr></thead>
     <tbody>
       {#each report?.webSearchProviders ?? [] as row (row.key)}
         <tr data-testid="websearch-usage-row">
-          <td>{row.providerId || row.key}</td>
-          <td class="num">{row.calls}</td><td class="num">{row.results}</td>
-          <td class="num">{row.success}</td><td class="num">{row.quota}</td>
-          <td class="num">{row.cooldown}</td><td class="num">{row.budget}</td>
-          <td class="num">{row.auth}</td><td class="num">{row.config}</td>
-          <td class="num">{row.other}</td>
+          <td>{row.providerId || row.key} {#if row.measured}<span class="estimate">{i18n.t('measured')}</span>{/if}</td>
+          <td class="num">{formatCount(row.calls, i18n.locale)}</td><td class="num">{formatCount(row.results, i18n.locale)}</td>
+          <td class="num">{formatCount(row.success, i18n.locale)}</td><td class="num">{formatCount(row.quota, i18n.locale)}</td>
+          <td class="num">{formatCount(row.cooldown, i18n.locale)}</td><td class="num">{formatCount(row.budget, i18n.locale)}</td>
+          <td class="num">{formatCount(row.auth, i18n.locale)}</td><td class="num">{formatCount(row.config, i18n.locale)}</td>
+          <td class="num">{formatCount(row.other, i18n.locale)}</td>
         </tr>
       {/each}
     </tbody>
   </table>
 
-  <h3>{ws.days}</h3>
+  <h3>{i18n.t('webSearchByDay')}</h3>
   <table data-testid="diagnostics-websearch-days">
     <thead><tr>
-      <th>{ws.day}</th><th>{ws.calls}</th><th>{ws.results}</th><th>{ws.success}</th>
-      <th>{ws.quota}</th><th>{ws.cooldown}</th><th>{ws.budget}</th>
+      <th>{i18n.t('day')}</th><th>{i18n.t('calls')}</th><th>{i18n.t('results')}</th><th>{i18n.t('success')}</th>
+      <th>{i18n.t('quota')}</th><th>{i18n.t('cooldown')}</th><th>{i18n.t('budget')}</th>
+      <th>{i18n.t('auth')}</th><th>{i18n.t('configLabel')}</th>
     </tr></thead>
     <tbody>
       {#each report?.webSearchDays ?? [] as row (row.key)}
         <tr data-testid="websearch-day-row">
-          <td>{row.key}</td><td class="num">{row.calls}</td><td class="num">{row.results}</td>
-          <td class="num">{row.success}</td><td class="num">{row.quota}</td>
-          <td class="num">{row.cooldown}</td><td class="num">{row.budget}</td>
+          <td>{row.key}</td><td class="num">{formatCount(row.calls, i18n.locale)}</td><td class="num">{formatCount(row.results, i18n.locale)}</td>
+          <td class="num">{formatCount(row.success, i18n.locale)}</td><td class="num">{formatCount(row.quota, i18n.locale)}</td>
+          <td class="num">{formatCount(row.cooldown, i18n.locale)}</td><td class="num">{formatCount(row.budget, i18n.locale)}</td>
+          <td class="num">{formatCount(row.auth, i18n.locale)}</td><td class="num">{formatCount(row.config, i18n.locale)}</td>
         </tr>
       {/each}
     </tbody>

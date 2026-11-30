@@ -118,6 +118,7 @@ type WebSearchUsageRowDTO struct {
 	Auth       int64  `json:"auth"`
 	Config     int64  `json:"config"`
 	Other      int64  `json:"other"`
+	Measured   bool   `json:"measured"`
 }
 
 type UsageReportDTO struct {
@@ -584,7 +585,7 @@ func webSearchUsageRowDTO(row usage.WebSearchRow) WebSearchUsageRowDTO {
 	return WebSearchUsageRowDTO{
 		Key: row.Key, ProviderID: row.ProviderID, Calls: row.Calls, Results: row.Results,
 		Success: row.Success, Quota: row.Quota, Cooldown: row.Cooldown,
-		Budget: row.Budget, Auth: row.Auth, Config: row.Config, Other: row.Other,
+		Budget: row.Budget, Auth: row.Auth, Config: row.Config, Other: row.Other, Measured: row.Measured,
 	}
 }
 

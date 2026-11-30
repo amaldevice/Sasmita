@@ -53,9 +53,9 @@ type Drop struct {
 // Report is the Diagnostics read model: per-model and per-day aggregates plus
 // an optional hit-rate warning.
 type Report struct {
-	Models            []Row
-	Days              []Row
-	Drop              *Drop
+	Models             []Row
+	Days               []Row
+	Drop               *Drop
 	WebSearchProviders []WebSearchRow
 	WebSearchDays      []WebSearchRow
 }
@@ -127,6 +127,18 @@ func add(row *Row, r Record) {
 	}
 }
 
+// Typed outcomes for websearch usage. They mirror the tool result taxonomy
+// without importing the tool package.
+const (
+	OutcomeSuccess  = "success"
+	OutcomeQuota    = "quota"
+	OutcomeCooldown = "cooldown"
+	OutcomeBudget   = "budget"
+	OutcomeAuth     = "auth"
+	OutcomeConfig   = "config"
+	OutcomeOther    = "other"
+)
+
 // WebSearchRecord is one recorded websearch tool call. Query text and page
 // content are never stored: only counts and the typed outcome (spec #115).
 type WebSearchRecord struct {
@@ -151,27 +163,28 @@ type WebSearchRow struct {
 	Auth       int64
 	Config     int64
 	Other      int64
+	Measured   bool
 }
 
 // AggregateWebSearch rolls websearch calls up by provider and by calendar day.
 func AggregateWebSearch(records []WebSearchRecord) (providers, days []WebSearchRow) {
 	byProvider, byDay := map[string]*WebSearchRow{}, map[string]*WebSearchRow{}
 	for _, r := range records {
-		pk := r.ProviderID
-		if pk == "" {
-			pk = "unknown"
+		providerKey := r.ProviderID
+		if providerKey == "" {
+			providerKey = "unknown"
 		}
-		dk := r.Day
-		if dk == "" {
-			dk = "unknown"
+		dayKey := r.Day
+		if dayKey == "" {
+			dayKey = "unknown"
 		}
 		for _, pair := range []struct {
 			rows map[string]*WebSearchRow
 			key  string
-		}{{byProvider, pk}, {byDay, dk}} {
+		}{{byProvider, providerKey}, {byDay, dayKey}} {
 			row := pair.rows[pair.key]
 			if row == nil {
-				row = &WebSearchRow{ProviderID: pk}
+				row = &WebSearchRow{ProviderID: providerKey, Measured: true}
 				pair.rows[pair.key] = row
 			}
 			row.Calls++
@@ -195,17 +208,17 @@ func AggregateWebSearch(records []WebSearchRecord) (providers, days []WebSearchR
 
 func addWebSearchOutcome(row *WebSearchRow, outcome string) {
 	switch outcome {
-	case "success":
+	case OutcomeSuccess:
 		row.Success++
-	case "quota":
+	case OutcomeQuota:
 		row.Quota++
-	case "cooldown":
+	case OutcomeCooldown:
 		row.Cooldown++
-	case "budget":
+	case OutcomeBudget:
 		row.Budget++
-	case "auth":
+	case OutcomeAuth:
 		row.Auth++
-	case "config":
+	case OutcomeConfig:
 		row.Config++
 	default:
 		row.Other++

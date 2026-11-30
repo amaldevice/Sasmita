@@ -49,6 +49,7 @@ export interface WebSearchUsageRow {
   auth: number;
   config: number;
   other: number;
+  measured?: boolean;
 }
 
 export interface UsageReport {
@@ -284,11 +285,11 @@ export interface UsageIPC {
 
 const webSearchUsageFixture: { providers: WebSearchUsageRow[]; days: WebSearchUsageRow[] } = {
   providers: [
-    { key: 'tavily', providerId: 'tavily', calls: 12, results: 84, success: 10, quota: 1, cooldown: 1, budget: 0, auth: 0, config: 0, other: 0 },
-    { key: 'exa-mcp', providerId: 'exa-mcp', calls: 4, results: 21, success: 3, quota: 1, cooldown: 0, budget: 0, auth: 0, config: 0, other: 0 },
+    { key: 'tavily', providerId: 'tavily', calls: 12, results: 84, success: 10, quota: 1, cooldown: 1, budget: 0, auth: 0, config: 0, other: 0, measured: true },
+    { key: 'exa-mcp', providerId: 'exa-mcp', calls: 4, results: 21, success: 3, quota: 1, cooldown: 0, budget: 0, auth: 0, config: 0, other: 0, measured: true },
   ],
   days: [
-    { key: '2026-11-30', calls: 16, results: 105, success: 13, quota: 2, cooldown: 1, budget: 0, auth: 0, config: 0, other: 0 },
+    { key: '2026-11-30', calls: 16, results: 105, success: 13, quota: 2, cooldown: 1, budget: 0, auth: 0, config: 0, other: 0, measured: true },
   ],
 };
 

@@ -27,7 +27,7 @@ func TestWebSearchToolRecordsSuccessAndFailure(t *testing.T) {
 	if _, err := r.Execute(ctx, model.ToolCall{Name: "websearch", Input: args}); err != nil {
 		t.Fatal(err)
 	}
-	if len(usage.runs) != 1 || usage.runs[0].Outcome != "success" || usage.runs[0].Results != 1 || usage.runs[0].Egress != "network" {
+	if len(usage.runs) != 1 || usage.runs[0].Outcome != "success" || usage.runs[0].Results != 1 {
 		t.Fatalf("usage = %+v", usage.runs)
 	}
 

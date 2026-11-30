@@ -11,6 +11,7 @@ import (
 
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/modes"
+	"github.com/amaldevice/sasmita/internal/usage"
 	"github.com/amaldevice/sasmita/internal/websearch"
 )
 
@@ -25,20 +26,12 @@ type WebSearchService interface {
 // WebSearchUsage is one recorded tool call (spec #115). No query text is kept.
 type WebSearchUsage struct {
 	ProviderID string
-	Egress     string
 	Outcome    string
 	Results    int
 }
 
 type WebSearchUsageRecorder interface {
 	RecordWebSearch(ctx context.Context, runID string, usage WebSearchUsage) error
-}
-
-func webSearchEgress(provider string) string {
-	if provider == "searxng" {
-		return "local"
-	}
-	return "network"
 }
 
 type webSearchTool struct {
@@ -156,7 +149,7 @@ func parseWebSearchArgs(args json.RawMessage) (webSearchArgs, error) {
 
 // UntrustedWebDataProvenance marks a tool result as external data. The context
 // builder turns this into an explicit label in active context.
-const UntrustedWebDataProvenance = "untrusted_web_data"
+const UntrustedWebDataProvenance = websearch.UntrustedDataProvenance
 
 type webSearchOutput struct {
 	Query      string             `json:"query"`
@@ -186,18 +179,18 @@ func (w webSearchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 			return
 		}
 		_ = w.usage.RecordWebSearch(ctx, runID, WebSearchUsage{
-			ProviderID: provider, Egress: webSearchEgress(provider), Outcome: outcome, Results: results,
+			ProviderID: provider, Outcome: outcome, Results: results,
 		})
 	}
 	if w.budget != nil && runID != "" && !w.budget.allow(runID, mode, time.Now()) {
-		record("", "budget", 0)
+		record("", usage.OutcomeBudget, 0)
 		return marshalWebSearch(webSearchOutput{
 			Query: in.Query, Results: []websearch.Result{},
 			Error: &webSearchError{Kind: "quota", Message: "web search budget exhausted for this run"},
 		})
 	}
 	if w.svc == nil {
-		record("", "config", 0)
+		record("", usage.OutcomeConfig, 0)
 		return marshalWebSearch(webSearchOutput{
 			Query: in.Query, Results: []websearch.Result{},
 			Error: &webSearchError{Kind: "config", Message: "no web search provider configured; check Settings"},
@@ -213,9 +206,16 @@ func (w webSearchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 		if se, ok := err.(*websearch.Error); ok {
 			kind = string(se.Kind)
 		}
-		outcome := kind
-		if kind == "transient" || kind == "network" || kind == "invalid_response" || kind == "unsupported" {
-			outcome = "cooldown"
+		outcome := usage.OutcomeOther
+		switch kind {
+		case string(websearch.ErrorQuota):
+			outcome = usage.OutcomeQuota
+		case string(websearch.ErrorTransient), string(websearch.ErrorNetwork):
+			outcome = usage.OutcomeCooldown
+		case string(websearch.ErrorAuth):
+			outcome = usage.OutcomeAuth
+		case string(websearch.ErrorConfig):
+			outcome = usage.OutcomeConfig
 		}
 		record(provider, outcome, 0)
 		return marshalWebSearch(webSearchOutput{
@@ -223,7 +223,7 @@ func (w webSearchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 			Error: &webSearchError{Kind: kind, Message: message},
 		})
 	}
-	record(provider, "success", len(results))
+	record(provider, usage.OutcomeSuccess, len(results))
 	out := webSearchOutput{Query: in.Query, Provider: provider, Results: results, Provenance: UntrustedWebDataProvenance}
 	return marshalWebSearch(out)
 }

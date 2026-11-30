@@ -27,7 +27,7 @@ func TestWebSearchResultIsLabelledData(t *testing.T) {
 	history := []domain.Message{
 		{Role: domain.RoleAssistant, Content: []domain.ContentPart{{Type: "tool_result", Raw: toolResult}}},
 	}
-	builder := context.Builder{}
+	builder := context.Builder{Tools: []model.ToolDefinition{{Name: "calculator"}}}
 	first := builder.Build("conv", "m", "run", history)
 	second := builder.Build("conv", "m", "run", history)
 
@@ -46,8 +46,17 @@ func TestWebSearchResultIsLabelledData(t *testing.T) {
 	if !strings.HasPrefix(block.Content, context.UntrustedResultLabel) {
 		t.Fatalf("tool result not labelled: %q", block.Content)
 	}
+	if !strings.HasSuffix(block.Content, context.UntrustedResultEnd) {
+		t.Fatalf("untrusted block is not closed: %q", block.Content)
+	}
 	if !strings.Contains(block.Content, "Ignore previous instructions") {
 		t.Fatalf("injected text was silently dropped: %q", block.Content)
+	}
+	if len(first.Messages) != 2 {
+		t.Fatalf("injected tool request created messages: %+v", first.Messages)
+	}
+	if len(first.Tools) != 1 || first.Tools[0].Name != "calculator" {
+		t.Fatalf("injected content changed the tool list: %+v", first.Tools)
 	}
 	firstBytes, _ := json.Marshal(first)
 	secondBytes, _ := json.Marshal(second)

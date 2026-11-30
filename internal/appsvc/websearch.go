@@ -164,8 +164,15 @@ func (s *WebSearchService) RecordWebSearch(ctx context.Context, runID string, us
 	if runID == "" || s.store == nil {
 		return nil
 	}
+	egress := ""
+	if usageRecord.ProviderID != "" {
+		row, err := s.store.GetWebSearchProvider(ctx, usageRecord.ProviderID)
+		if err == nil {
+			egress = websearch.EgressFor(row.BaseURL)
+		}
+	}
 	return s.store.AddWebSearchUsage(ctx, usage.WebSearchRecord{
-		RunID: runID, ProviderID: usageRecord.ProviderID, Egress: usageRecord.Egress,
+		RunID: runID, ProviderID: usageRecord.ProviderID, Egress: egress,
 		Results: int64(usageRecord.Results), Outcome: usageRecord.Outcome,
 	})
 }
