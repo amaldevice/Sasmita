@@ -33,6 +33,7 @@
   import { i18n } from './lib/i18n.svelte';
   import { createIPC, type IPC } from './lib/ipc';
   import { readingMode } from './lib/layouts';
+  import { isActiveStatus } from './lib/runStatus';
   import { initialShellState, reduceShell, type ShellAction, type ShellState } from './lib/shellState';
   import {
     completeOnboarding,
@@ -198,16 +199,17 @@
       })();
     });
     // Reconnect to a live run: rebuild its UI from the persisted snapshot and
-    // reconcile the approval card with what is still pending.
+    // reconcile the approval card with what is still pending. The native shell
+    // asks through the event; startup asks from the persisted run record.
+    const restoreRun = async (id: string) => {
+      const snapshot = await safe(() => shell.getRunSnapshot(id), null);
+      if (!snapshot) return;
+      const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
+      run.restore(snapshot, pending.find((item) => item.runId === id) ?? null);
+    };
     window.addEventListener('sasmita:restore-run', (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
-      if (!id) return;
-      void (async () => {
-        const snapshot = await safe(() => shell.getRunSnapshot(id), null);
-        if (!snapshot) return;
-        const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-        run.restore(snapshot, pending.find((item) => item.runId === id) ?? null);
-      })();
+      if (id) void restoreRun(id);
     });
     installArtifactNavigationGuard();
     artifacts = await safe(() => artifactIPC.listArtifacts(), []);
@@ -243,10 +245,18 @@
     detail = await safe(() => shell.getConversation(first.id), null);
     await refreshRuns();
     await refreshReports();
-    // A run that was waiting when the app closed still needs its card and
-    // its awaiting_approval status: one reducer action sets both.
-    const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-    if (pending.length > 0) run.hydrateApproval(pending[0]);
+    // A reload mid-run must rebuild the live UI from the persisted snapshot,
+    // not just show a card. Conversations without an active run still hydrate
+    // a pending card so an approval left behind at shutdown stays actionable.
+    const activeRun = runs.find(
+      (record) => record.conversationId === selectedId && isActiveStatus(record.status),
+    );
+    if (activeRun) {
+      await restoreRun(activeRun.runId);
+    } else {
+      const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
+      if (pending.length > 0) run.hydrateApproval(pending[0]);
+    }
     await refreshBadges();
     await hydrateSources();
   });

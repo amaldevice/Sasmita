@@ -33,6 +33,10 @@ type WebSearchService struct {
 	// identities holds the chain-identity fingerprint per provider id. A
 	// refresh only preserves failure health when that fingerprint is unchanged.
 	identities map[string]string
+	// keyDigests holds a digest of each provider's RESOLVED credential. Only
+	// digests are kept in memory: rotating a key clears that provider's session
+	// health but never enters the grant-binding chain hash.
+	keyDigests map[string]string
 	// now overrides the clock of chains built by Refresh (deterministic tests).
 	now func() time.Time
 }
@@ -96,6 +100,7 @@ func (s *WebSearchService) RefreshWithPolicy(ctx context.Context, policy websear
 	keys := make(map[string]string, len(rows))
 	enabled := make(map[string]bool, len(rows))
 	identities := make(map[string]string, len(rows))
+	keyDigests := make(map[string]string, len(rows))
 	var digest strings.Builder
 	for _, row := range rows {
 		p := s.newProvider(row.ID, row.BaseURL)
@@ -104,7 +109,9 @@ func (s *WebSearchService) RefreshWithPolicy(ctx context.Context, policy websear
 		}
 		providers = append(providers, p)
 		enabled[row.ID] = row.Enabled
-		keys[row.ID] = s.resolveKey(ctx, row, p)
+		key := s.resolveKey(ctx, row, p)
+		keys[row.ID] = key
+		keyDigests[row.ID] = resolvedKeyDigest(key)
 		identity := row.ID + ":" + boolText(row.Enabled) + ":" + row.SecretRef + ":" + row.BaseURL
 		identities[row.ID] = identity
 		digest.WriteString(identity + ";")
@@ -129,6 +136,15 @@ func (s *WebSearchService) RefreshWithPolicy(ctx context.Context, policy websear
 		chain.SetNow(s.now)
 	}
 	s.chain, s.hash, s.identities = chain, hash, identities
+	// A resolved credential can rotate under an unchanged secretRef. Clear only
+	// that provider's failure state so the new key is actually tried; persisted
+	// identity (and therefore the grant hash) stays grant-neutral.
+	for id, newDigest := range keyDigests {
+		if old, ok := s.keyDigests[id]; ok && old != newDigest {
+			chain.ResetProviderHealth(id)
+		}
+	}
+	s.keyDigests = keyDigests
 	return nil
 }
 
@@ -159,6 +175,13 @@ func boolText(v bool) string {
 		return "1"
 	}
 	return "0"
+}
+
+// resolvedKeyDigest keeps credential comparisons out of chain identity and
+// logs: only the digest is retained in memory across refreshes.
+func resolvedKeyDigest(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
 }
 
 func (s *WebSearchService) resolveKey(ctx context.Context, row domain.WebSearchProvider, p websearch.Provider) string {

@@ -62,9 +62,9 @@ type mcpCallOutcome struct {
 }
 
 // TestMCPLifecycleStatusSequence is the add -> test -> enable -> test ->
-// disable -> remove oracle. Every prefix asserts the displayed status, that a
-// disabled server never carries an error, and that the failure text survives
-// in lastTest for the result panel.
+// disable -> remove oracle. Every prefix asserts the displayed status and that
+// a disabled server never carries an error; Disable must also clear the
+// recorded test result so no failure text survives in the result panel.
 func TestMCPLifecycleStatusSequence(t *testing.T) {
 	ctx := context.Background()
 	mgr, _ := newMCPLifecycleHarness(t, time.Second)
@@ -124,8 +124,8 @@ func TestMCPLifecycleStatusSequence(t *testing.T) {
 	if view.Error != "" {
 		t.Fatalf("Disable left stale error %q", view.Error)
 	}
-	if view.LastTest == nil || !strings.Contains(view.LastTest.Message, "Could not start") {
-		t.Fatalf("Disable discarded the failure text: %+v", view.LastTest)
+	if view.LastTest != nil {
+		t.Fatalf("Disable kept a stale test result: %+v", view.LastTest)
 	}
 
 	if err := mgr.Remove(ctx, server.ID); err != nil {

@@ -264,9 +264,9 @@ func (m *Manager) Enable(ctx context.Context, id string) error {
 }
 
 // Disable persists the user's intent, detaches the live session, then drains
-// and closes it outside the lock. The recorded error is cleared so a disabled
-// server is never shown as error, and gen invalidates any result that was
-// still being computed when the disable happened.
+// and closes it outside the lock. The recorded error and test result are
+// cleared so a disabled server is never shown as error or with stale failure
+// text, and gen invalidates any result still being computed at disable time.
 func (m *Manager) Disable(ctx context.Context, id string) error {
 	if err := m.failClosed(); err != nil {
 		return err
@@ -293,6 +293,7 @@ func (m *Manager) Disable(ctx context.Context, id string) error {
 	conn := rt.conn
 	rt.conn = nil
 	rt.err = ""
+	rt.lastTest = domain.MCPTestResult{}
 	rt.gen++
 	m.mu.Unlock()
 
@@ -301,9 +302,9 @@ func (m *Manager) Disable(ctx context.Context, id string) error {
 	return nil
 }
 
-// Remove deletes the server, drops cached tools (FK cascade) and the Keychain
-// entry. The secret value is never in SQLite. In-flight and queued calls see
-// the removed generation and fail closed.
+// Remove deletes the server, drops cached tools (FK cascade), the Keychain
+// entry and its recorded error/test result. The secret value is never in
+// SQLite. In-flight and queued calls see the removed generation and fail closed.
 func (m *Manager) Remove(ctx context.Context, id string) error {
 	if err := m.failClosed(); err != nil {
 		return err
@@ -325,6 +326,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		conn = rt.conn
 		rt.conn = nil
 		rt.err = ""
+		rt.lastTest = domain.MCPTestResult{}
 		rt.gen++
 		delete(m.runtimes, id)
 	}
