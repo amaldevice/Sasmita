@@ -77,6 +77,41 @@ func TestOpenWithAutoSnapshotRunsBeforeFirstMigration(t *testing.T) {
 	}
 }
 
+// A resolved layout can name the automatic backup directory explicitly; the
+// legacy sibling-of-DB location must stay unused in that case.
+func TestOpenWithAutoSnapshotUsesExplicitBackupDir(t *testing.T) {
+	dir := t.TempDir()
+	auto := filepath.Join(dir, "resolved-backups")
+	paths := backup.Paths{
+		DB:               filepath.Join(dir, "sasmita.db"),
+		Artifacts:        filepath.Join(dir, "artifacts"),
+		Media:            filepath.Join(dir, "media"),
+		AutomaticBackups: auto,
+	}
+	db, err := backup.NewService(paths).OpenWithAutoSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	entries, err := os.ReadDir(auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found int
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), backup.AutoPrefix) && strings.HasSuffix(entry.Name(), backup.AutoSuffix) {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatalf("snapshots in resolved directory = %d, want 1", found)
+	}
+	if _, err := os.Stat(filepath.Join(dir, backup.AutoDirName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy automatic-backups directory was created: %v", err)
+	}
+}
+
 // A failed automatic backup fails closed: no migration runs and the caller
 // gets a plain error rather than an unprotected upgrade.
 func TestFailedAutoSnapshotStopsMigration(t *testing.T) {

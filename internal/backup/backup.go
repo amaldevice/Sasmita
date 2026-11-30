@@ -49,10 +49,13 @@ var ErrInvalidArchive = errors.New("backup file is damaged or not a Sasmita back
 
 // Paths locates the three pieces of app data. DB lives in the data directory;
 // artifacts and media are siblings so one directory swap replaces all three.
+// AutomaticBackups optionally names the startup snapshot directory; when empty
+// it defaults to <dir(DB)>/automatic-backups.
 type Paths struct {
-	DB        string
-	Artifacts string
-	Media     string
+	DB               string
+	Artifacts        string
+	Media            string
+	AutomaticBackups string
 }
 
 // Counts is recorded in the manifest and rechecked against the restored DB.
