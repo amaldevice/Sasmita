@@ -159,6 +159,32 @@ test('startup hydration shows both the approval card and the awaiting status', a
   await expect(page.getByTestId('send-button')).toHaveAttribute('aria-label', 'Hentikan');
 });
 
+/**
+ * Startup reconnect goes through the same restore path the shell event uses,
+ * but it must be driven by the persisted run record instead of a dispatched
+ * event: a reload with an active run rebuilds the live UI from its snapshot.
+ */
+test('startup restores an active run from its snapshot without stale artifacts', async ({ page }) => {
+  await seedFakeState(page, 'awaiting_approval', [
+    event(1, 'run.queued', {}),
+    event(2, 'model.text_delta', { text: 'Sebagian jawaban' }),
+    event(3, 'tool.proposed', { callId: 'c1', name: 'render_ui' }),
+    event(4, 'tool.executed', { callId: 'c1', name: 'render_ui', output: '{}' }),
+    event(5, 'tool.approval_required', approval),
+  ]);
+  await page.goto('/?fake=1');
+
+  await expect(page.getByTestId('approval-card')).toBeVisible();
+  await expect(page.getByTestId('approval-action')).toHaveText('Menimpa');
+  await expect(page.getByTestId('run-status')).toBeVisible();
+  await expect(page.getByTestId('activity-line')).toContainText('Menunggu persetujuan');
+  // These come from the snapshot replay, not from hydrateApproval alone.
+  await expect(page.getByTestId('streaming-answer')).toContainText('Sebagian jawaban');
+  await expect(page.getByTestId('timeline-toggle')).toBeVisible();
+  await expect(page.getByTestId('visual-skeleton')).toHaveCount(0);
+  await expect(page.getByTestId('send-button')).toHaveAttribute('aria-label', 'Hentikan');
+});
+
 test('a failed visual tool drops the skeleton before the streamed answer arrives', async ({ page }) => {
   await page.goto('/?fake=1&visualfail=1&step=200');
   await page.evaluate(() => {
