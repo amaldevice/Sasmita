@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/persistence/migrations"
@@ -97,14 +98,17 @@ type migratorFunc func(*sql.DB) error
 func (f migratorFunc) Migrate(db *sql.DB) error { return f(db) }
 
 // Service owns the live handle and the data paths. Snapshot never closes it;
-// Restore closes it only after the archive has been fully validated.
+// Restore closes it only after the archive has been fully validated, and every
+// open/close/swap edge goes through the guarded handle state machine.
 type Service struct {
 	Paths      Paths
 	Migrator   Migrator
 	AppVersion string
 	Now        func() time.Time
 
-	live *sql.DB
+	handle *handleState
+	liveMu sync.RWMutex
+	live   *sql.DB
 }
 
 func NewService(paths Paths) *Service {
@@ -113,6 +117,7 @@ func NewService(paths Paths) *Service {
 		Migrator:   migratorFunc(migrations.Migrate),
 		AppVersion: BuildVersion,
 		Now:        time.Now,
+		handle:     newHandleState(),
 	}
 }
 
@@ -141,8 +146,7 @@ func (s *Service) Open() (*sql.DB, error) {
 		return nil, err
 	}
 	if err := s.migrator().Migrate(db); err != nil {
-		_ = db.Close()
-		s.live = nil
+		_ = s.closeLive()
 		return nil, err
 	}
 	return db, nil
@@ -150,26 +154,68 @@ func (s *Service) Open() (*sql.DB, error) {
 
 // openLive opens without migrating: a restored copy was already migrated in
 // its staging directory, so running the migrator twice would replay it.
+// Only a closed handle (startup) or a finished swap may open the live file.
 func (s *Service) openLive() (*sql.DB, error) {
+	state := s.handle.current()
+	if state != HandleClosed && state != HandleSwapping {
+		return nil, fmt.Errorf("%w: cannot open from %s", ErrIllegalHandleTransition, state)
+	}
 	db, err := sqlite.Open(s.Paths.DB)
 	if err != nil {
 		return nil, err
 	}
+	if err := s.handle.transition(HandleOpen); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	s.liveMu.Lock()
 	s.live = db
+	s.liveMu.Unlock()
 	return db, nil
 }
 
 // DB is the handle Snapshot reads from. It is nil until Open is called.
-func (s *Service) DB() *sql.DB { return s.live }
+func (s *Service) DB() *sql.DB {
+	s.liveMu.RLock()
+	defer s.liveMu.RUnlock()
+	return s.live
+}
 
-// Close releases the live handle before a file swap.
-func (s *Service) Close() error {
-	if s.live == nil {
+// HandleState reports the current lifecycle state of the live handle.
+func (s *Service) HandleState() HandleState { return s.handle.current() }
+
+// closeLive closes the handle and clears the pointer in one guarded step. The
+// restoring state is allowed here because Restore uses it for the validated
+// close just before the file swap; callers outside Restore cannot close midway.
+func (s *Service) closeLive() error {
+	state := s.handle.current()
+	if state != HandleOpen && state != HandleRestoring {
+		return fmt.Errorf("%w: cannot close from %s", ErrIllegalHandleTransition, state)
+	}
+	if err := s.handle.transition(HandleClosed); err != nil {
+		return err
+	}
+	s.liveMu.Lock()
+	db := s.live
+	s.live = nil
+	s.liveMu.Unlock()
+	if db == nil {
 		return nil
 	}
-	err := s.live.Close()
-	s.live = nil
-	return err
+	return db.Close()
+}
+
+// Close releases the live handle before a file swap. It is refused while a
+// restore owns the files: only the restore's own validated close may proceed.
+func (s *Service) Close() error {
+	state := s.handle.current()
+	if state == HandleClosed {
+		return nil
+	}
+	if state != HandleOpen {
+		return fmt.Errorf("%w: cannot close from %s", ErrIllegalHandleTransition, state)
+	}
+	return s.closeLive()
 }
 
 // Snapshot writes a consistent, checksummed archive to dest. VACUUM INTO runs
@@ -177,6 +223,9 @@ func (s *Service) Close() error {
 func (s *Service) Snapshot(db *sql.DB, dest string) (Manifest, error) {
 	if db == nil {
 		return Manifest{}, errors.New("database is not open")
+	}
+	if state := s.handle.current(); state == HandleRestoring || state == HandleSwapping {
+		return Manifest{}, fmt.Errorf("%w: snapshot during %s", ErrHandleNotOpen, state)
 	}
 	if dest == "" {
 		return Manifest{}, errors.New("backup path is empty")
@@ -244,6 +293,24 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 	if archive == "" {
 		return Manifest{}, errors.New("backup path is empty")
 	}
+	state := s.handle.current()
+	if state != HandleOpen && state != HandleClosed {
+		return Manifest{}, fmt.Errorf("%w: cannot restore from %s", ErrIllegalHandleTransition, state)
+	}
+	// While validating, the live handle must stay open: a refused archive
+	// leaves the current data directory untouched. The deferred reset covers
+	// every validation error path below.
+	restoring := state == HandleOpen
+	if restoring {
+		if err := s.handle.transition(HandleRestoring); err != nil {
+			return Manifest{}, err
+		}
+		defer func() {
+			if s.handle.current() == HandleRestoring {
+				_ = s.handle.transition(HandleOpen)
+			}
+		}()
+	}
 	dir := filepath.Dir(s.Paths.DB)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Manifest{}, err
@@ -300,9 +367,20 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 	}
 	manifest.SchemaVersion = version
 
-	if err := s.Close(); err != nil {
+	if restoring {
+		if err := s.closeLive(); err != nil {
+			return Manifest{}, err
+		}
+	}
+	if err := s.handle.transition(HandleSwapping); err != nil {
 		return Manifest{}, err
 	}
+	swapOK := false
+	defer func() {
+		if !swapOK && s.handle.current() == HandleSwapping {
+			_ = s.handle.transition(HandleClosed)
+		}
+	}()
 	// A checkpointed staging copy may have no sidecar; a stale WAL from the old
 	// database must never be replayed onto the restored one.
 	for _, suffix := range []string{"-wal", "-shm"} {
@@ -324,6 +402,7 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 	if _, err := s.openLive(); err != nil {
 		return Manifest{}, err
 	}
+	swapOK = true
 	return manifest, nil
 }
 

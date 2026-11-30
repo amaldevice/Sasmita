@@ -35,27 +35,23 @@ func (s *Service) OpenWithAutoSnapshot() (*sql.DB, error) {
 	}
 	pending, err := migrations.Pending(db)
 	if err != nil {
-		_ = db.Close()
-		s.live = nil
+		_ = s.closeLive()
 		return nil, err
 	}
 	if pending {
 		dest := filepath.Join(s.autoBackupsDir(),
 			AutoPrefix+s.now().UTC().Format("20060102T150405.000000000")+AutoSuffix)
 		if _, err := s.Snapshot(db, dest); err != nil {
-			_ = db.Close()
-			s.live = nil
+			_ = s.closeLive()
 			return nil, fmt.Errorf("automatic backup failed; migrations were not applied: %w", err)
 		}
 		if err := pruneAutomaticSnapshots(s.autoBackupsDir()); err != nil {
-			_ = db.Close()
-			s.live = nil
+			_ = s.closeLive()
 			return nil, err
 		}
 	}
 	if err := s.migrator().Migrate(db); err != nil {
-		_ = db.Close()
-		s.live = nil
+		_ = s.closeLive()
 		return nil, err
 	}
 	return db, nil

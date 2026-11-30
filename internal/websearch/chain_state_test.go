@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// Frozen clock for every state-machine assertion, including snapshots that
+// apply lazy cooldown expiry.
+var chainStateNow = time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+
 func chainStateTestProvider(id string, needsKey bool, err error) Provider {
 	return providerFunc{id: id, needsKey: needsKey, search: func(context.Context, Query, string) ([]Result, error) {
 		if err != nil {
@@ -23,12 +27,14 @@ func chainStateTestChain(providers ...Provider) *Chain {
 		keys[p.ID()] = "key"
 		enabled[p.ID()] = true
 	}
-	return New(providers, keys, enabled)
+	c := New(providers, keys, enabled)
+	c.SetNow(func() time.Time { return chainStateNow })
+	return c
 }
 
 // The (state x event) table is the single source of truth for provider health.
 func TestProviderStateLegalTransitionTable(t *testing.T) {
-	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	now := chainStateNow
 	cases := []struct {
 		name      string
 		from      ProviderState
@@ -83,7 +89,7 @@ func TestProviderStateLegalTransitionTable(t *testing.T) {
 }
 
 func TestChainApplyErrorMapping(t *testing.T) {
-	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	now := chainStateNow
 	cases := []struct {
 		name     string
 		err      error
@@ -143,7 +149,7 @@ func TestChainStateDerivesFromPersistedConfig(t *testing.T) {
 }
 
 func TestChainCooldownExpiryReturnsToBaseStateAndRestoresFallback(t *testing.T) {
-	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	now := chainStateNow
 	var calls []string
 	primary := providerFunc{id: "p1", needsKey: false, search: func(context.Context, Query, string) ([]Result, error) {
 		calls = append(calls, "p1")
@@ -172,6 +178,9 @@ func TestChainCooldownExpiryReturnsToBaseStateAndRestoresFallback(t *testing.T) 
 	if got := c.States()["p1"]; got != StateCoolingDown {
 		t.Fatalf("state before deadline = %q, want cooling_down", got)
 	}
+	if id, _, err := c.Search(context.Background(), Query{Text: "x"}); err != nil || id != "p2" {
+		t.Fatalf("search before deadline: id=%q err=%v, want p2", id, err)
+	}
 	now = now.Add(2 * time.Second)
 	if got := c.States()["p1"]; got != StateReady {
 		t.Fatalf("state after deadline = %q, want ready", got)
@@ -186,7 +195,7 @@ func TestChainCooldownExpiryReturnsToBaseStateAndRestoresFallback(t *testing.T) 
 }
 
 func TestChainStickyDisableNeedsExplicitReset(t *testing.T) {
-	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	now := chainStateNow
 	var calls []string
 	primary := providerFunc{id: "p1", needsKey: false, search: func(context.Context, Query, string) ([]Result, error) {
 		calls = append(calls, "p1")
@@ -224,7 +233,7 @@ func TestChainStickyDisableNeedsExplicitReset(t *testing.T) {
 }
 
 func TestChainRefreshHealthPolicies(t *testing.T) {
-	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	now := chainStateNow
 	providers := []Provider{
 		chainStateTestProvider("p1", false, nil),
 		chainStateTestProvider("p2", false, nil),
@@ -245,6 +254,7 @@ func TestChainRefreshHealthPolicies(t *testing.T) {
 	}
 
 	reset := NewWithHealth(providers, nil, nil, prior, HealthPolicyReset)
+	reset.SetNow(func() time.Time { return now })
 	if got := reset.States(); got["p1"] != StateReady || got["p2"] != StateReady {
 		t.Fatalf("reset states = %v, want both ready", got)
 	}
@@ -253,6 +263,7 @@ func TestChainRefreshHealthPolicies(t *testing.T) {
 	// key must turn no_key into ready, not preserve the stale no_key state.
 	basePrior := map[string]ProviderHealth{"p1": {State: StateNoKey}, "p2": {State: StateDisabled}}
 	adopted := NewWithHealth(providers, map[string]string{"p1": "key", "p2": "key"}, nil, basePrior, HealthPolicyPreserve)
+	adopted.SetNow(func() time.Time { return now })
 	if got := adopted.States(); got["p1"] != StateReady || got["p2"] != StateReady {
 		t.Fatalf("recomputed base states = %v, want both ready", got)
 	}

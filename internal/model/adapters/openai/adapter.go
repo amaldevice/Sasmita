@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strings"
 
 	"github.com/amaldevice/sasmita/internal/model"
@@ -350,10 +349,6 @@ type wireChunk struct {
 	} `json:"timings"`
 }
 
-type toolAccumulator struct {
-	id, name, arguments string
-}
-
 // Stream performs one SSE request and normalizes text deltas, tool calls and
 // usage. Cancellation flows from ctx into the HTTP request.
 func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(model.StreamEvent)) error {
@@ -382,8 +377,7 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		return fmt.Errorf("provider returned %s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
 
-	pendingTools := map[int]*toolAccumulator{}
-	var order []int
+	acc := newStreamAccumulator()
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
@@ -404,19 +398,7 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 				emit(model.StreamEvent{Kind: model.EventTextDelta, Text: choice.Delta.Content})
 			}
 			for _, call := range choice.Delta.ToolCalls {
-				acc := pendingTools[call.Index]
-				if acc == nil {
-					acc = &toolAccumulator{}
-					pendingTools[call.Index] = acc
-					order = append(order, call.Index)
-				}
-				if call.ID != "" {
-					acc.id = call.ID
-				}
-				if call.Function.Name != "" {
-					acc.name = call.Function.Name
-				}
-				acc.arguments += call.Function.Arguments
+				acc.addFragment(call.Index, call.ID, call.Function.Name, call.Function.Arguments)
 			}
 		}
 		if chunk.Usage != nil {
@@ -438,38 +420,12 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 			if chunk.Timings.CacheN > 0 && u.CacheReadTokens == 0 {
 				u.CacheReadTokens = chunk.Timings.CacheN
 			}
-			normalized := model.FinalizeUsage(u)
-			emit(model.StreamEvent{Kind: model.EventUsage, Usage: &normalized})
+			acc.usage.observe(u)
+			acc.usage.emit(emit)
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return err
 	}
-
-	// Tool-call arguments arrive as string fragments. Accumulate them into one
-	// call per index, in index order, and emit the canonical neutral block that
-	// the agent appends to history (ADR-0001, append-only across turns).
-	if len(order) > 0 {
-		sort.Ints(order)
-		blocks := make([]json.RawMessage, 0, len(order))
-		for _, index := range order {
-			acc := pendingTools[index]
-			arguments := canonicalRaw(json.RawMessage(acc.arguments))
-			emit(model.StreamEvent{Kind: model.EventToolUse, ToolCall: &model.ToolCall{
-				ID: acc.id, Name: acc.name, Input: arguments,
-			}})
-			block, err := model.MarshalDeterministic(struct {
-				Type  string          `json:"type"`
-				ID    string          `json:"id"`
-				Name  string          `json:"name"`
-				Input json.RawMessage `json:"input"`
-			}{Type: "tool_use", ID: acc.id, Name: acc.name, Input: arguments})
-			if err != nil {
-				return err
-			}
-			blocks = append(blocks, block)
-		}
-		emit(model.StreamEvent{Kind: model.EventContentBlocks, ContentBlocks: blocks})
-	}
-	return nil
+	return acc.finish(emit)
 }
