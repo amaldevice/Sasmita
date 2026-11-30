@@ -155,9 +155,10 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 			if existing.Decision == domain.ApprovalAllowConversation {
 				// The allowance was process-local and is gone after a restart.
 				// Do not deny the resumed call silently: ask on a fresh card.
-				// A concurrent supersede is already the outcome we want.
+				// Resolved is terminal, so a rejected supersede is expected;
+				// other errors still fail closed.
 				if err := c.store.SupersedeApproval(ctx, existing.ID); err != nil &&
-					!errors.Is(err, domain.ErrIllegalApprovalTransition) {
+					!errors.Is(err, domain.ErrIllegalTransition) {
 					return ApprovalResult{}, err
 				}
 				break
@@ -167,7 +168,7 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 			return c.wait(ctx, existing, decision.Reason)
 		default:
 			if err := c.store.SupersedeApproval(ctx, existing.ID); err != nil &&
-				!errors.Is(err, domain.ErrIllegalApprovalTransition) {
+				!errors.Is(err, domain.ErrIllegalTransition) {
 				return ApprovalResult{}, err
 			}
 		}

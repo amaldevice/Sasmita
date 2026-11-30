@@ -100,22 +100,30 @@ func TestSupersedeApprovalFollowsTheSharedGuard(t *testing.T) {
 		t.Fatalf("second supersede = %v, want ErrIllegalTransition", err)
 	}
 
-	// The only edge out of resolved is the process-local allow_conversation
-	// restart: the decision and resolved_at stay on the record.
+	// Resolved is terminal too: a resumed allow_conversation card is left
+	// intact, with its decision and resolved_at, while the runtime opens a new
+	// card instead of overwriting it.
 	store, resolved := seedGuardApproval(t, "apr-sup-resolved", "call-sup-resolved")
 	stamp := time.Now().UTC().Truncate(time.Second)
 	if err := store.ResolveApproval(ctx, resolved.ID, domain.ApprovalResolved, domain.ApprovalAllowConversation, stamp); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SupersedeApproval(ctx, resolved.ID); err != nil {
-		t.Fatal(err)
+	if err := store.SupersedeApproval(ctx, resolved.ID); !errors.Is(err, domain.ErrIllegalTransition) {
+		t.Fatalf("supersede of resolved approval = %v, want ErrIllegalTransition", err)
+	}
+	if err := store.TransitionApproval(ctx, resolved.ID, domain.ApprovalStatusSuperseded, "", nil); !errors.Is(err, domain.ErrIllegalTransition) {
+		t.Fatalf("resolved -> superseded = %v, want ErrIllegalTransition", err)
+	}
+	if err := store.ResolveApproval(ctx, resolved.ID, domain.ApprovalResolved, domain.ApprovalDeny, stamp.Add(time.Hour)); !errors.Is(err, domain.ErrIllegalTransition) {
+		t.Fatalf("second resolve = %v, want ErrIllegalTransition", err)
 	}
 	after, err := store.GetApproval(ctx, resolved.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Status != domain.ApprovalSuperseded || after.Decision != domain.ApprovalAllowConversation {
-		t.Fatalf("superseded allow_conversation approval = %+v", after)
+	if after.Status != domain.ApprovalResolved || after.Decision != domain.ApprovalAllowConversation ||
+		after.ResolvedAt == nil || !after.ResolvedAt.Equal(stamp) {
+		t.Fatalf("resolved approval changed: %+v", after)
 	}
 }
 
