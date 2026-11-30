@@ -86,7 +86,7 @@ func (s *WebSearchService) Refresh(ctx context.Context) error {
 		providers = append(providers, p)
 		enabled[row.ID] = row.Enabled
 		keys[row.ID] = s.resolveKey(ctx, row, p)
-		digest.WriteString(row.ID + ":" + boolText(row.Enabled) + ":" + row.SecretRef + ";")
+		digest.WriteString(row.ID + ":" + boolText(row.Enabled) + ":" + row.SecretRef + ":" + row.BaseURL + ";")
 	}
 	sum := sha256.Sum256([]byte(digest.String()))
 	hash := hex.EncodeToString(sum[:])
