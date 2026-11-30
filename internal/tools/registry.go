@@ -70,7 +70,8 @@ type Config struct {
 	Artifacts ArtifactEditor
 	// WebSearch is the application-owned chain seam. A nil value keeps the
 	// websearch tool registered but returns a typed config error when called.
-	WebSearch WebSearchService
+	WebSearch      WebSearchService
+	WebSearchUsage WebSearchUsageRecorder
 }
 
 // Result is a normalized tool outcome. Oversized output never leaves the
@@ -118,7 +119,7 @@ func New(cfg Config) *Registry {
 		roots: cfg.WorkspaceRoots, search: cfg.Search, readLimit: cfg.OutputCap / 2,
 	})
 	r.register(calculator{})
-	r.register(webSearchTool{svc: cfg.WebSearch, budget: newWebSearchBudget()})
+	r.register(webSearchTool{svc: cfg.WebSearch, budget: newWebSearchBudget(), usage: cfg.WebSearchUsage})
 	r.register(artifactTool{artifacts: r.artifacts})
 	if cfg.Artifacts != nil {
 		registerArtifactTools(r, cfg.Artifacts)

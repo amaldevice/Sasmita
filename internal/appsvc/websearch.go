@@ -12,6 +12,8 @@ import (
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/secrets"
+	"github.com/amaldevice/sasmita/internal/tools"
+	"github.com/amaldevice/sasmita/internal/usage"
 	"github.com/amaldevice/sasmita/internal/websearch"
 )
 
@@ -154,4 +156,16 @@ func (s *WebSearchService) Search(ctx context.Context, q websearch.Query) (strin
 		return "", nil, &websearch.Error{Kind: websearch.ErrorConfig, Message: "no web search provider configured; check Settings"}
 	}
 	return chain.Search(ctx, q)
+}
+
+// RecordWebSearch implements tools.WebSearchUsageRecorder. Only counts and the
+// typed outcome are persisted; query text never leaves the tool boundary.
+func (s *WebSearchService) RecordWebSearch(ctx context.Context, runID string, usageRecord tools.WebSearchUsage) error {
+	if runID == "" || s.store == nil {
+		return nil
+	}
+	return s.store.AddWebSearchUsage(ctx, usage.WebSearchRecord{
+		RunID: runID, ProviderID: usageRecord.ProviderID, Egress: usageRecord.Egress,
+		Results: int64(usageRecord.Results), Outcome: usageRecord.Outcome,
+	})
 }

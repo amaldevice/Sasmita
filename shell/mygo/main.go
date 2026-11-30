@@ -320,6 +320,7 @@ func setup(shell *shellService) error {
 	appCfg.MCPTools = mcpManager
 	webSearch := appsvc.NewWebSearchService(store, keyStore)
 	appCfg.WebSearch = webSearch
+	appCfg.WebSearchUsage = webSearch
 	shell.webSearch = webSearch
 	app := appsvc.New(store, appCfg)
 	// Runs left active by a previous process cannot still be executing here.

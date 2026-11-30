@@ -53,9 +53,11 @@ type Drop struct {
 // Report is the Diagnostics read model: per-model and per-day aggregates plus
 // an optional hit-rate warning.
 type Report struct {
-	Models []Row
-	Days   []Row
-	Drop   *Drop
+	Models            []Row
+	Days              []Row
+	Drop              *Drop
+	WebSearchProviders []WebSearchRow
+	WebSearchDays      []WebSearchRow
 }
 
 // Aggregate rolls usage records up by model and by day. Every cost that was
@@ -123,4 +125,93 @@ func add(row *Row, r Record) {
 		row.CostUSD += EstimatedCostUSD(r)
 		row.CostEstimated = true
 	}
+}
+
+// WebSearchRecord is one recorded websearch tool call. Query text and page
+// content are never stored: only counts and the typed outcome (spec #115).
+type WebSearchRecord struct {
+	Day        string
+	RunID      string
+	ProviderID string
+	Egress     string
+	Results    int64
+	Outcome    string
+}
+
+// WebSearchRow is one aggregated Diagnostics line for web search.
+type WebSearchRow struct {
+	Key        string
+	ProviderID string
+	Calls      int64
+	Results    int64
+	Success    int64
+	Quota      int64
+	Cooldown   int64
+	Budget     int64
+	Auth       int64
+	Config     int64
+	Other      int64
+}
+
+// AggregateWebSearch rolls websearch calls up by provider and by calendar day.
+func AggregateWebSearch(records []WebSearchRecord) (providers, days []WebSearchRow) {
+	byProvider, byDay := map[string]*WebSearchRow{}, map[string]*WebSearchRow{}
+	for _, r := range records {
+		pk := r.ProviderID
+		if pk == "" {
+			pk = "unknown"
+		}
+		dk := r.Day
+		if dk == "" {
+			dk = "unknown"
+		}
+		for _, pair := range []struct {
+			rows map[string]*WebSearchRow
+			key  string
+		}{{byProvider, pk}, {byDay, dk}} {
+			row := pair.rows[pair.key]
+			if row == nil {
+				row = &WebSearchRow{ProviderID: pk}
+				pair.rows[pair.key] = row
+			}
+			row.Calls++
+			row.Results += r.Results
+			addWebSearchOutcome(row, r.Outcome)
+		}
+	}
+	for key, row := range byProvider {
+		row.Key = key
+		providers = append(providers, *row)
+	}
+	for key, row := range byDay {
+		row.Key = key
+		row.ProviderID = ""
+		days = append(days, *row)
+	}
+	sortWebSearchRows(providers)
+	sortWebSearchRows(days)
+	return providers, days
+}
+
+func addWebSearchOutcome(row *WebSearchRow, outcome string) {
+	switch outcome {
+	case "success":
+		row.Success++
+	case "quota":
+		row.Quota++
+	case "cooldown":
+		row.Cooldown++
+	case "budget":
+		row.Budget++
+	case "auth":
+		row.Auth++
+	case "config":
+		row.Config++
+	default:
+		row.Other++
+	}
+}
+
+func sortWebSearchRows(rows []WebSearchRow) {
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Key < rows[j].Key })
 }
