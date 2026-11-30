@@ -29,7 +29,7 @@ For Gatekeeper fallback, checksum verification, and source builds, see [Getting 
 ## Quick start
 
 1. Choose a language on the welcome screen, or **Skip for now** to explore the chat first.
-2. Connect a provider with **Use an API**, or seed one from a [config file](docs/configuration.md). The key goes to the macOS Keychain.
+2. Connect a provider with **Use an API**, or seed one from a [config file](docs/configuration.md). The key goes to the OS credential store.
 3. Pick a Mode and model in the composer, attach a file if needed, and send your message.
 
 The full first-run walkthrough is in [Getting started](docs/getting-started.md).
@@ -51,14 +51,14 @@ The full documentation index is [docs/README.md](docs/README.md).
 
 ## Privacy and data
 
-- SQLite database: `~/Library/Application Support/Sasmita/sasmita.db`, with artifacts alongside it. Set `SASMITA_DB_PATH` to move it.
-- API keys live in the macOS Keychain; only secret references are stored in SQLite.
+- App home: `~/.sasmita/` (`%USERPROFILE%\.sasmita\` on Windows), holding `sasmita.db`, `artifacts/`, `media/`, and `config.json`. Set `SASMITA_HOME` (absolute) to move it; `SASMITA_DB_PATH` and `SASMITA_CONFIG` still work.
+- API keys live in the OS credential store — macOS Keychain, Windows Credential Manager, or Linux libsecret (`secret-tool`); only secret references are stored in SQLite.
 - Requests sent to a remote provider are marked in the interface. Risky tool calls require approval before execution.
 - Sandboxed artifacts run in an isolated frame with network access disabled by policy.
 
 ## Scope
 
-Sasmita v1 covers core chat, the agent runtime, and visual answers on macOS. MCP, the Data Analyst Mode with spreadsheet and PDF parsing, long-form generation, Windows and Linux builds, auto-update, and Developer ID notarization are planned for later releases. Packaged-app checks for WKWebView isolation and memory targets are recorded in [`docs/benchmarks/`](docs/benchmarks/).
+Sasmita v1 covers core chat, the agent runtime, and visual answers on macOS. MCP, the Data Analyst Mode with spreadsheet and PDF parsing, long-form generation, Windows and Linux builds, auto-update, and Developer ID notarization are planned for later releases. App-home path resolution and the credential backends are platform-ready; packaged Windows/Linux builds, MyGo/WebView/tray checks and release gates stay open (issue #14). Packaged-app checks for WKWebView isolation and memory targets are recorded in [`docs/benchmarks/`](docs/benchmarks/).
 
 ## License
 

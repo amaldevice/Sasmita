@@ -228,7 +228,7 @@ flowchart LR
     CORE --> WORKER[Execution Broker]
     WORKER --> SAFE[Restricted Workspace Tools]
     WORKER --> ISO[Optional Isolated Worker]
-    CORE --> OS[macOS Services<br/>Keychain, dialogs, notifications]
+    CORE --> OS[OS Services<br/>credential store, dialogs, notifications]
 ```
 
 ### Trust boundaries
@@ -981,7 +981,7 @@ Persist the initial UI spec and meaningful state transitions. Do not persist eve
 
 MCP Apps are treated as third-party UI, even when the associated tool is enabled. Render them in a separate sandboxed frame/view with a narrow message bridge. The host retains control over display mode, origin, navigation, network policy, and available capabilities.
 
-- No access to the host DOM, Sasmita application state, cookies, Keychain, or unrestricted filesystem.
+- No access to the host DOM, Sasmita application state, cookies, the OS credential store, or unrestricted filesystem.
 - No direct access to MyGo IPC or privileged native APIs.
 - Deny network access by default; allow only declared and user-approved destinations where the protocol and host implementation support enforcement.
 - Validate message origin, source window, message schema, and resource identity. Reject unknown message types.
@@ -1237,7 +1237,7 @@ MCP tool schemas are data from a server, not proof that the action is safe. Vali
 
 ### 15.6 Secret handling
 
-Implement `SecretStore` as a port. On macOS use Keychain; use the OS credential store equivalent on other platforms. The UI can request storing or deleting a credential but cannot read arbitrary secret values after storage. Provider adapters receive secrets only at the point of making a request. Logs, events, crash reports, and exported configurations must be scrubbed.
+Implement `SecretStore` (`secrets.Store`) as a port. Backends: macOS Keychain, Windows Credential Manager, and Linux libsecret (`secret-tool`). The UI can request storing or deleting a credential but cannot read arbitrary secret values after storage. Provider adapters receive secrets only at the point of making a request. Logs, events, crash reports, and exported configurations must be scrubbed.
 
 ### 15.7 Generative UI and embedded view security
 
@@ -1314,7 +1314,7 @@ Visual tokens, typography, components, motion, and the anti-slop rules live in `
 
 ### 17.3 Onboarding and accessibility
 
-- First run: (1) welcome, (2) auto-detect a running local model or "Use an API" (OpenAI-compatible or Anthropic-compatible base URL + key stored in Keychain, then Test connection), (3) first chat with 3–4 visual-first example prompts.
+- First run: (1) welcome, (2) auto-detect a running local model or "Use an API" (OpenAI-compatible or Anthropic-compatible base URL + key stored in the OS credential store, then Test connection), (3) first chat with 3–4 visual-first example prompts.
 - Bilingual UI (Indonesian and English), numbers formatted by locale. Approval and error text in plain language with explicit affected files. Dark theme by default, light available. Reduced motion jumps animations to their final state.
 
 The UI must keep these distinctions visible: streaming vs final; proposed vs executed tool call; estimated vs provider-reported usage; local vs remote operation; file artifact vs inline answer; UI block vs sandboxed artifact; local visual interaction vs backend action; waiting for approval vs stalled.
@@ -1641,7 +1641,7 @@ security:
 
 providers:
   failover_mode: ask-or-explicit-policy
-  credentials_storage: os-keychain
+  credentials_storage: os-credential-store
 
 artifacts:
   immutable_versions: true
