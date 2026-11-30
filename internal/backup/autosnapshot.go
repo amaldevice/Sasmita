@@ -40,14 +40,14 @@ func (s *Service) OpenWithAutoSnapshot() (*sql.DB, error) {
 		return nil, err
 	}
 	if pending {
-		dest := filepath.Join(filepath.Dir(s.Paths.DB), AutoDirName,
+		dest := filepath.Join(s.autoBackupsDir(),
 			AutoPrefix+s.now().UTC().Format("20060102T150405.000000000")+AutoSuffix)
 		if _, err := s.Snapshot(db, dest); err != nil {
 			_ = db.Close()
 			s.live = nil
 			return nil, fmt.Errorf("automatic backup failed; migrations were not applied: %w", err)
 		}
-		if err := pruneAutomaticSnapshots(filepath.Dir(s.Paths.DB)); err != nil {
+		if err := pruneAutomaticSnapshots(s.autoBackupsDir()); err != nil {
 			_ = db.Close()
 			s.live = nil
 			return nil, err
@@ -61,11 +61,19 @@ func (s *Service) OpenWithAutoSnapshot() (*sql.DB, error) {
 	return db, nil
 }
 
+// autoBackupsDir is the startup snapshot directory. The default keeps the
+// historical layout; an explicit path lets the shell pass its resolved layout.
+func (s *Service) autoBackupsDir() string {
+	if s.Paths.AutomaticBackups != "" {
+		return s.Paths.AutomaticBackups
+	}
+	return filepath.Join(filepath.Dir(s.Paths.DB), AutoDirName)
+}
+
 // pruneAutomaticSnapshots keeps the newest AutoKeep archives by name (the
 // timestamp prefix sorts chronologically). Nothing else in the directory is
 // touched, so user backups and session history are never deleted here.
-func pruneAutomaticSnapshots(dir string) error {
-	autoDir := filepath.Join(dir, AutoDirName)
+func pruneAutomaticSnapshots(autoDir string) error {
 	entries, err := os.ReadDir(autoDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

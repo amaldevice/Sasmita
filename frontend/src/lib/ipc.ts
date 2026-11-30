@@ -213,6 +213,7 @@ export class MyGoIPC implements IPC {
       messages: detail.messages.map((m) => ({
         ...m,
         role: m.role as Role,
+        media: m.media?.map((item) => ({ ...item, kind: item.kind as Attachment['kind'] })),
         blocks: (m.blocks ?? []).map(parseUIBlock).filter((block): block is UIBlock => block !== null),
       })),
     };

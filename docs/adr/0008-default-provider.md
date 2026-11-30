@@ -2,6 +2,10 @@
 
 #63 membuka keputusan default provider untuk pengguna tanpa kunci. Kami memutuskan tidak menyertakan provider, akun, atau kunci bersama: pengguna memakai kunci sendiri untuk endpoint OpenAI-compatible atau Anthropic-compatible, atau memilih server lokal yang terdeteksi saat first run. Probe singkat di loopback menawarkan Ollama dan llama.cpp; LM Studio dipakai sebagai profil OpenAI-compatible tanpa kunci. Kunci masuk macOS Keychain, SQLite hanya menyimpan reference. Tanpa profil, run tidak dimulai dan pesan mengarahkan ke onboarding atau Settings.
 
+## Catatan pembaruan
+
+ADR ini ditulis untuk macOS dan menyebut "kunci masuk macOS Keychain". Implementasi saat ini memakai port `secrets.Store` dengan backend per-OS (Keychain, Windows Credential Manager, libsecret); keputusan tanpa provider bawaan dan aturan `secretRef`/`apiKeyEnv` tidak berubah. Lihat [configuration.md](../configuration.md).
+
 ## Considered Options
 
 - Provider bawaan dengan kunci aplikasi bersama: praktis, tapi kuota, ToS, biaya, dan egress melekat pada akun bersama; ditolak untuk distribusi OSS.

@@ -4,16 +4,63 @@ import { bind, type Channel } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AddMCPServerRequestDTO {
+  name: string;
+  transport?: string;
+  url?: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  headers: Record<string, string>;
+  startupTimeoutMs: number;
+  callTimeoutMs: number;
+  idleTimeoutMs: number;
+  concurrency: number;
+  permissionProfile: string;
+}
+
 export interface AddProviderProfileRequestDTO {
   kind: string;
   displayName: string;
   baseUrl: string;
   apiKey: string;
+  auth: string;
+  headers: Record<string, string>;
+}
+
+/**
+ * AttachmentDTO is the typed result of the attach command. Images carry an
+ * opaque ID and a preview URL; documents carry their path for the tool flow.
+ * Raw bytes and full-size base64 never cross this boundary.
+ */
+export interface AttachmentDTO {
+  id: string;
+  kind: string;
+  mime: string;
+  name: string;
+  size: number;
+  width?: number;
+  height?: number;
+  /** DurationSeconds is set for video (ticket #72) and audio attachments. */
+  durationSeconds?: number;
+  previewUrl?: string;
+  path?: string;
+}
+
+/** BackupResultDTO reports the written archive and the data it contains. */
+export interface BackupResultDTO {
+  path: string;
+  bytes: number;
+  schemaVersion: number;
+  counts: Counts;
 }
 
 export interface CapabilitiesDTO {
   tools: string;
+  /** images */
   vision: string;
+  audioInput: string;
+  videoInput: string;
   contextWindow: number | null;
 }
 
@@ -39,6 +86,12 @@ export interface ConnectionResultDTO {
   message: string;
 }
 
+export interface ContinueSectionRequestDTO {
+  taskId: string;
+  sectionId: string;
+  instruction?: string;
+}
+
 export interface ConversationDTO {
   id: string;
   projectId: string;
@@ -53,9 +106,41 @@ export interface ConversationDetailDTO {
   messages: MessageDTO[];
 }
 
+/**
+ * ConversationExportDTO reports where an export was written. The Markdown is
+ * not returned over IPC: it lives in the chosen folder next to its media and
+ * artifact files. Paths are plain strings, never file handles.
+ */
+export interface ConversationExportDTO {
+  conversationId: string;
+  path: string;
+  markdownPath: string;
+  mediaCount: number;
+  artifactCount: number;
+}
+
 export interface ConversationPageDTO {
   items: ConversationDTO[];
   nextCursor: string;
+}
+
+/** Counts is recorded in the manifest and rechecked against the restored DB. */
+export interface Counts {
+  conversations: number;
+  approvals: number;
+  artifacts: number;
+  media: number;
+}
+
+/**
+ * DataUsageDTO is the space shown by Settings › Data. Bytes are plain integers;
+ * the renderer decides how to format them for the selected locale.
+ */
+export interface DataUsageDTO {
+  historyBytes: number;
+  artifactsBytes: number;
+  mediaBytes: number;
+  totalBytes: number;
 }
 
 /**
@@ -73,11 +158,76 @@ export interface ExamplePrompt {
   visualHint: string;
 }
 
+export interface GenerationTaskDTO {
+  id: string;
+  conversationId: string;
+  title: string;
+  modelRef: string;
+  providerId?: string;
+  status: string;
+  outline: OutlineItemDTO[];
+  outlineApproved: boolean;
+  sections: ReportSectionDTO[];
+  budgetTokens: number;
+  usedTokens: number;
+  continuitySummary?: string;
+  references?: string[];
+  artifactIds?: string[];
+  currentRunId?: string;
+}
+
 export interface LocalEndpoint {
   kind: string;
   name: string;
   baseUrl: string;
   apiBaseUrl: string;
+}
+
+/**
+ * MCP DTOs deliberately omit secret_ref: the UI never needs the Keychain
+ * reference, only the names of env vars and headers it should fill in.
+ */
+export interface MCPServerDTO {
+  id: string;
+  name: string;
+  transport: string;
+  command: string;
+  url?: string;
+  args: string[];
+  envNames: string[];
+  headerNames: string[];
+  enabled: boolean;
+  startupTimeoutMs: number;
+  callTimeoutMs: number;
+  idleTimeoutMs: number;
+  concurrency: number;
+  permissionProfile: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MCPServerViewDTO {
+  server: MCPServerDTO;
+  status: string;
+  lastTest?: MCPTestResultDTO;
+  tools: MCPToolDTO[];
+  error?: string;
+}
+
+export interface MCPTestResultDTO {
+  ok: boolean;
+  message: string;
+  tools: MCPToolDTO[];
+  testedAt: string;
+}
+
+export interface MCPToolDTO {
+  serverId: string;
+  name: string;
+  description: string;
+  inputSchema: unknown;
+  schemaHash: string;
+  discoveredAt: string;
 }
 
 export interface MessageDTO {
@@ -86,14 +236,70 @@ export interface MessageDTO {
   role: string;
   text: string;
   blocks?: unknown[];
+  /**
+   * Media holds image preview descriptors derived from canonical image parts.
+   * It never contains image bytes.
+   */
+  media?: AttachmentDTO[];
   createdAt: string;
   runId?: string;
   usage?: UsageDTO;
 }
 
+/**
+ * ModeDTO is the IPC projection of a Mode. A model is not part of a Mode: it
+ * is selected per run through StartRunRequestDTO.ModelRef. BuiltIn marks the
+ * read-only catalog entries; user Modes are editable in Settings.
+ */
+export interface ModeDTO {
+  id: string;
+  name: string;
+  instructions: string;
+  toolsetIds: string[];
+  skillIds: string[];
+  workspace: string;
+  permissionProfile: string;
+  contextPolicy: string;
+  available: boolean;
+  phase: number;
+  builtIn: boolean;
+}
+
+/**
+ * ModeInputDTO carries only user-editable fields. Tool IDs are references to
+ * built-in or MCP tools; schemas and descriptions never cross this boundary.
+ */
+export interface ModeInputDTO {
+  name: string;
+  instructions: string;
+  toolIds: string[];
+  skillIds: string[];
+  workspace: string;
+  permissionProfile: string;
+  contextPolicy: string;
+}
+
 export interface ModelInfoDTO {
   id: string;
   capabilities: CapabilitiesDTO;
+  limitedSupport: boolean;
+}
+
+export interface OutlineItemDTO {
+  id: string;
+  title: string;
+  requirements?: string;
+}
+
+/**
+ * PasteMediaRequestDTO is the bounded byte payload for a pasted or dropped
+ * image. Data is base64 so it crosses the JSON IPC bridge safely; the raw
+ * bytes are written to a temp file and imported through the picker's path.
+ */
+export interface PasteMediaRequestDTO {
+  conversationId: string;
+  name: string;
+  data: string;
 }
 
 /**
@@ -111,14 +317,57 @@ export interface ProjectDTO {
 /**
  * ProviderProfileDTO deliberately has no credential or secret-reference field:
  * neither may ever cross IPC (TAD §15.6).
+ * Auth and Headers are request shape, not credentials: validation refuses any
+ * credential header, so they may be shown and edited in Settings.
  */
 export interface ProviderProfileDTO {
   id: string;
   kind: string;
   displayName: string;
   baseUrl: string;
+  auth: string;
+  headers: Record<string, string>;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ReportExportDTO {
+  artifactId: string;
+  ref: string;
+  uri: string;
+  version: number;
+  sha256?: string;
+}
+
+export interface ReportSectionDTO {
+  id: string;
+  taskId: string;
+  outlineId: string;
+  position: number;
+  title: string;
+  requirements: string;
+  state: string;
+  content: string;
+  artifactId?: string;
+  version: number;
+}
+
+/** RestoreResultDTO reports the archive that became the live data directory. */
+export interface RestoreResultDTO {
+  path: string;
+  schemaVersion: number;
+  counts: Counts;
+}
+
+/**
+ * Editing and export inputs for #87. Every field is an opaque ID or plain
+ * text; no provider bytes or file paths cross the desktop boundary.
+ */
+export interface RewriteSelectionRequestDTO {
+  taskId: string;
+  sectionId: string;
+  old: string;
+  new: string;
 }
 
 /**
@@ -160,6 +409,17 @@ export interface SearchResultDTO {
   snippet: string;
 }
 
+export interface StartGenerationRequestDTO {
+  conversationId: string;
+  title: string;
+  prompt?: string;
+  outline?: OutlineItemDTO[];
+  budgetTokens: number;
+  modelRef?: string;
+  modeId?: string;
+  providerId?: string;
+}
+
 export interface StartRunRequestDTO {
   conversationId: string;
   text: string;
@@ -167,6 +427,19 @@ export interface StartRunRequestDTO {
   modeId: string;
   providerId?: string;
   attachments?: string[];
+  mediaIds?: string[];
+}
+
+export interface SwitchEstimateDTO {
+  estimatedTokens: number;
+  warn: boolean;
+  estimated: boolean;
+}
+
+export interface SwitchEstimateRequestDTO {
+  conversationId: string;
+  modelRef: string;
+  modeId: string;
 }
 
 /**
@@ -179,12 +452,15 @@ export interface UIDataDTO {
   truncated: boolean;
 }
 
+/** UpdateProviderProfileRequestDTO: a nil Auth or Headers keeps the stored value. */
 export interface UpdateProviderProfileRequestDTO {
   id: string;
   kind: string;
   displayName: string;
   baseUrl: string;
   apiKey: string;
+  auth: string | null;
+  headers: Record<string, string>;
 }
 
 /**
@@ -235,21 +511,53 @@ export interface UsageRowDTO {
 // ---- Services ----
 
 export const shellService = {
+  addMCPServer: bind<[AddMCPServerRequestDTO], MCPServerViewDTO>("shellService.AddMCPServer", (req: AddMCPServerRequestDTO) => [req]),
   /**
    * Connection commands. Keys are accepted here only to be handed to the keychain
    * through the application service; they never appear in a response DTO.
    */
   addProviderProfile: bind<[AddProviderProfileRequestDTO], ProviderProfileDTO>("shellService.AddProviderProfile", (req: AddProviderProfileRequestDTO) => [req]),
+  approveOutline: bind<[string, Channel<RunEvent>], string>("shellService.ApproveOutline", (taskID: string, events: Channel<RunEvent>) => [taskID, events]),
+  approveSection: bind<[string, string], ReportSectionDTO>("shellService.ApproveSection", (taskID: string, sectionID: string) => [taskID, sectionID]),
+  /**
+   * AttachMedia takes clipboard/drop bytes from the renderer and routes them
+   * through the same app-owned media import as the native picker.
+   */
+  attachMedia: bind<[PasteMediaRequestDTO], AttachmentDTO[]>("shellService.AttachMedia", (req: PasteMediaRequestDTO) => [req]),
+  /**
+   * BackupData asks for a destination, then writes one self-contained archive.
+   * An empty path means the dialog was cancelled, not a failed backup.
+   */
+  backupData: bind<[], BackupResultDTO>("shellService.BackupData", () => []),
+  cancelGeneration: bind<[string], void>("shellService.CancelGeneration", (taskID: string) => [taskID]),
   cancelRun: bind<[string], void>("shellService.CancelRun", (runID: string) => [runID]),
   /**
    * CompactConversation is the user-requested compaction command; canonical
    * history is never rewritten (GLOSSARY "compaction").
    */
   compactConversation: bind<[string], CompactionDTO>("shellService.CompactConversation", (conversationID: string) => [conversationID]),
+  continueSection: bind<[ContinueSectionRequestDTO], ReportSectionDTO>("shellService.ContinueSection", (req: ContinueSectionRequestDTO) => [req]),
   createConversation: bind<[string, string, string], ConversationDTO>("shellService.CreateConversation", (projectID: string, title: string, modeID: string) => [projectID, title, modeID]),
+  createUserMode: bind<[ModeInputDTO], ModeDTO>("shellService.CreateUserMode", (req: ModeInputDTO) => [req]),
+  deleteConversation: bind<[string], void>("shellService.DeleteConversation", (conversationID: string) => [conversationID]),
   deleteProviderProfile: bind<[string], void>("shellService.DeleteProviderProfile", (id: string) => [id]),
+  deleteUserMode: bind<[string], void>("shellService.DeleteUserMode", (id: string) => [id]),
   detectLocalEndpoints: bind<[], LocalEndpoint[]>("shellService.DetectLocalEndpoints", () => []),
+  disableMCPServer: bind<[string], void>("shellService.DisableMCPServer", (id: string) => [id]),
+  duplicateUserMode: bind<[string], ModeDTO>("shellService.DuplicateUserMode", (id: string) => [id]),
+  enableMCPServer: bind<[string], void>("shellService.EnableMCPServer", (id: string) => [id]),
+  estimateSwitch: bind<[SwitchEstimateRequestDTO], SwitchEstimateDTO>("shellService.EstimateSwitch", (req: SwitchEstimateRequestDTO) => [req]),
+  /**
+   * ExportConversation asks for a destination folder, then writes the Markdown,
+   * media and artifact files through the desktop binding. A cancelled picker
+   * returns an empty result so the renderer can stay silent; no file is written.
+   */
+  exportConversation: bind<[string], ConversationExportDTO>("shellService.ExportConversation", (conversationID: string) => [conversationID]),
+  exportReport: bind<[string], ReportExportDTO>("shellService.ExportReport", (taskID: string) => [taskID]),
   getConversation: bind<[string], ConversationDetailDTO>("shellService.GetConversation", (conversationID: string) => [conversationID]),
+  /** GetDataUsage reports the bytes held by canonical history, artifacts and media. */
+  getDataUsage: bind<[], DataUsageDTO>("shellService.GetDataUsage", () => []),
+  getGenerationTask: bind<[string], GenerationTaskDTO>("shellService.GetGenerationTask", (taskID: string) => [taskID]),
   getRunSnapshot: bind<[string], RunSnapshotDTO>("shellService.GetRunSnapshot", (runID: string) => [runID]),
   /**
    * UI blocks fetch large datasets through this bounded, read-only API instead
@@ -264,7 +572,20 @@ export const shellService = {
    * prompts are static data from internal/onboarding.
    */
   listExamplePrompts: bind<[], ExamplePrompt[]>("shellService.ListExamplePrompts", () => []),
+  listGenerationTasks: bind<[string], GenerationTaskDTO[]>("shellService.ListGenerationTasks", (conversationID: string) => [conversationID]),
+  /**
+   * MCP settings commands. Values are forwarded to the manager once and become
+   * Keychain entries there; no secret is ever returned to the renderer.
+   */
+  listMCPServers: bind<[], MCPServerViewDTO[]>("shellService.ListMCPServers", () => []),
   listModels: bind<[string], ModelInfoDTO[]>("shellService.ListModels", (profileID: string) => [profileID]),
+  /**
+   * Mode commands. Every call crosses desktop.Bindings; the shell owns no Mode
+   * state of its own (ADR-001, ticket #83). ListModes and EstimateSwitch are
+   * declared here as well as in the interface so the generated TypeScript client
+   * and the local bindings resolve the same MyGo methods.
+   */
+  listModes: bind<[], ModeDTO[]>("shellService.ListModes", () => []),
   listProjects: bind<[], ProjectDTO[]>("shellService.ListProjects", () => []),
   listProviderProfiles: bind<[], ProviderProfileDTO[]>("shellService.ListProviderProfiles", () => []),
   listRecentConversations: bind<[string, number], ConversationPageDTO>("shellService.ListRecentConversations", (cursor: string, limit: number) => [cursor, limit]),
@@ -277,23 +598,42 @@ export const shellService = {
    */
   notifyApproval: bind<[string, string], void>("shellService.NotifyApproval", (title: string, body: string) => [title, body]),
   openArtifactWindow: bind<[string], void>("shellService.OpenArtifactWindow", (uri: string) => [uri]),
+  pauseGeneration: bind<[string], void>("shellService.PauseGeneration", (taskID: string) => [taskID]),
   /**
-   * PickAttachments opens the native file picker and returns absolute paths.
-   * The browser never sees file handles; tools receive only these explicit roots.
+   * PickAttachments opens the native picker and imports picked files into the
+   * media store. Only typed descriptors (IDs, names, preview URLs) cross IPC;
+   * image bytes stay in the app-owned store.
    */
-  pickAttachments: bind<[], string[]>("shellService.PickAttachments", () => []),
+  pickAttachments: bind<[string], AttachmentDTO[]>("shellService.PickAttachments", (conversationID: string) => [conversationID]),
+  regenerateSection: bind<[string, string], ReportSectionDTO>("shellService.RegenerateSection", (taskID: string, sectionID: string) => [taskID, sectionID]),
+  removeMCPServer: bind<[string], void>("shellService.RemoveMCPServer", (id: string) => [id]),
   renameConversation: bind<[string, string], ConversationDTO>("shellService.RenameConversation", (conversationID: string, title: string) => [conversationID, title]),
   /**
    * ReportLiveArtifacts is a one-way frontend → Go binding. It never returns a
    * value to the sandboxed artifact; only the trusted renderer can call it.
    */
   reportLiveArtifacts: bind<[string[]], void>("shellService.ReportLiveArtifacts", (ids: string[]) => [ids]),
+  /**
+   * RestoreData asks for an archive and restores it. A successful swap replaces
+   * every service built in setup, so the service graph is rebuilt here; the
+   * renderer reloads its own view of canonical history afterwards.
+   */
+  restoreData: bind<[], RestoreResultDTO>("shellService.RestoreData", () => []),
+  resumeGeneration: bind<[string, Channel<RunEvent>], string>("shellService.ResumeGeneration", (taskID: string, events: Channel<RunEvent>) => [taskID, events]),
   /** ResumeRun continues an interrupted run as a new attempt tied to the original. */
   resumeRun: bind<[string, Channel<RunEvent>], string>("shellService.ResumeRun", (runID: string, events: Channel<RunEvent>) => [runID, events]),
+  rewriteSelection: bind<[RewriteSelectionRequestDTO], ReportSectionDTO>("shellService.RewriteSelection", (req: RewriteSelectionRequestDTO) => [req]),
   saveUIState: bind<[string, string, unknown], void>("shellService.SaveUIState", (runID: string, blockID: string, patch: unknown) => [runID, blockID, patch]),
   searchConversations: bind<[string, number], SearchResultDTO[]>("shellService.SearchConversations", (query: string, limit: number) => [query, limit]),
+  /**
+   * StartGeneration only creates and plans a task; no run exists until the user
+   * approves the outline, so there is nothing to stream yet.
+   */
+  startGeneration: bind<[StartGenerationRequestDTO], string>("shellService.StartGeneration", (req: StartGenerationRequestDTO) => [req]),
   /** StartRun streams RunEvents through a typed MyGo channel. */
   startRun: bind<[StartRunRequestDTO, Channel<RunEvent>], string>("shellService.StartRun", (req: StartRunRequestDTO, events: Channel<RunEvent>) => [req, events]),
   testConnection: bind<[string], ConnectionResultDTO>("shellService.TestConnection", (profileID: string) => [profileID]),
+  testMCPServer: bind<[string], MCPTestResultDTO>("shellService.TestMCPServer", (id: string) => [id]),
   updateProviderProfile: bind<[UpdateProviderProfileRequestDTO], ProviderProfileDTO>("shellService.UpdateProviderProfile", (req: UpdateProviderProfileRequestDTO) => [req]),
+  updateUserMode: bind<[string, ModeInputDTO], ModeDTO>("shellService.UpdateUserMode", (id: string, req: ModeInputDTO) => [id, req]),
 } as const;

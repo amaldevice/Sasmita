@@ -10,6 +10,7 @@ Current state of Sasmita against [TAD v0.3](../SASMITA_TAD_v0.3.0.md), as of `v0
 | Close the first public beta | Beta gates |
 | Run or evaluate a spike | Gate evidence |
 | Settle product scope | Open decisions |
+| Move or share app state across platforms | App home and cross-platform state |
 
 ## Phase 4 — integration and computation
 
@@ -134,6 +135,12 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 - **Requirement:** the MyGo spike must prove tray and menu alongside IPC, window lifecycle, file dialogs, permissions, and packaging (TAD §4; user stories 66–67 in #63).
 - **Current (#85):** the shell installs App, Edit, View, Window and Help menus with standard roles/accelerators, plus a tray item reusing `shell/mygo/resources/icon.png`. New chat and Open window route through `internal/desktop` bindings and the shell's window seam; the tray badge counts waiting approvals via `ListPendingApprovals`, refreshing when an approval notification arrives and when the window is shown or focused. `shell/mygo/menu_test.go` exercises the labels, roles, accelerators, routed actions and badge wiring without native UI. A `sasmita:native-new-chat` DOM event lets the renderer select the chat the shell created; packaged-app menu-bar placement still needs a manual check.
 - **Done when:** tray and menu actions are wired through `internal/desktop` and exercised by the shell seam.
+
+### App home and cross-platform state (part of [#63](https://github.com/amaldevice/Sasmita/issues/63))
+
+- **Requirement:** one canonical app home per user — `~/.sasmita` on macOS and Linux, `%USERPROFILE%\.sasmita` on Windows — holding `config.json`, `sasmita.db`, `artifacts/`, `media/`, `automatic-backups/` and the `.migrated-v1` marker. `SASMITA_HOME` overrides the home and must be absolute; the older `SASMITA_DB_PATH` and `SASMITA_CONFIG` overrides keep working and config precedence is unchanged. Secrets go through the `secrets.Store` port to macOS Keychain, Windows Credential Manager and Linux libsecret (`secret-tool`); raw secrets never enter config, SQLite or logs.
+- **Current:** path resolution and the credential backends are platform-ready. On first run an existing `os.UserConfigDir()/Sasmita` directory is copied into the new home after a backup snapshot is written; the legacy directory is kept for rollback and `.migrated-v1` makes the copy one-time. A failed backup stops startup. Packaged Windows and Linux builds, MyGo/WebView/tray checks and auto-update/notarization remain open (issue #14).
+- **Done when:** path-resolution tests create the documented layout on each platform and `SASMITA_HOME` overrides it, an existing v1 install migrates once with a verified backup and an intact rollback copy, and packaged Windows/Linux smoke checks pass before either platform is called released.
 
 ## Gate evidence
 

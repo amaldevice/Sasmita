@@ -22,6 +22,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/model/adapters"
 	"github.com/amaldevice/sasmita/internal/model/adapters/openai"
+	"github.com/amaldevice/sasmita/internal/paths"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/secrets"
 	"github.com/egoist/mygo"
@@ -226,23 +227,22 @@ func defaultProvider(baseURL string) model.ModelProvider {
 }
 
 func setup(shell *shellService) error {
-	dbPath := os.Getenv("SASMITA_DB_PATH")
-	if dbPath == "" {
-		dir, err := os.UserConfigDir()
-		if err != nil {
-			return err
-		}
-		dbPath = filepath.Join(dir, "Sasmita", "sasmita.db")
-	}
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+	// One layout drives every data path, including the one-time migration from
+	// the legacy user config directory (internal/paths).
+	layout, err := paths.Ensure()
+	if err != nil {
 		return err
 	}
-	// One service owns the live handle and all three data paths; backup and
+	if err := os.MkdirAll(filepath.Dir(layout.DB), 0o700); err != nil {
+		return err
+	}
+	// One service owns the live handle and all data paths; backup and
 	// restore use it so a swap never leaves stale handles behind (#77).
 	data := backup.NewService(backup.Paths{
-		DB:        dbPath,
-		Artifacts: filepath.Join(filepath.Dir(dbPath), "artifacts"),
-		Media:     filepath.Join(filepath.Dir(dbPath), "media"),
+		DB:               layout.DB,
+		Artifacts:        layout.Artifacts,
+		Media:            layout.Media,
+		AutomaticBackups: layout.AutomaticBackups,
 	})
 	// If this build has pending migrations, protect the current data first.
 	// A failed snapshot stops startup before any migration (#78).
@@ -258,7 +258,7 @@ func setup(shell *shellService) error {
 	mcpManager := mcp.NewManager(mcp.ManagerConfig{Store: store, Secrets: keyStore})
 	// Tier 2 artifacts: payloads live next to the DB; metadata is mirrored into
 	// it. The read-only scheme handler must be registered before any window.
-	artifactStore := artifacts.NewStore(filepath.Join(filepath.Dir(dbPath), "artifacts"))
+	artifactStore := artifacts.NewStore(layout.Artifacts)
 	artifactStore.DB = db
 	artifactService := &artifacts.Service{Store: artifactStore}
 	if err := mygo.Protocol.Handle(artifacts.Scheme, artifacts.NewHandler(artifactStore)); err != nil {
@@ -266,7 +266,7 @@ func setup(shell *shellService) error {
 	}
 	// Imported media lives beside the artifacts, addressed by content hash.
 	// The media:// route is read-only and serves previews by ID.
-	mediaStore := media.NewStore(filepath.Join(filepath.Dir(dbPath), "media"), store)
+	mediaStore := media.NewStore(layout.Media, store)
 	mediaService := media.NewService(mediaStore)
 	if err := mygo.Protocol.Handle(media.Scheme, media.NewHandler(mediaStore)); err != nil {
 		return err
@@ -298,10 +298,9 @@ func setup(shell *shellService) error {
 	if _, err := app.RecoverStaleRuns(context.Background()); err != nil {
 		return err
 	}
-	configPath := configfile.ResolvePath(filepath.Dir(dbPath))
-	file, err := configfile.Load(configPath)
+	file, err := configfile.Load(layout.Config)
 	if err != nil {
-		log.Printf("config %s: %v", configPath, err)
+		log.Printf("config %s: %v", layout.Config, err)
 		file = nil
 	}
 	var configuredModels map[string][]model.ModelInfo
