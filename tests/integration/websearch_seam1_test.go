@@ -183,3 +183,28 @@ func TestSeam1WebSearchTestConnection(t *testing.T) {
 		t.Fatalf("test result = %+v, err %v", result, err)
 	}
 }
+
+// A SearXNG base URL change must revoke websearch grants by changing the
+// chain identity used by the approval coordinator.
+func TestSeam1ChainHashTracksBaseURL(t *testing.T) {
+	ctx := context.Background()
+	store, service, _ := webSearchFixture(t)
+	if err := service.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := service.ChainHash()
+	row, err := store.GetWebSearchProvider(ctx, "searxng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.BaseURL = "http://127.0.0.1:9999"
+	if err := store.UpdateWebSearchProvider(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after := service.ChainHash(); after == before {
+		t.Fatal("chain hash did not change with SearXNG base URL")
+	}
+}

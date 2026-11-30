@@ -67,7 +67,7 @@ type ApprovalCoordinator struct {
 	mu      sync.Mutex
 	waiters map[string]chan ApprovalResult
 	// conversationAllow remembers "Allow for this conversation" for web search.
-	conversationAllow map[string]bool
+	conversationAllow map[string]string
 	// webSearchChainHash invalidates project grants when the chain changes.
 	webSearchChainHash func() string
 	now                func() time.Time
@@ -80,7 +80,7 @@ func NewApprovalCoordinator(store ApprovalStore, engine *policy.Engine) *Approva
 	}
 	return &ApprovalCoordinator{
 		store: store, engine: engine, waiters: make(map[string]chan ApprovalResult),
-		conversationAllow: make(map[string]bool), now: time.Now, newID: randomApprovalID,
+		conversationAllow: make(map[string]string), now: time.Now, newID: randomApprovalID,
 	}
 }
 
@@ -99,8 +99,9 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	argsHash := policy.HashArguments(req.Arguments)
 	snapshot := c.engine.Snapshot()
 	if req.ToolID == "websearch" {
+		scope := c.conversationScope(snapshot.Hash)
 		c.mu.Lock()
-		allowed := c.conversationAllow[req.ConversationID]
+		allowed := scope != "" && c.conversationAllow[req.ConversationID] == scope
 		c.mu.Unlock()
 		if allowed {
 			return ApprovalResult{Allowed: true}, nil
@@ -135,6 +136,12 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	if err == nil {
 		switch existing.Status {
 		case domain.ApprovalResolved:
+			if existing.Decision == domain.ApprovalAllowConversation {
+				// The allowance was process-local and is gone after a restart.
+				// Do not deny the resumed call silently: ask on a fresh card.
+				_ = c.store.SupersedeApproval(ctx, existing.ID)
+				break
+			}
 			return decisionResult(existing.Decision, existing.ID, decision.Reason), nil
 		case domain.ApprovalPending:
 			return c.wait(ctx, existing, decision.Reason)
@@ -203,7 +210,7 @@ func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision 
 	}
 	if decision == domain.ApprovalAllowConversation && a.ToolID == "websearch" && a.ConversationID != "" {
 		c.mu.Lock()
-		c.conversationAllow[a.ConversationID] = true
+		c.conversationAllow[a.ConversationID] = c.conversationScope(a.PolicyHash)
 		c.mu.Unlock()
 	}
 	now := c.now()
@@ -290,6 +297,17 @@ func resourceOf(toolID string, args json.RawMessage) string {
 	default:
 		return toolID
 	}
+}
+
+// conversationScope ties a process-local conversation allowance to the policy
+// snapshot and provider chain that created it. A redeploy or chain change
+// invalidates the allowance instead of silently carrying it forward.
+func (c *ApprovalCoordinator) conversationScope(policyHash string) string {
+	scope := policyHash
+	if c.webSearchChainHash != nil {
+		scope += "|" + c.webSearchChainHash()
+	}
+	return scope
 }
 
 func (c *ApprovalCoordinator) webSearchGrantHash(resource string) string {
