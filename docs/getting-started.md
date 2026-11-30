@@ -48,17 +48,15 @@ See [Using Sasmita](using-sasmita.md) for the rest of the interface.
 
 ## Where your data is
 
-| Platform | Location |
-|---|---|
-| macOS | `~/Library/Application Support/Sasmita/` |
-| Windows / Linux | Planned for a later release |
+Sasmita keeps all app state in one home directory: `~/.sasmita/` (`%USERPROFILE%\.sasmita\` on Windows; path resolution is platform-ready, but packaged Windows/Linux builds are still planned). Set `SASMITA_HOME` to an absolute path to move it; the older `SASMITA_DB_PATH` and `SASMITA_CONFIG` overrides still work.
 
-- `sasmita.db` — SQLite: conversations, runs, approvals, artifacts, and usage. Back up this file along with `artifacts/`.
+- `sasmita.db` — SQLite: conversations, runs, approvals, artifacts, and usage. Back up this file along with `artifacts/` and `media/`.
 - `artifacts/` — saved sandboxed artifacts and their versions.
+- `media/` — imported images, audio, and video bytes.
+- `automatic-backups/` — snapshots written before a migration; the last three are kept.
 - `config.json` — optional provider/model seed file; see [Configuration](configuration.md).
-- API keys are stored in the macOS Keychain. Only opaque references live in SQLite.
-
-Set `SASMITA_DB_PATH` to move the database, or point `SASMITA_CONFIG` at a config file elsewhere.
+- `.migrated-v1` — marker for the one-time copy from the old `~/Library/Application Support/Sasmita` directory; that directory is kept for rollback, and a failed backup stops startup.
+- API keys live in the OS credential store — macOS Keychain, Windows Credential Manager, or Linux libsecret (`secret-tool`). Only opaque references live in SQLite.
 
 ## Next
 
