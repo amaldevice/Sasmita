@@ -80,3 +80,12 @@ func (s *Service) MarkArtifactFroze(ctx context.Context, id string) error {
 	}
 	return svc.MarkFroze(ctx, id)
 }
+
+// RecoverArtifact is the explicit user "Run" after a watchdog freeze.
+func (s *Service) RecoverArtifact(ctx context.Context, id string) error {
+	svc, err := s.artifactService()
+	if err != nil {
+		return err
+	}
+	return svc.Recover(ctx, id)
+}

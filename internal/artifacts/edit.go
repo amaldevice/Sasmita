@@ -124,18 +124,11 @@ func (s *Service) Edit(ctx context.Context, id string, edits []Edit) (out Artifa
 		}
 		source = strings.Replace(source, edit.Old, edit.New, 1)
 	}
-	if err := s.checkData(a.Manifest); err != nil {
-		return Artifact{}, err
+	if checkErr := s.checkData(a.Manifest); checkErr != nil {
+		return Artifact{}, checkErr
 	}
-	compiled, mime, err := Compile(source, a.SourceKind)
-	if err != nil {
-		return Artifact{}, reject(err)
-	}
-	v := newVersion(len(a.Versions)+1, source, compiled, mime, a.SourceKind)
-	if err := store.AppendVersion(id, v); err != nil {
-		return Artifact{}, err
-	}
-	return store.Load(id)
+	out, err = s.applyRevision(store, id, a, source, a.SourceKind, a.Manifest, a.Status, number)
+	return out, err
 }
 
 // Rewrite replaces the whole source with a new immutable version.
@@ -145,28 +138,38 @@ func (s *Service) Rewrite(ctx context.Context, id string, in RewriteInput) (out 
 	if err != nil {
 		return Artifact{}, err
 	}
-	defer s.recordAttempt(store, id, len(a.Versions)+1, &out, &err)
+	number := len(a.Versions) + 1
+	defer s.recordAttempt(store, id, number, &out, &err)
 	manifest := in.Manifest
 	if len(manifest.DataRefs) == 0 {
 		manifest = a.Manifest
 	}
-	if err := s.checkData(manifest); err != nil {
-		return Artifact{}, err
+	if checkErr := s.checkData(manifest); checkErr != nil {
+		return Artifact{}, checkErr
 	}
 	kind := in.SourceKind
 	if kind == "" {
 		kind = a.SourceKind
 	}
-	compiled, mime, err := Compile(in.Source, kind)
+	// The status is deliberately unchanged: a model revision never undoes the
+	// watchdog's freeze (see Recover for the explicit user-driven edge).
+	out, err = s.applyRevision(store, id, a, in.Source, kind, manifest, a.Status, number)
+	return out, err
+}
+
+// applyRevision is the one path Edit and Rewrite share: compile the new source,
+// append its immutable version and persist metadata through the status guard.
+func (s *Service) applyRevision(store *Store, id string, a Artifact, source string, kind SourceKind, manifest Manifest, status Status, number int) (Artifact, error) {
+	compiled, mime, err := Compile(source, kind)
 	if err != nil {
 		return Artifact{}, reject(err)
 	}
 	next := a
 	next.Manifest = manifest
 	next.SourceKind = kind
-	next.Status = StatusOK
-	v := newVersion(len(a.Versions)+1, in.Source, compiled, mime, kind)
-	if err := store.AppendVersion(id, v); err != nil {
+	next.Status = status
+	v := newVersion(number, source, compiled, mime, kind)
+	if err := store.AppendVersionWithArtifact(id, &next, v); err != nil {
 		return Artifact{}, err
 	}
 	return store.Load(id)
@@ -199,6 +202,12 @@ func (s *Service) Open(ctx context.Context, id string) (Artifact, error) {
 // version and never auto-runs the artifact.
 func (s *Service) MarkFroze(ctx context.Context, id string) error {
 	return s.store().SetStatus(id, StatusFrozeView)
+}
+
+// Recover is the explicit, user-authorized edge out of froze_view. It never
+// rewrites a version; the newest immutable version simply becomes runnable.
+func (s *Service) Recover(ctx context.Context, id string) error {
+	return s.store().SetStatus(id, StatusOK)
 }
 
 func (s *Service) checkData(m Manifest) error {
