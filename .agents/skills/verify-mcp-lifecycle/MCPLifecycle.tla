@@ -41,7 +41,7 @@ TestStart ==
   /\ testInFlight = 0
   /\ testInFlight' = 1
   /\ testGen' = gen
-  /\ UNCHANGED <<enabled, state, gen, hasError, hasSession,
+  /\ UNCHANGED <<enabled, state, gen, hasError, hasSession, closed,
                  waitingCalls, inFlight, executedWhileDisabled>>
 
 \* A fresh success clears the recorded error; a stale one is discarded.
@@ -53,7 +53,7 @@ TestOK ==
   /\ testInFlight' = 0
   /\ hasError' = FALSE
   /\ state' = state
-  /\ UNCHANGED <<enabled, gen, hasSession, waitingCalls, inFlight,
+  /\ UNCHANGED <<enabled, gen, hasSession, closed, waitingCalls, inFlight,
                  executedWhileDisabled, testGen>>
 
 \* A fresh failure on an enabled server records the error. If Disable/Enable/
@@ -67,7 +67,7 @@ TestFail ==
           /\ state' = state
      ELSE /\ hasError' = hasError
           /\ state' = state
-  /\ UNCHANGED <<enabled, gen, hasSession, waitingCalls, inFlight,
+  /\ UNCHANGED <<enabled, gen, hasSession, closed, waitingCalls, inFlight,
                  executedWhileDisabled, testGen>>
 
 \* Enable persists the flag, clears the error and invalidates in-flight work.
@@ -78,7 +78,7 @@ Enable ==
   /\ state' = "enabled"
   /\ hasError' = FALSE
   /\ gen' = Bump(gen)
-  /\ UNCHANGED <<hasSession, waitingCalls, inFlight,
+  /\ UNCHANGED <<hasSession, closed, waitingCalls, inFlight,
                  executedWhileDisabled, testInFlight, testGen>>
 
 \* Disable persists the flag, clears the error, fails queued calls and closes
@@ -93,7 +93,7 @@ Disable ==
   /\ waitingCalls' = 0
   /\ inFlight' = 0
   /\ gen' = Bump(gen)
-  /\ UNCHANGED <<executedWhileDisabled, testInFlight, testGen>>
+  /\ UNCHANGED <<closed, executedWhileDisabled, testInFlight, testGen>>
 
 \* Remove is terminal for the server and discards every in-flight outcome.
 Remove ==
@@ -106,7 +106,7 @@ Remove ==
   /\ inFlight' = 0
   /\ gen' = Bump(gen)
   /\ testInFlight' = 0
-  /\ UNCHANGED <<executedWhileDisabled, testGen>>
+  /\ UNCHANGED <<closed, executedWhileDisabled, testGen>>
 
 \* CallTool reserves a semaphore slot under the manager guard, connecting
 \* lazily only from a state that permits execution.
