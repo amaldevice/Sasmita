@@ -17,6 +17,22 @@ const (
 	SectionApproved SectionState = "approved"
 )
 
+// sectionTransitions is the TAD §12 graph. A section is drafted once after
+// being queued, committed once, then approved or revised; pausing, cancelling,
+// failing or recovering returns an in-flight draft to queued. A revision keeps
+// the section "done" because the new text has not been approved yet.
+var sectionTransitions = map[SectionState]map[SectionState]bool{
+	SectionQueued:   {SectionDrafting: true},
+	SectionDrafting: {SectionQueued: true, SectionDone: true},
+	SectionDone:     {SectionDone: true, SectionApproved: true},
+	SectionApproved: {SectionApproved: true, SectionDone: true},
+}
+
+// CanTransitionTo reports whether to is an allowed successor of s.
+func (s SectionState) CanTransitionTo(to SectionState) bool {
+	return sectionTransitions[s][to]
+}
+
 // GenerationStatus is the task-level lifecycle. It is independent of the run
 // statuses in status.go: a paused task has no active run, and a recovered run
 // pauses its task rather than resuming automatically.
@@ -30,6 +46,30 @@ const (
 	GenerationCancelled       GenerationStatus = "cancelled"
 	GenerationFailed          GenerationStatus = "failed"
 )
+
+// generationTransitions is the task-level graph: drafting starts only after
+// outline approval, only a settled task can be resumed, and completed/cancelled
+// are terminal. Awaiting outline has no run to pause and cannot complete.
+var generationTransitions = map[GenerationStatus]map[GenerationStatus]bool{
+	GenerationAwaitingOutline: {GenerationDrafting: true, GenerationCancelled: true},
+	GenerationDrafting: {
+		GenerationPaused: true, GenerationCompleted: true,
+		GenerationCancelled: true, GenerationFailed: true,
+	},
+	GenerationPaused: {
+		GenerationDrafting: true, GenerationCompleted: true,
+		GenerationCancelled: true,
+	},
+	GenerationFailed: {
+		GenerationDrafting: true, GenerationCompleted: true,
+		GenerationCancelled: true,
+	},
+}
+
+// CanTransitionTo reports whether to is an allowed successor of s.
+func (s GenerationStatus) CanTransitionTo(to GenerationStatus) bool {
+	return generationTransitions[s][to]
+}
 
 // OutlineItem is one approved entry in the report plan. Requirements are the
 // local acceptance criteria used when that section is drafted.
