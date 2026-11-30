@@ -43,6 +43,9 @@ func TestWebSearchToolContract(t *testing.T) {
 	if payload.Query != "latest rules" || payload.Provider != "tavily" || len(payload.Results) != 2 {
 		t.Fatalf("payload = %+v", payload)
 	}
+	if payload.Provenance != UntrustedWebDataProvenance {
+		t.Fatalf("provenance = %q, want untrusted_web_data", payload.Provenance)
+	}
 	if fake.gotQuery.NumResults != 5 || fake.gotQuery.Recency != "week" {
 		t.Fatalf("query = %+v", fake.gotQuery)
 	}

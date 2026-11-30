@@ -134,12 +134,17 @@ func parseWebSearchArgs(args json.RawMessage) (webSearchArgs, error) {
 	return in, nil
 }
 
+// UntrustedWebDataProvenance marks a tool result as external data. The context
+// builder turns this into an explicit label in active context.
+const UntrustedWebDataProvenance = "untrusted_web_data"
+
 type webSearchOutput struct {
-	Query     string             `json:"query"`
-	Provider  string             `json:"provider,omitempty"`
-	Results   []websearch.Result `json:"results"`
-	Truncated bool               `json:"truncated"`
-	Error     *webSearchError    `json:"error,omitempty"`
+	Query      string             `json:"query"`
+	Provenance string             `json:"provenance,omitempty"`
+	Provider   string             `json:"provider,omitempty"`
+	Results    []websearch.Result `json:"results"`
+	Truncated  bool               `json:"truncated"`
+	Error      *webSearchError    `json:"error,omitempty"`
 }
 
 type webSearchError struct {
@@ -185,7 +190,7 @@ func (w webSearchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 			Error: &webSearchError{Kind: kind, Message: message},
 		})
 	}
-	out := webSearchOutput{Query: in.Query, Provider: provider, Results: results}
+	out := webSearchOutput{Query: in.Query, Provider: provider, Results: results, Provenance: UntrustedWebDataProvenance}
 	return marshalWebSearch(out)
 }
 
