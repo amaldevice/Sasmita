@@ -72,6 +72,12 @@ func (s *shellService) OpenArtifactWindow(_ context.Context, uri string) error {
 	return nil
 }
 
+// RecoverArtifact is the renderer's explicit "Run" for a frozen artifact. The
+// watchdog only marks and reloads; it never calls this binding.
+func (s *shellService) RecoverArtifact(ctx context.Context, id string) error {
+	return s.bindings.RecoverArtifact(ctx, id)
+}
+
 func startWatchdog(ctx context.Context, page *mygo.Page, app *appsvc.Service, live *liveReporter) {
 	detector := watchdog.New(
 		pageProbe{page: page, timeout: watchdog.DefaultTimeout},

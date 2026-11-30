@@ -228,6 +228,9 @@ type Bindings interface {
 	ResolveApproval(ctx context.Context, approvalID, decision, arguments string) error
 	GetUIData(ctx context.Context, ref string, limit int) (UIDataDTO, error)
 	SaveUIState(ctx context.Context, runID, blockID string, patch json.RawMessage) error
+	// RecoverArtifact is the explicit user Run after a watchdog freeze. The
+	// watchdog never calls it: froze_view stays sticky until this command.
+	RecoverArtifact(ctx context.Context, id string) error
 	AddProviderProfile(ctx context.Context, req AddProviderProfileRequestDTO) (ProviderProfileDTO, error)
 	ListProviderProfiles(ctx context.Context) ([]ProviderProfileDTO, error)
 	UpdateProviderProfile(ctx context.Context, req UpdateProviderProfileRequestDTO) (ProviderProfileDTO, error)
@@ -530,6 +533,12 @@ func (s *Service) GetUIData(_ context.Context, ref string, limit int) (UIDataDTO
 
 func (s *Service) SaveUIState(ctx context.Context, runID, blockID string, patch json.RawMessage) error {
 	return s.svc.SaveUIState(ctx, runID, blockID, patch)
+}
+
+// RecoverArtifact delegates the user-driven edge out of froze_view to the
+// application service; no version bytes are rewritten on this path.
+func (s *Service) RecoverArtifact(ctx context.Context, id string) error {
+	return s.svc.RecoverArtifact(ctx, id)
 }
 
 // GetUsageReport exposes the Diagnostics aggregation; the hit-rate warning is
