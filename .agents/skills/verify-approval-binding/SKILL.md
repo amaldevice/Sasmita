@@ -31,7 +31,9 @@ Read **every** result with the `/statechart` skill by name. It turns each invari
 
 - `NoStaleAuthority` — a call runs only for arguments and a policy snapshot that were actually approved or granted.
 - `ResolvedWasShown` — a recorded decision binds only to a pair that was shown on a card.
-- `GrantMatchesDecision` — an `always` grant is never wider than the decision that created it.
+- `GrantMatchesDecision` — an `always` grant is never wider than the decision that created it, and stays valid only for the provider chain that created it.
+- `ConversationAllowWasShown` — a websearch conversation allowance can only come from a decision on a card the user saw.
+- `ConversationExecNeedsAllow` — a call cannot run under a conversation allowance after that allowance was cleared by a restart.
 - `NoDeadlock` — there is always a next step (a restart is always possible).
 
 A pass means these four rules hold for every interleaving of the bounded model. It is not a proof about the whole app.
@@ -51,10 +53,12 @@ If a step in the path cannot happen in the code, the model is wrong: fix the mod
 
 ## Bounds and assumptions
 
-- Two argument sets (`a1`, `a2`) and two policy snapshots (`v1`, `v2`). Hashes are modeled as injective tags, which is faithful over this finite domain; SHA-256 collisions are out of scope.
-- Two decisions: `allow_once` and `always`. `deny` is left out of the default config to keep the chart small; add it to `ApprovalBinding.cfg` when checking grant creation on a denial.
-- History sets (`shown`, `resolved`, `grants`, `executed`) are bounded to one pair each by `StateBound`. TLC still checks invariants past that bound.
-- Modeled as indivisible code steps: card creation, supersede, resolve, execute, request change, policy change, restart. Not modeled: Go channel wake-ups, filesystem/symlink races, real SQLite locking, and the frontend approval card.
+- Two argument sets (`a1`, `a2`) and two policy snapshots (`v1`, `v2`). Hashes are modeled as injective tags, which is faithful over this finite domain; SHA-256 collisions are out of scope. An argument tag stands for the whole tool call, including its tool id and resource; the separate `Tools` constant exists only to gate the websearch conversation allowance.
+- Three decisions: `allow_once`, `allow_conversation` (websearch only) and `always`. `deny` is left out of the default config to keep the chart small.
+- The provider chain is a second invalidation dimension: a chain change revokes a websearch grant without a policy deployment.
+- `allow_conversation` is process-local and conversation-keyed, so it bypasses the exact-argument and policy checks for later websearch calls in the same process. This is modelled as an explicit authority class, not as a pair-bound decision. A restart clears it; the evidence that a call ran under it lives in canonical history and persists.
+- History sets (`shown`, `resolved`, `grants`, `executed`, `convExec`, `convExecHistory`) are bounded to one pair each by `StateBound`. TLC still checks invariants past that bound.
+- Modeled as indivisible code steps: card creation, supersede, resolve, execute, conversation-allow use, request change, tool change, policy change, chain change, restart. Not modeled: Go channel wake-ups, filesystem/symlink races, real SQLite locking, and the frontend approval card.
 
 ## Evidence that this check can fail
 
@@ -70,14 +74,25 @@ Each break was applied to the model only, run, and then dropped. The committed m
 
 ## Coverage record
 
-Confirmed against commit `bca7919` (the merge of PR #91 into `main`):
+Confirmed against commit `7f0bf59` (the merge of PR #118 into `main`):
 
 - `internal/runtime/approvals.go` — `ApprovalCoordinator.Authorize`, `Resolve`, `wait`, `resourceOf`, `ApprovalStore`.
 - `internal/policy/policy.go` — `Engine.Evaluate`, `Engine.Snapshot`, `HashArguments`.
 - `internal/domain/approval.go` — `Approval`, `PolicyGrant`, status and decision constants.
 - `internal/persistence/migrations/010_init.sql` — approvals/grants/checkpoints tables and the unique binding index.
 - `internal/agent/approval.go` — checkpoint key construction (the stable ID used across a retry).
+- `internal/domain/approval.go` — the `allow_conversation` decision added by the web search hardening work.
+- `internal/runtime/approvals.go` — the process-local conversation allowance and chain-bound grant hash.
+- `internal/appsvc/websearch.go` — chain identity used for grant invalidation.
 
 To re-check after a covered file changes, run the command above, confirm the model still describes each changed step, then move `bca7919` forward to the new commit **only** after that confirmation.
 
 When a change adds a new path to a guarded state (for example a new tool-set gate or a new grant source), extend the model before moving the sync commit. Point at `/maintain-formal-verification-skill` for the upkeep loop after changes that skipped this skill.
+
+## Product gaps found during upkeep (fixed in PR #120)
+
+The upkeep pass reported these from source. The verification skill did not change product code; the fixes landed in the product PR:
+
+- A persisted `allow_conversation` decision used to map to **Denied** on resume. It now supersedes the old card and opens a fresh one, as intended for a process-local allowance.
+- A websearch conversation allowance used to be keyed only by conversation and checked before policy evaluation. It is now scoped to the policy snapshot and provider chain that created it, so a redeploy or chain change revokes it. A changed argument remains covered by "Allow for this conversation" by design.
+- The chain hash used for grant invalidation omitted the configured SearXNG `baseUrl`. It now includes it, so changing that URL revokes existing websearch grants.

@@ -9,7 +9,8 @@ export const state = (v) => {
         ? "stale card"
         : "card resolved";
   const ran = v.executed.length > 0 ? " - approved call ran" : "";
-  return `${card}${ran}`;
+  const conv = v.convAllow ? " - conversation allowance on" : "";
+  return `${card}${conv}${ran}`;
 };
 
 export const step = (action) => {
@@ -18,9 +19,12 @@ export const step = (action) => {
     case "Supersede": return "the stale card is set aside";
     case "ResolveCard": return "the user decides on the card";
     case "Execute": return "the approved call runs";
+    case "UseConversationAllow": return "a later web search uses the conversation allowance";
     case "SetArgs": return "the request changes";
+    case "SetTool": return "the tool changes";
     case "BumpPolicy": return "policy is redeployed";
-    case "Restart": return null; // waiters clear; nothing the operator sees changes
+    case "BumpChain": return "the search provider chain changes";
+    case "Restart": return "the app restarts and the conversation allowance is dropped";
     default: return action;
   }
 };
