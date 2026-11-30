@@ -118,6 +118,12 @@ Phase 4 also lists approval/resume and Keychain. Both shipped in v1 and sit outs
 
 ## Cross-cutting gaps
 
+### Web search hardening and observability (#115, #116, #117)
+
+- **Requirement:** Search results are untrusted data, never instructions (TAD §11.6, §15). The static system prefix stays byte-identical so prompt caching holds (ADR-0001), and every web search call is observable in Diagnostics without persisting query text.
+- **Current:** [#116](https://github.com/amaldevice/Sasmita/issues/116) adds an explicit provenance marker to the tool result and a closed, labelled data block in the derived active context; canonical history is unchanged. [#117](https://github.com/amaldevice/Sasmita/issues/117) appends one `websearch_usage` row per call with provider, Egress from the configured base URL, result count, and a typed outcome, then aggregates by provider and day in both locales. Estimated and measured figures are labelled.
+- **Done when:** an injected excerpt produces neither a tool call nor an approval and never enters the static instruction; an Approval bound to a query is stale when the query changes; a tool-registry seam drives success, quota, and budget calls through to the Diagnostics report with no query text in storage.
+
 ### Conversation deletion (#76, part of #63)
 
 - **Requirement:** an explicit user action deletes one conversation with its messages, runs, approvals, checkpoints, artifacts and media; shared content-addressed media survives while another conversation still references it, and Sasmita never deletes history on its own (user stories 43–44 in [#63](https://github.com/amaldevice/Sasmita/issues/63)).

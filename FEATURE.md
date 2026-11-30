@@ -23,11 +23,11 @@ This is the inventory of Sasmita's current early-preview build. It describes shi
 
 ## Agent tools and approvals
 
-- Built-in tools: calculator, project/attachment file reader, bounded search over conversations and files, artifact writer, and artifact create/edit/rewrite.
+- Built-in tools: calculator, project/attachment file reader, bounded search over conversations and files, artifact writer, artifact create/edit/rewrite, and `websearch` with a configurable provider chain of own-key and opt-in keyless providers.
 - Discovery meta-tools: `find_tools` ranks enabled tools from a local index under a size cap; `call_tool` validates the real tool's schema before execution; `load_skill` returns skill content as a tool result.
 - Each tool carries a risk level, timeout, output cap, and egress label; file roots come from the conversation's project and attachments.
 - One-line activity summary above each answer expands into a timeline of steps, distinguishing proposed from executed tool calls.
-- Approvals offer Allow once, Always allow in this project, and Deny. A decision is bound to the exact arguments and policy snapshot, and is revalidated at resolve time and on resume after restart.
+- Approvals offer Allow once, Always allow in this project, and Deny. A decision is bound to the exact arguments and policy snapshot, and is revalidated at resolve time and on resume after restart. Web search adds "Allow for this conversation" and treats results as untrusted data, never instructions.
 - Cancellation stops a streaming run; an interrupted run offers a Continue action.
 
 ## Visual answers
@@ -43,7 +43,7 @@ This is the inventory of Sasmita's current early-preview build. It describes shi
 
 - Requests are built append-only with deterministic JSON and a stable session key so provider prompt caching keeps hitting.
 - Automatic compaction near the context budget plus a manual control in Settings; canonical history is preserved and recent turns stay verbatim.
-- Per-answer usage popover shows input/output tokens, cache-hit rate, and estimated cost. An optional setting keeps the usage line visible. Diagnostics aggregates usage per model and per day and flags cache-rate drops.
+- Per-answer usage popover shows input/output tokens, cache-hit rate, and estimated cost. An optional setting keeps the usage line visible. Diagnostics aggregates usage per model and per day, flags cache-rate drops, and shows web search calls and degraded outcomes by provider and by day.
 - SQLite with WAL and versioned migrations stores conversations, runs, approvals, artifacts, and usage. History, artifacts, and settings remain on the device; `SASMITA_DB_PATH` relocates the database.
 
 ## Platform and accessibility
@@ -54,6 +54,6 @@ This is the inventory of Sasmita's current early-preview build. It describes shi
 
 ## Verification status
 
-- Covered by automated checks: Go unit and seam-1 integration tests, 51 Playwright seam-2 tests, `svelte-check`, frontend build, and an arm64 cross-compile in CI.
+- Covered by automated checks: Go unit and seam-1 integration tests, 95 Playwright seam-2 tests, `svelte-check`, frontend build, and an arm64 cross-compile in CI.
 - Still manual on the packaged app: WKWebView enforcement of the artifact CSP and bridge isolation, real freeze detection and reload recovery, per-iframe memory, idle/chat RSS, and startup time. Evidence and remaining checks are in `docs/benchmarks/`.
 - Not in this build: MCP servers, Data Analyst Mode with spreadsheet/PDF parsing, long-form generation, Windows/Linux, auto-update, and Developer ID notarization.

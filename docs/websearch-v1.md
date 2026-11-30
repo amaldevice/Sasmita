@@ -224,3 +224,8 @@ Keputusan visual ini berasal dari [Prototype: source chip dan sitasi di jawaban]
 
 - Tidak ada pertanyaan desain terbuka untuk v1; detail visual sitasi hanya refinement #105.
 - [Pecah spec jadi ticket implementasi ready-for-agent](https://github.com/amaldevice/Sasmita/issues/103) bisa dibuat tanpa mengulang diskusi keputusan di atas.
+
+
+## Lanjutan
+
+Hardening dan observability sudah disjointkan di [Spec: Web search hardening & observability](https://github.com/amaldevice/Sasmita/issues/115): hasil web search dibungkus sebagai blok data tidak tepercaya di active context, dan setiap panggilan dicatat ke Diagnostics tanpa menyimpan teks query.
