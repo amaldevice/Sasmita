@@ -1,5 +1,5 @@
 import { bind, isMyGo } from 'mygo-runtime';
-import recordedUsage from '../fixtures/diagnostics-usage.json';
+import recordedUsage from '../fixtures/diagnostics-usage.json' with { type: 'json' };
 import type { Locale } from './i18n.svelte';
 import type { RunEvent } from './types';
 
