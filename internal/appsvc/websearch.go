@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
@@ -29,6 +30,11 @@ type WebSearchService struct {
 	mu              sync.RWMutex
 	chain           *websearch.Chain
 	hash            string
+	// identities holds the chain-identity fingerprint per provider id. A
+	// refresh only preserves failure health when that fingerprint is unchanged.
+	identities map[string]string
+	// now overrides the clock of chains built by Refresh (deterministic tests).
+	now func() time.Time
 }
 
 func NewWebSearchService(store *repositories.Store, keyStore secrets.Store) *WebSearchService {
@@ -68,8 +74,20 @@ func providerForWebSearchID(id, baseURL string) websearch.Provider {
 	}
 }
 
-// Refresh rebuilds the chain from the current SQLite rows.
+// Refresh rebuilds the chain from the current SQLite rows and preserves
+// provider failure health for unchanged providers.
 func (s *WebSearchService) Refresh(ctx context.Context) error {
+	return s.RefreshWithPolicy(ctx, websearch.HealthPolicyPreserve)
+}
+
+// RefreshWithPolicy rebuilds the chain with an explicit health policy. The
+// chain, its identity fingerprints and the grant-binding hash are swapped
+// together under one lock so approvals always see a consistent generation.
+//
+// ChainHash covers only persisted chain identity (id, enabled, secretRef,
+// baseURL, row order). Resolved key values and in-memory health deliberately
+// do not invalidate conversation allowances or project grants.
+func (s *WebSearchService) RefreshWithPolicy(ctx context.Context, policy websearch.HealthPolicy) error {
 	rows, err := s.store.ListWebSearchProviders(ctx)
 	if err != nil {
 		return err
@@ -77,6 +95,7 @@ func (s *WebSearchService) Refresh(ctx context.Context) error {
 	providers := make([]websearch.Provider, 0, len(rows))
 	keys := make(map[string]string, len(rows))
 	enabled := make(map[string]bool, len(rows))
+	identities := make(map[string]string, len(rows))
 	var digest strings.Builder
 	for _, row := range rows {
 		p := s.newProvider(row.ID, row.BaseURL)
@@ -86,15 +105,53 @@ func (s *WebSearchService) Refresh(ctx context.Context) error {
 		providers = append(providers, p)
 		enabled[row.ID] = row.Enabled
 		keys[row.ID] = s.resolveKey(ctx, row, p)
-		digest.WriteString(row.ID + ":" + boolText(row.Enabled) + ":" + row.SecretRef + ":" + row.BaseURL + ";")
+		identity := row.ID + ":" + boolText(row.Enabled) + ":" + row.SecretRef + ":" + row.BaseURL
+		identities[row.ID] = identity
+		digest.WriteString(identity + ";")
 	}
 	sum := sha256.Sum256([]byte(digest.String()))
 	hash := hex.EncodeToString(sum[:])
-	chain := websearch.New(providers, keys, enabled)
+
 	s.mu.Lock()
-	s.chain, s.hash = chain, hash
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	var prior map[string]websearch.ProviderHealth
+	if s.chain != nil {
+		snapshot := s.chain.HealthSnapshot()
+		prior = make(map[string]websearch.ProviderHealth, len(snapshot))
+		for id, health := range snapshot {
+			if s.identities[id] != "" && s.identities[id] == identities[id] {
+				prior[id] = health
+			}
+		}
+	}
+	chain := websearch.NewWithHealth(providers, keys, enabled, prior, policy)
+	if s.now != nil {
+		chain.SetNow(s.now)
+	}
+	s.chain, s.hash, s.identities = chain, hash, identities
 	return nil
+}
+
+// SetNow overrides the clock for the current and all future chains. It is a
+// deterministic test seam mirroring websearch.Chain.SetNow.
+func (s *WebSearchService) SetNow(now func() time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.now = now
+	if s.chain != nil {
+		s.chain.SetNow(now)
+	}
+}
+
+// ResetSessionHealth clears cooldowns and sticky disables without changing
+// the chain identity or the grant-binding hash.
+func (s *WebSearchService) ResetSessionHealth() {
+	s.mu.RLock()
+	chain := s.chain
+	s.mu.RUnlock()
+	if chain != nil {
+		chain.ResetSessionHealth()
+	}
 }
 
 func boolText(v bool) string {
