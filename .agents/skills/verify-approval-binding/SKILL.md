@@ -89,10 +89,10 @@ To re-check after a covered file changes, run the command above, confirm the mod
 
 When a change adds a new path to a guarded state (for example a new tool-set gate or a new grant source), extend the model before moving the sync commit. Point at `/maintain-formal-verification-skill` for the upkeep loop after changes that skipped this skill.
 
-## Product gaps found during upkeep (not fixed here)
+## Product gaps found during upkeep (fixed in PR #120)
 
-The upkeep pass reported these from source; none were changed in the verification skill:
+The upkeep pass reported these from source. The verification skill did not change product code; the fixes landed in the product PR:
 
-- `decisionResult` maps a persisted `allow_conversation` decision to **Denied** on resume. The intended behaviour is a fresh card after restart, not a denial.
-- A websearch conversation allowance is keyed only by conversation and checked before policy evaluation, so a policy deployment or a changed argument does not revoke it within the process.
-- The chain hash used for grant invalidation is built from provider ids, enabled flags and secret references; it omits the configured SearXNG `baseUrl`, so changing that URL does not revoke an existing grant.
+- A persisted `allow_conversation` decision used to map to **Denied** on resume. It now supersedes the old card and opens a fresh one, as intended for a process-local allowance.
+- A websearch conversation allowance used to be keyed only by conversation and checked before policy evaluation. It is now scoped to the policy snapshot and provider chain that created it, so a redeploy or chain change revokes it. A changed argument remains covered by "Allow for this conversation" by design.
+- The chain hash used for grant invalidation omitted the configured SearXNG `baseUrl`. It now includes it, so changing that URL revokes existing websearch grants.
