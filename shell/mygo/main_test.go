@@ -47,6 +47,7 @@ func TestDefaultProviderWithoutBaseURLFailsClosed(t *testing.T) {
 }
 
 func TestSetupSucceedsWithoutProviderEnv(t *testing.T) {
+	t.Setenv("SASMITA_HOME", t.TempDir())
 	t.Setenv("SASMITA_DB_PATH", t.TempDir()+"/sasmita.db")
 	t.Setenv("SASMITA_OPENAI_BASE_URL", "")
 	var shell shellService
@@ -62,6 +63,7 @@ func TestSetupSucceedsWithoutProviderEnv(t *testing.T) {
 // archive records schema version 0 while the live handle reaches Latest.
 func TestSetupTakesAutomaticSnapshotBeforeMigrating(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("SASMITA_HOME", t.TempDir())
 	t.Setenv("SASMITA_DB_PATH", filepath.Join(dir, "sasmita.db"))
 	t.Setenv("SASMITA_OPENAI_BASE_URL", "")
 	var shell shellService
@@ -94,6 +96,7 @@ func TestSetupStopsWhenAutomaticSnapshotFails(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, backup.AutoDirName), []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("SASMITA_HOME", t.TempDir())
 	t.Setenv("SASMITA_DB_PATH", dbPath)
 	t.Setenv("SASMITA_OPENAI_BASE_URL", "")
 	var shell shellService
