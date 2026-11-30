@@ -18,6 +18,8 @@ import (
 	"github.com/amaldevice/sasmita/internal/mcp"
 	"github.com/amaldevice/sasmita/internal/media"
 	"github.com/amaldevice/sasmita/internal/onboarding"
+	"github.com/amaldevice/sasmita/internal/persistence/repositories"
+	"github.com/amaldevice/sasmita/internal/secrets"
 	"github.com/amaldevice/sasmita/internal/usage"
 )
 
@@ -214,6 +216,10 @@ type Bindings interface {
 	DeleteProviderProfile(ctx context.Context, id string) error
 	ListModels(ctx context.Context, profileID string) ([]ModelInfoDTO, error)
 	TestConnection(ctx context.Context, profileID string) (ConnectionResultDTO, error)
+	ListWebSearchProviders(ctx context.Context) ([]WebSearchProviderDTO, error)
+	UpdateWebSearchProvider(ctx context.Context, id string, req UpdateWebSearchProviderRequestDTO) (WebSearchProviderDTO, error)
+	SetWebSearchEnabled(ctx context.Context, enabled bool) error
+	TestWebSearchProvider(ctx context.Context, id string) (ConnectionResultDTO, error)
 	ListExamplePrompts(ctx context.Context) []ExamplePromptDTO
 	DetectLocalEndpoints(ctx context.Context) ([]LocalEndpointDTO, error)
 	GetUsageReport(ctx context.Context) (UsageReportDTO, error)
@@ -241,13 +247,16 @@ type Bindings interface {
 // Service adapts the application service to the typed bindings. It is shared
 // by every shell implementation.
 type Service struct {
-	svc        *appsvc.Service
-	providers  *appsvc.ProviderService
-	mcp        *mcp.Manager
-	localProbe onboarding.Probe
-	uiDataDir  string
-	media      *media.Service
-	backup     *backup.Service
+	svc              *appsvc.Service
+	providers        *appsvc.ProviderService
+	mcp              *mcp.Manager
+	localProbe       onboarding.Probe
+	uiDataDir        string
+	media            *media.Service
+	backup           *backup.Service
+	webSearch        *appsvc.WebSearchService
+	webSearchStore   *repositories.Store
+	webSearchSecrets secrets.Store
 }
 
 // SetUIDataDir configures the read-only artifact directory used by the bounded

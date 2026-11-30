@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
@@ -117,6 +118,26 @@ func (s *WebSearchService) resolveKey(ctx context.Context, row domain.WebSearchP
 		return os.Getenv(env)
 	}
 	return ""
+}
+
+// Now gives desktop DTOs a stable timestamp source without importing time there.
+func (s *WebSearchService) Now() time.Time { return time.Now() }
+
+// Test runs one small query against a single provider, without touching the
+// live chain or its cooldown state.
+func (s *WebSearchService) Test(ctx context.Context, id string) error {
+	row, err := s.store.GetWebSearchProvider(ctx, id)
+	if err != nil {
+		return err
+	}
+	p := providerForWebSearchID(row.ID, row.BaseURL)
+	if p == nil {
+		return domain.ErrWebSearchProviderNotFound
+	}
+	keys := map[string]string{id: s.resolveKey(ctx, *row, p)}
+	chain := websearch.New([]websearch.Provider{p}, keys, map[string]bool{id: true})
+	_, _, err = chain.Search(ctx, websearch.Query{Text: "sasmita connection test", NumResults: 1})
+	return err
 }
 
 // ChainHash identifies the current chain for approval-grant invalidation.

@@ -104,6 +104,22 @@ func (s *shellService) TestConnection(ctx context.Context, profileID string) (de
 	return s.bindings.TestConnection(ctx, profileID)
 }
 
+func (s *shellService) ListWebSearchProviders(ctx context.Context) ([]desktop.WebSearchProviderDTO, error) {
+	return s.bindings.ListWebSearchProviders(ctx)
+}
+
+func (s *shellService) UpdateWebSearchProvider(ctx context.Context, id string, req desktop.UpdateWebSearchProviderRequestDTO) (desktop.WebSearchProviderDTO, error) {
+	return s.bindings.UpdateWebSearchProvider(ctx, id, req)
+}
+
+func (s *shellService) SetWebSearchEnabled(ctx context.Context, enabled bool) error {
+	return s.bindings.SetWebSearchEnabled(ctx, enabled)
+}
+
+func (s *shellService) TestWebSearchProvider(ctx context.Context, id string) (desktop.ConnectionResultDTO, error) {
+	return s.bindings.TestWebSearchProvider(ctx, id)
+}
+
 // Onboarding commands. Detection uses a short protocol-aware probe; example
 // prompts are static data from internal/onboarding.
 func (s *shellService) ListExamplePrompts(ctx context.Context) []desktop.ExamplePromptDTO {
@@ -348,6 +364,7 @@ func setup(shell *shellService) error {
 	// from this service instead of using the shell's default adapter.
 	app.SetProviderResolver(providerService.AdapterFor)
 	bindings := desktop.NewServiceWithProviders(app, providerService)
+	bindings.SetWebSearch(webSearch, store, keyStore)
 	bindings.SetUIDataDir(artifactsDir)
 	bindings.SetMedia(mediaService)
 	bindings.SetBackup(data)

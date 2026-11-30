@@ -11,6 +11,7 @@
   import CursorField from './lib/CursorField.svelte';
   import DataSettings from './lib/DataSettings.svelte';
   import Connections from './lib/Connections.svelte';
+  import WebSearchSettings from './lib/WebSearchSettings.svelte';
   import Diagnostics from './lib/Diagnostics.svelte';
   import {
     capabilityOf,
@@ -91,6 +92,7 @@
   let activeReport = $derived(generationTasks.length > 0 ? generationTasks[generationTasks.length - 1] : null);
 
   let showConnections = $state(false);
+  let showWebSearch = $state(false);
   let showMCP = $state(false);
   let showModes = $state(false);
   let showData = $state(false);
@@ -1239,6 +1241,15 @@
           >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
         {#if showConnections}<Connections onClose={() => (showConnections = false)} />{/if}
+        <div class="setting-row">
+          <span>{i18n.locale === 'id' ? 'Pencarian web' : 'Web search'}</span>
+          <button
+            class="setting-button"
+            data-testid="open-websearch"
+            onclick={() => (showWebSearch = !showWebSearch)}
+          >{showWebSearch ? i18n.t('close') : i18n.t('manage')}</button>
+        </div>
+        {#if showWebSearch}<WebSearchSettings onClose={() => (showWebSearch = false)} />{/if}
         <div class="setting-row">
           <span>{i18n.t('mcpServers')}</span>
           <button
