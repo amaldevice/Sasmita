@@ -107,7 +107,7 @@
   let format = $derived(shell.format);
   let collapsed = $derived(shell.sidebar.collapsed);
   let panelArtifact = $derived(shell.panel.artifact);
-  let panelState = $derived<'side' | 'fullscreen'>(shell.panel.status === 'fullscreen' ? 'fullscreen' : 'side');
+  let panelState = $derived(shell.panel.status === 'fullscreen' ? 'fullscreen' : 'side');
   let menuOpen = $derived(shell.menu === 'conversation');
   let lightbox = $derived(shell.lightbox);
   let renaming = $derived(shell.conversationEdit.kind === 'renaming');
