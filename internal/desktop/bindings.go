@@ -106,10 +106,27 @@ type UsageDropDTO struct {
 	To   float64 `json:"to"`
 }
 
+type WebSearchUsageRowDTO struct {
+	Key        string `json:"key"`
+	ProviderID string `json:"providerId,omitempty"`
+	Calls      int64  `json:"calls"`
+	Results    int64  `json:"results"`
+	Success    int64  `json:"success"`
+	Quota      int64  `json:"quota"`
+	Cooldown   int64  `json:"cooldown"`
+	Budget     int64  `json:"budget"`
+	Auth       int64  `json:"auth"`
+	Config     int64  `json:"config"`
+	Other      int64  `json:"other"`
+	Measured   bool   `json:"measured"`
+}
+
 type UsageReportDTO struct {
-	Models []UsageRowDTO `json:"models"`
-	Days   []UsageRowDTO `json:"days"`
-	Drop   *UsageDropDTO `json:"drop,omitempty"`
+	Models             []UsageRowDTO          `json:"models"`
+	Days               []UsageRowDTO          `json:"days"`
+	Drop               *UsageDropDTO          `json:"drop,omitempty"`
+	WebSearchProviders []WebSearchUsageRowDTO `json:"webSearchProviders"`
+	WebSearchDays      []WebSearchUsageRowDTO `json:"webSearchDays"`
 }
 
 type ConversationDetailDTO struct {
@@ -523,14 +540,22 @@ func (s *Service) GetUsageReport(ctx context.Context) (UsageReportDTO, error) {
 		return UsageReportDTO{}, err
 	}
 	out := UsageReportDTO{
-		Models: make([]UsageRowDTO, 0, len(report.Models)),
-		Days:   make([]UsageRowDTO, 0, len(report.Days)),
+		Models:             make([]UsageRowDTO, 0, len(report.Models)),
+		Days:               make([]UsageRowDTO, 0, len(report.Days)),
+		WebSearchProviders: make([]WebSearchUsageRowDTO, 0, len(report.WebSearchProviders)),
+		WebSearchDays:      make([]WebSearchUsageRowDTO, 0, len(report.WebSearchDays)),
 	}
 	for _, row := range report.Models {
 		out.Models = append(out.Models, usageRowDTO(row))
 	}
 	for _, row := range report.Days {
 		out.Days = append(out.Days, usageRowDTO(row))
+	}
+	for _, row := range report.WebSearchProviders {
+		out.WebSearchProviders = append(out.WebSearchProviders, webSearchUsageRowDTO(row))
+	}
+	for _, row := range report.WebSearchDays {
+		out.WebSearchDays = append(out.WebSearchDays, webSearchUsageRowDTO(row))
 	}
 	if report.Drop != nil {
 		out.Drop = &UsageDropDTO{Day: report.Drop.Day, From: report.Drop.From, To: report.Drop.To}
@@ -553,6 +578,14 @@ func approvalDTO(a domain.Approval) ApprovalDTO {
 		Message: a.Message, Arguments: string(a.Arguments),
 		ArgsHash: a.ArgsHash, PolicyHash: a.PolicyHash,
 		CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339Nano),
+	}
+}
+
+func webSearchUsageRowDTO(row usage.WebSearchRow) WebSearchUsageRowDTO {
+	return WebSearchUsageRowDTO{
+		Key: row.Key, ProviderID: row.ProviderID, Calls: row.Calls, Results: row.Results,
+		Success: row.Success, Quota: row.Quota, Cooldown: row.Cooldown,
+		Budget: row.Budget, Auth: row.Auth, Config: row.Config, Other: row.Other, Measured: row.Measured,
 	}
 }
 

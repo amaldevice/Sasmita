@@ -11,6 +11,9 @@ test('inline markers open a source panel; model-mentioned URLs stay plain text',
   await expect(page.getByTestId('cite-1')).toBeVisible();
   await expect(page.getByTestId('cite-2')).toBeVisible();
   await expect(page.locator('a[href="https://example.com/model-only"]')).toHaveCount(0);
+  // Instruction-looking text inside a Search result stays data: no tool call
+  // or approval originates from it.
+  await expect(page.getByTestId('tool-step')).toHaveCount(0);
 
   await expect(page.getByTestId('sources-toggle')).toContainText('2 sumber');
   await page.getByTestId('sources-toggle').click();

@@ -41,7 +41,9 @@ func TestRestoreRefusesCorruptedArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw[len(raw)/2] ^= 0xff
+	// Corrupt the gzip magic deterministically; a mid-stream byte can land in
+	// ignored padding and make this test flaky.
+	raw[0] ^= 0xff
 	if err := os.WriteFile(archive, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}

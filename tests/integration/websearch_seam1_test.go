@@ -23,6 +23,7 @@ type fakeSearchProvider struct {
 	results  []websearch.Result
 	err      error
 	calls    *int
+	search   func() ([]websearch.Result, error)
 }
 
 func (p fakeSearchProvider) ID() string     { return p.id }
@@ -30,6 +31,9 @@ func (p fakeSearchProvider) NeedsKey() bool { return p.needsKey }
 func (p fakeSearchProvider) Search(_ context.Context, _ websearch.Query, _ string) ([]websearch.Result, error) {
 	if p.calls != nil {
 		*p.calls++
+	}
+	if p.search != nil {
+		return p.search()
 	}
 	return p.results, p.err
 }

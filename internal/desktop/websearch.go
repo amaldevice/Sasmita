@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -44,18 +43,7 @@ func (s *Service) SetWebSearch(service *appsvc.WebSearchService, store *reposito
 
 func webSearchEnvFor(id string) string { return websearch.EnvFor(id) }
 
-func webSearchEgress(row domain.WebSearchProvider) string {
-	if row.ID == "searxng" {
-		u, err := url.Parse(strings.TrimSpace(row.BaseURL))
-		if err == nil {
-			switch strings.ToLower(u.Hostname()) {
-			case "localhost", "127.0.0.1", "::1":
-				return "local"
-			}
-		}
-	}
-	return "remote"
-}
+func webSearchEgress(row domain.WebSearchProvider) string { return websearch.EgressFor(row.BaseURL) }
 
 func (s *Service) webSearchReady() error {
 	if s.webSearch == nil || s.webSearchStore == nil || s.webSearchSecrets == nil {

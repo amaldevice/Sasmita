@@ -14,5 +14,11 @@ func (s *Service) GetUsageReport(ctx context.Context) (usage.Report, error) {
 	if err != nil {
 		return usage.Report{}, err
 	}
-	return usage.Aggregate(records), nil
+	report := usage.Aggregate(records)
+	webRecords, err := s.store.ListWebSearchUsageRecords(ctx)
+	if err != nil {
+		return usage.Report{}, err
+	}
+	report.WebSearchProviders, report.WebSearchDays = usage.AggregateWebSearch(webRecords)
+	return report, nil
 }

@@ -37,10 +37,27 @@ export interface UsageDrop {
   to: number;
 }
 
+export interface WebSearchUsageRow {
+  key: string;
+  providerId?: string;
+  calls: number;
+  results: number;
+  success: number;
+  quota: number;
+  cooldown: number;
+  budget: number;
+  auth: number;
+  config: number;
+  other: number;
+  measured?: boolean;
+}
+
 export interface UsageReport {
   models: UsageRow[];
   days: UsageRow[];
   drop: UsageDrop | null;
+  webSearchProviders: WebSearchUsageRow[];
+  webSearchDays: WebSearchUsageRow[];
 }
 
 /** Smallest fall between consecutive days worth warning about. */
@@ -258,13 +275,23 @@ function reportFrom(models: Map<string, UsageRow>, days: Map<string, UsageRow>):
       break;
     }
   }
-  return { models: modelRows, days: dayRows, drop };
+  return { models: modelRows, days: dayRows, drop, webSearchProviders: [], webSearchDays: [] };
 }
 
 /** Typed binding to the Go Diagnostics command. */
 export interface UsageIPC {
   getUsageReport(): Promise<UsageReport>;
 }
+
+const webSearchUsageFixture: { providers: WebSearchUsageRow[]; days: WebSearchUsageRow[] } = {
+  providers: [
+    { key: 'tavily', providerId: 'tavily', calls: 12, results: 84, success: 10, quota: 1, cooldown: 1, budget: 0, auth: 0, config: 0, other: 0, measured: true },
+    { key: 'exa-mcp', providerId: 'exa-mcp', calls: 4, results: 21, success: 3, quota: 1, cooldown: 0, budget: 0, auth: 0, config: 0, other: 0, measured: true },
+  ],
+  days: [
+    { key: '2026-11-30', calls: 16, results: 105, success: 13, quota: 2, cooldown: 1, budget: 0, auth: 0, config: 0, other: 0, measured: true },
+  ],
+};
 
 const bindings = {
   getUsageReport: bind<[], UsageReport>('shellService.GetUsageReport', () => []),
@@ -292,7 +319,10 @@ export class FakeUsageIPC implements UsageIPC {
     for (const record of stored()) all.set(`${record.runId}:${record.seq}`, record);
 
     accumulate(all.values(), models, days);
-    return reportFrom(models, days);
+    const report = reportFrom(models, days);
+    report.webSearchProviders = structuredClone(webSearchUsageFixture.providers);
+    report.webSearchDays = structuredClone(webSearchUsageFixture.days);
+    return report;
   }
 }
 

@@ -12,6 +12,23 @@ import (
 	"time"
 )
 
+// UntrustedDataProvenance marks a tool result as external data, never
+// instructions. The context builder turns it into a bounded labelled block.
+const UntrustedDataProvenance = "untrusted_web_data"
+
+// EgressFor classifies a provider endpoint for the usage record. Only loopback
+// HTTP endpoints are local; everything else leaves the Mac.
+func EgressFor(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err == nil && u.Scheme == "http" {
+		switch strings.ToLower(u.Hostname()) {
+		case "localhost", "127.0.0.1", "::1":
+			return "local"
+		}
+	}
+	return "remote"
+}
+
 // SearchTimeout bounds a whole chain search; individual adapters still use an
 // 8s client timeout but never extend the run past this deadline.
 const SearchTimeout = 20 * time.Second

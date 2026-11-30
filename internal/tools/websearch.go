@@ -11,6 +11,7 @@ import (
 
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/modes"
+	"github.com/amaldevice/sasmita/internal/usage"
 	"github.com/amaldevice/sasmita/internal/websearch"
 )
 
@@ -22,9 +23,21 @@ type WebSearchService interface {
 	Search(ctx context.Context, q websearch.Query) (string, []websearch.Result, error)
 }
 
+// WebSearchUsage is one recorded tool call (spec #115). No query text is kept.
+type WebSearchUsage struct {
+	ProviderID string
+	Outcome    string
+	Results    int
+}
+
+type WebSearchUsageRecorder interface {
+	RecordWebSearch(ctx context.Context, runID string, usage WebSearchUsage) error
+}
+
 type webSearchTool struct {
 	svc    WebSearchService
 	budget *webSearchBudget
+	usage  WebSearchUsageRecorder
 }
 
 type webSearchRunBudget struct {
@@ -134,12 +147,17 @@ func parseWebSearchArgs(args json.RawMessage) (webSearchArgs, error) {
 	return in, nil
 }
 
+// UntrustedWebDataProvenance marks a tool result as external data. The context
+// builder turns this into an explicit label in active context.
+const UntrustedWebDataProvenance = websearch.UntrustedDataProvenance
+
 type webSearchOutput struct {
-	Query     string             `json:"query"`
-	Provider  string             `json:"provider,omitempty"`
-	Results   []websearch.Result `json:"results"`
-	Truncated bool               `json:"truncated"`
-	Error     *webSearchError    `json:"error,omitempty"`
+	Query      string             `json:"query"`
+	Provenance string             `json:"provenance,omitempty"`
+	Provider   string             `json:"provider,omitempty"`
+	Results    []websearch.Result `json:"results"`
+	Truncated  bool               `json:"truncated"`
+	Error      *webSearchError    `json:"error,omitempty"`
 }
 
 type webSearchError struct {
@@ -152,19 +170,27 @@ func (w webSearchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	if err != nil {
 		return "", err
 	}
-	if w.budget != nil {
-		var runID, mode string
-		if scope, ok := ScopeFrom(ctx); ok {
-			runID, mode = scope.RunID, scope.Mode
+	var runID, mode string
+	if scope, ok := ScopeFrom(ctx); ok {
+		runID, mode = scope.RunID, scope.Mode
+	}
+	record := func(provider, outcome string, results int) {
+		if w.usage == nil || runID == "" {
+			return
 		}
-		if runID != "" && !w.budget.allow(runID, mode, time.Now()) {
-			return marshalWebSearch(webSearchOutput{
-				Query: in.Query, Results: []websearch.Result{},
-				Error: &webSearchError{Kind: "quota", Message: "web search budget exhausted for this run"},
-			})
-		}
+		_ = w.usage.RecordWebSearch(ctx, runID, WebSearchUsage{
+			ProviderID: provider, Outcome: outcome, Results: results,
+		})
+	}
+	if w.budget != nil && runID != "" && !w.budget.allow(runID, mode, time.Now()) {
+		record("", usage.OutcomeBudget, 0)
+		return marshalWebSearch(webSearchOutput{
+			Query: in.Query, Results: []websearch.Result{},
+			Error: &webSearchError{Kind: "quota", Message: "web search budget exhausted for this run"},
+		})
 	}
 	if w.svc == nil {
+		record("", usage.OutcomeConfig, 0)
 		return marshalWebSearch(webSearchOutput{
 			Query: in.Query, Results: []websearch.Result{},
 			Error: &webSearchError{Kind: "config", Message: "no web search provider configured; check Settings"},
@@ -180,12 +206,25 @@ func (w webSearchTool) Execute(ctx context.Context, args json.RawMessage) (strin
 		if se, ok := err.(*websearch.Error); ok {
 			kind = string(se.Kind)
 		}
+		outcome := usage.OutcomeOther
+		switch kind {
+		case string(websearch.ErrorQuota):
+			outcome = usage.OutcomeQuota
+		case string(websearch.ErrorTransient), string(websearch.ErrorNetwork):
+			outcome = usage.OutcomeCooldown
+		case string(websearch.ErrorAuth):
+			outcome = usage.OutcomeAuth
+		case string(websearch.ErrorConfig):
+			outcome = usage.OutcomeConfig
+		}
+		record(provider, outcome, 0)
 		return marshalWebSearch(webSearchOutput{
 			Query: in.Query, Results: []websearch.Result{},
 			Error: &webSearchError{Kind: kind, Message: message},
 		})
 	}
-	out := webSearchOutput{Query: in.Query, Provider: provider, Results: results}
+	record(provider, usage.OutcomeSuccess, len(results))
+	out := webSearchOutput{Query: in.Query, Provider: provider, Results: results, Provenance: UntrustedWebDataProvenance}
 	return marshalWebSearch(out)
 }
 

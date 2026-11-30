@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { i18n } from './i18n.svelte';
-  import { createUsageIPC, formatCost, formatPercent, type UsageReport } from './usage';
+  import { createUsageIPC, formatCost, formatCount, formatPercent, type UsageReport } from './usage';
 
   let report = $state<UsageReport | null>(null);
   let failed = $state(false);
-
   onMount(() => {
     void createUsageIPC()
       .getUsageReport()
@@ -78,6 +77,46 @@
           <td class="num">{row.outputTokens}</td>
           <td class="num">{formatPercent(row.hitRate, i18n.locale)}</td>
           <td class="num">{formatCost(row.costUsd, i18n.locale)}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+
+  <h3>{i18n.t('webSearchByProvider')}</h3>
+  <table data-testid="diagnostics-websearch-providers">
+    <thead><tr>
+      <th>{i18n.t('provider')}</th><th>{i18n.t('calls')}</th><th>{i18n.t('results')}</th><th>{i18n.t('success')}</th>
+      <th>{i18n.t('quota')}</th><th>{i18n.t('cooldown')}</th><th>{i18n.t('budget')}</th><th>{i18n.t('auth')}</th>
+      <th>{i18n.t('configLabel')}</th><th>{i18n.t('other')}</th>
+    </tr></thead>
+    <tbody>
+      {#each report?.webSearchProviders ?? [] as row (row.key)}
+        <tr data-testid="websearch-usage-row">
+          <td>{row.providerId || row.key} {#if row.measured}<span class="estimate">{i18n.t('measured')}</span>{/if}</td>
+          <td class="num">{formatCount(row.calls, i18n.locale)}</td><td class="num">{formatCount(row.results, i18n.locale)}</td>
+          <td class="num">{formatCount(row.success, i18n.locale)}</td><td class="num">{formatCount(row.quota, i18n.locale)}</td>
+          <td class="num">{formatCount(row.cooldown, i18n.locale)}</td><td class="num">{formatCount(row.budget, i18n.locale)}</td>
+          <td class="num">{formatCount(row.auth, i18n.locale)}</td><td class="num">{formatCount(row.config, i18n.locale)}</td>
+          <td class="num">{formatCount(row.other, i18n.locale)}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+
+  <h3>{i18n.t('webSearchByDay')}</h3>
+  <table data-testid="diagnostics-websearch-days">
+    <thead><tr>
+      <th>{i18n.t('day')}</th><th>{i18n.t('calls')}</th><th>{i18n.t('results')}</th><th>{i18n.t('success')}</th>
+      <th>{i18n.t('quota')}</th><th>{i18n.t('cooldown')}</th><th>{i18n.t('budget')}</th>
+      <th>{i18n.t('auth')}</th><th>{i18n.t('configLabel')}</th>
+    </tr></thead>
+    <tbody>
+      {#each report?.webSearchDays ?? [] as row (row.key)}
+        <tr data-testid="websearch-day-row">
+          <td>{row.key}</td><td class="num">{formatCount(row.calls, i18n.locale)}</td><td class="num">{formatCount(row.results, i18n.locale)}</td>
+          <td class="num">{formatCount(row.success, i18n.locale)}</td><td class="num">{formatCount(row.quota, i18n.locale)}</td>
+          <td class="num">{formatCount(row.cooldown, i18n.locale)}</td><td class="num">{formatCount(row.budget, i18n.locale)}</td>
+          <td class="num">{formatCount(row.auth, i18n.locale)}</td><td class="num">{formatCount(row.config, i18n.locale)}</td>
         </tr>
       {/each}
     </tbody>

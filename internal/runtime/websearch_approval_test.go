@@ -3,6 +3,7 @@ package runtime_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -51,5 +52,26 @@ func TestWebSearchConversationAllowance(t *testing.T) {
 	})
 	if err == nil || result.Allowed {
 		t.Fatalf("different conversation should not inherit allowance: %+v err %v", result, err)
+	}
+}
+
+// Provider content cannot widen an approval: changing the bound query must
+// fail closed even for a web search decision.
+func TestWebSearchApprovalBindsExactQuery(t *testing.T) {
+	ctx := context.Background()
+	engine := policy.New()
+	store := &webSearchApprovalStore{}
+	bound := json.RawMessage(`{"query":"original"}`)
+	if err := store.CreateApproval(ctx, &domain.Approval{
+		ID: "apr-bound", RunID: "run", ConversationID: "conv", ToolID: "websearch",
+		Status: domain.ApprovalPending, Arguments: bound,
+		ArgsHash: policy.HashArguments(bound), PolicyHash: engine.Snapshot().Hash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	coordinator := runtime.NewApprovalCoordinator(store, engine)
+	changed := json.RawMessage(`{"query":"injected by a page"}`)
+	if err := coordinator.Resolve(ctx, "apr-bound", domain.ApprovalAllowConversation, changed); !errors.Is(err, domain.ErrApprovalStale) {
+		t.Fatalf("resolve with changed query = %v, want ErrApprovalStale", err)
 	}
 }
