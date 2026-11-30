@@ -1,6 +1,7 @@
 import type { ArtifactRecord } from './artifacts';
+import type { Modality } from './connections';
 import { DEFAULT_FORMATS, readingMode, type AnswerFormat } from './layouts';
-import type { Attachment, Conversation, Modality, ShellView } from './types';
+import type { Attachment, Conversation, ShellView } from './types';
 
 /**
  * The single explicit reducer for the application shell (#128). View, reading
