@@ -124,10 +124,15 @@ function visualResult(state: ChatRunState, succeeded: boolean): ChatRunState {
 }
 
 function reduceEvent(state: ChatRunState, event: RunEvent): ChatRunState {
+  // The active run's id arrives with its first event. Events from a different
+  // run are stale and must never hijack the id the Stop action cancels.
+  if (state.runId && event.runId && event.runId !== state.runId) return state;
   // Monotonic sequence guard: stale or duplicate events are ignored.
   if (event.seq > 0 && event.seq <= state.seq) return state;
   let next: ChatRunState = {
     ...state,
+    // Only a live chat stream owns the id; report events also reach ChatRun.
+    runId: state.liveStream ? event.runId || state.runId : state.runId,
     seq: event.seq,
     startedAt: state.startedAt || (event.timestamp || state.startedAt),
     lastEventAt: event.timestamp || state.lastEventAt,
@@ -245,7 +250,8 @@ function reduceEvent(state: ChatRunState, event: RunEvent): ChatRunState {
     case 'run.failed':
       return settle(next, 'failed', payload.message ?? 'Run stopped');
     case 'run.cancelled':
-      return settle(next, 'cancelled', payload.message ?? 'Run dibatalkan');
+      // A user stop is not a failure: settle without an error banner.
+      return settle(next, 'cancelled');
     default:
       return next;
   }
@@ -256,7 +262,8 @@ export function reduceRun(state: ChatRunState, action: RunUIAction): ChatRunStat
     case 'setRunId':
       return { ...state, runId: action.runId };
     case 'begin':
-      return { ...state, ...blankFields(), status: 'queued', liveStream: true };
+      // A new send starts with no run id; its first event adopts the new one.
+      return { ...state, ...blankFields(), runId: '', status: 'queued', liveStream: true };
     case 'hydrateApproval':
       return {
         ...state,
