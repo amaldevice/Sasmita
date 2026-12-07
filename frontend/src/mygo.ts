@@ -480,6 +480,8 @@ export interface UsageDTO {
   costUsd: number;
   costEstimated: boolean;
   durationMs: number;
+  ttftMs: number;
+  generationMs: number;
 }
 
 /** UsageDropDTO is the only hit-rate warning the UI is allowed to show. */
