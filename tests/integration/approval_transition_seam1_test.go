@@ -67,3 +67,38 @@ func TestSeam1SupersededApprovalCannotBeResolved(t *testing.T) {
 		t.Fatalf("run left the waiting state without a decision: %+v (err %v)", run, err)
 	}
 }
+
+// A card hydrated after a restart belongs to an interrupted run with no waiter
+// in memory. Resolving it records the decision but must not fabricate a running
+// state or a fresh run.started: the UI continues the run as a new attempt.
+func TestSeam1ResolvingInterruptedApprovalLeavesRunInterrupted(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sasmita.db")
+	svc1, store := newApprovalService(t, path, &twoTurnApprovalProvider{})
+	h1, _, approval := startUntilApproval(t, svc1)
+	originalID := h1.RunID
+
+	svc2, _ := newApprovalServiceOnDB(t, path, &twoTurnApprovalProvider{}, false)
+	if _, err := svc2.RecoverStaleRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc2.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
+		t.Fatalf("ResolveApproval after restart: %v", err)
+	}
+	run, err := store.GetRun(ctx, originalID)
+	if err != nil || run.Status != domain.RunInterrupted {
+		t.Fatalf("run after resolving a hydrated card = %+v (err %v), want interrupted", run, err)
+	}
+	snapshot, err := svc2.GetRunSnapshot(ctx, originalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := snapshot.Events[len(snapshot.Events)-1]
+	if last.Type != domain.EventRunInterrupted {
+		t.Fatalf("last event after resolving a hydrated card = %q, want %q", last.Type, domain.EventRunInterrupted)
+	}
+	stored, err := store.GetApproval(ctx, approval.ID)
+	if err != nil || stored.Decision != domain.ApprovalAllowOnce {
+		t.Fatalf("persisted decision = %+v (err %v)", stored, err)
+	}
+}

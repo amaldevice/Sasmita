@@ -283,7 +283,7 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 // snapshot to observe it.
 func (s *Service) CancelRun(ctx context.Context, runID string) error {
 	if err := s.runtime.Cancel(runID); err == nil {
-		return nil
+		return s.supersedePendingApprovals(ctx, runID)
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
@@ -295,6 +295,36 @@ func (s *Service) CancelRun(ctx context.Context, runID string) error {
 		return domain.ErrTerminalRun
 	}
 	return domain.ErrNotFound
+}
+
+// supersedePendingApprovals retires every card still waiting for a cancelled
+// run. The wait is over and no waiter can answer it, so a pending row would
+// otherwise hydrate a stale approval card after a reload.
+func (s *Service) supersedePendingApprovals(ctx context.Context, runID string) error {
+	run, err := s.store.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	// An approval row is keyed by the run's stable checkpoint ID, which is the
+	// original run for a continued attempt.
+	checkpointID := runID
+	if run.OriginalRunID != "" {
+		checkpointID = run.OriginalRunID
+	}
+	approvals, err := s.store.ListApprovals(ctx, run.ConversationID)
+	if err != nil {
+		return err
+	}
+	for _, a := range approvals {
+		if a.RunID != checkpointID || a.Status != domain.ApprovalPending {
+			continue
+		}
+		if err := s.store.SupersedeApproval(ctx, a.ID); err != nil &&
+			!errors.Is(err, domain.ErrIllegalApprovalTransition) && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 // MarkAwaitingApproval represents a sensitive-tool wait in run state. It does
@@ -500,6 +530,8 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 			}
 		case domain.AgentApprovalRequired:
 			s.emitApprovalRequired(persistCtx, stream, run.ID, sig.Approval)
+		case domain.AgentApprovalResolved:
+			s.resumeFromApproval(persistCtx, stream, run.ID)
 		case domain.AgentToolProposed, domain.AgentToolExecuted, domain.AgentToolArtifact,
 			domain.AgentToolFailed, domain.AgentToolDenied:
 			s.emitToolSignal(persistCtx, stream, run.ID, sig)
@@ -619,6 +651,23 @@ func (s *Service) persistUsage(ctx context.Context, run *domain.Run, u *model.Us
 		return
 	}
 	_ = s.store.AddUsage(ctx, run.ID, toDomainUsage(*u, ttftMS, generationMS))
+}
+
+// resumeFromApproval is the single owner of the awaiting_approval -> running
+// transition and its run.started event. It runs in the run goroutine right
+// after the approval wait ends, so the status change and the resumed tool loop
+// cannot race each other. A run that is not waiting (already running, or
+// interrupted with no waiter) is left untouched.
+func (s *Service) resumeFromApproval(ctx context.Context, stream *eventStream, runID string) {
+	run, err := s.store.GetRun(ctx, runID)
+	if err != nil || run.Status != domain.RunAwaitingApproval {
+		return
+	}
+	if err := s.store.UpdateRunStatus(ctx, runID, domain.RunRunning, nil); err != nil {
+		return
+	}
+	s.emit(ctx, stream, runID, domain.EventRunStarted,
+		domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunRunning)})
 }
 
 // emitApprovalRequired persists the waiting state and streams the inline card.
