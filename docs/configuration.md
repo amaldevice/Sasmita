@@ -137,7 +137,15 @@ Use the same account as `secretRef`. On macOS:
 security add-generic-password -a orvix -s Sasmita -w -U -T ""
 ```
 
-The command prompts for the key. On Windows and Linux the same account lives in Windows Credential Manager and libsecret (`secret-tool`) respectively — those backends are code-complete but their packaged builds are still planned (issue #14). Alternatively, set `apiKeyEnv` and launch the app from a terminal with that environment variable; Sasmita copies the value into the credential store on startup and never writes it to disk.
+The command prompts for the key. The prompt reads through the `getpass` buffer, which silently keeps only the first 128 bytes, so a longer key (an Orvix key is over 500 characters) is stored truncated and every request comes back as a rejected key. For those, pass the command to `security -i` instead, which reads the whole line from stdin:
+
+```sh
+printf 'add-generic-password -a orvix -s Sasmita -T "" -U -w "%s"\n' "$ORVIX_API_KEY" | security -i
+```
+
+Sasmita itself writes credentials this way and reads each one back after writing, so a truncated write fails loudly instead of leaving a profile that answers 401.
+
+On Windows and Linux the same account lives in Windows Credential Manager and libsecret (`secret-tool`) respectively — those backends are code-complete but their packaged builds are still planned (issue #14). Alternatively, set `apiKeyEnv` and launch the app from a terminal with that environment variable; Sasmita copies the value into the credential store on startup and never writes it to disk.
 
 ## How models are resolved
 
