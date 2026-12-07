@@ -53,8 +53,11 @@ type Request struct {
 
 type Result struct {
 	Text   string
-	Blocks []json.RawMessage
-	Usage  *model.Usage
+	// Reasoning is the accumulated display-only reasoning across every turn of
+	// this run. It is never part of the answer or the active context.
+	Reasoning string
+	Blocks    []json.RawMessage
+	Usage     *model.Usage
 }
 
 // CheckpointStore is the app-owned shape of ADK's Get/Set([]byte) store. The

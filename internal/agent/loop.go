@@ -79,6 +79,7 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		provider = l.engine.cfg.Provider
 	}
 	var allText strings.Builder
+	var allReasoning strings.Builder
 	for turn := 0; turn < maxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -92,6 +93,9 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			case model.EventTextDelta:
 				text.WriteString(ev.Text)
 				emit(domain.AgentSignal{Kind: domain.AgentTextDelta, Text: ev.Text})
+			case model.EventReasoningDelta:
+				allReasoning.WriteString(ev.Text)
+				emit(domain.AgentSignal{Kind: domain.AgentReasoningDelta, Text: ev.Text})
 			case model.EventUsage:
 				if ev.Usage != nil {
 					addUsage(&result.Usage, ev.Usage)
@@ -113,16 +117,20 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		allText.WriteString(text.String())
 		if len(calls) == 0 {
 			result.Text = allText.String()
+			result.Reasoning = allReasoning.String()
 			result.Blocks = blocks
 			return result, nil
 		}
 		if turn == maxTurns-1 {
+			result.Reasoning = allReasoning.String()
 			return result, fmt.Errorf("agent exceeded %d tool turns", maxTurns)
 		}
 		if err := l.dispatchCalls(ctx, calls, blocks, emit); err != nil {
+			result.Reasoning = allReasoning.String()
 			return result, err
 		}
 	}
+	result.Reasoning = allReasoning.String()
 	return result, fmt.Errorf("agent exceeded %d tool turns", maxTurns)
 }
 
