@@ -39,7 +39,10 @@ type ApprovalRequest struct {
 type ApprovalResult struct {
 	Allowed bool
 	Denied  bool
-	Reason  string
+	// ApprovalID is set only when this call was answered by a user decision,
+	// not when policy or a grant let it through.
+	ApprovalID string
+	Reason     string
 }
 
 // agentCheckpoint is the minimal state needed to continue a paused turn. The
