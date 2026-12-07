@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
 	"github.com/amaldevice/sasmita/internal/artifacts"
+	"github.com/amaldevice/sasmita/internal/desktop"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/persistence/migrations"
@@ -182,6 +184,50 @@ func TestSeam1LongFormEditingKeepsEveryVersion(t *testing.T) {
 				t.Fatal("a prior section body leaked into the active context")
 			}
 		}
+	}
+}
+
+// Seam 1: the desktop shell takes each section edit as one DTO payload, the
+// same JSON the renderer sends. A payload that does not decode into the struct
+// never reaches appsvc, so this pins the field names the frontend must use.
+func TestSeam1DesktopEditingBindsDTOPayloads(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := editingTestService(t, &editingProvider{}, t.TempDir())
+	shell := desktop.NewService(svc)
+	taskID := draftOneSection(t, svc)
+
+	task, err := svc.GetGenerationTask(ctx, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sectionID := task.Sections[0].ID
+
+	var rewrite desktop.RewriteSelectionRequestDTO
+	payload := `{"taskId":"` + taskID + `","sectionId":"` + sectionID +
+		`","old":"Original","new":"Revised"}`
+	if err := json.Unmarshal([]byte(payload), &rewrite); err != nil {
+		t.Fatalf("rewrite-selection payload: %v", err)
+	}
+	rewritten, err := shell.RewriteSelection(ctx, rewrite)
+	if err != nil {
+		t.Fatalf("RewriteSelection: %v", err)
+	}
+	if rewritten.Content != "Revised body." || rewritten.Version != 2 {
+		t.Fatalf("rewritten section = %+v", rewritten)
+	}
+
+	var continued desktop.ContinueSectionRequestDTO
+	payload = `{"taskId":"` + taskID + `","sectionId":"` + sectionID +
+		`","instruction":"add a case study"}`
+	if err := json.Unmarshal([]byte(payload), &continued); err != nil {
+		t.Fatalf("continue-section payload: %v", err)
+	}
+	next, err := shell.ContinueSection(ctx, continued)
+	if err != nil {
+		t.Fatalf("ContinueSection: %v", err)
+	}
+	if !strings.Contains(next.Content, "continued tail") || next.Version != 3 {
+		t.Fatalf("continued section = %+v", next)
 	}
 }
 

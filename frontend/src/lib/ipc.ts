@@ -16,6 +16,7 @@ import { shellService } from '../mygo';
 import { i18n } from './i18n.svelte';
 import { isActiveStatus, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
+import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
@@ -182,12 +183,6 @@ const approveSectionBinding = bind<[string, string], void>(
 );
 const regenerateSectionBinding = bind<[string, string], void>(
   'shellService.RegenerateSection', (taskID: string, sectionID: string) => [taskID, sectionID],
-);
-const rewriteSelectionBinding = bind<[string, string, string, string], void>(
-  'shellService.RewriteSelection', (taskID: string, sectionID: string, old: string, next: string) => [taskID, sectionID, old, next],
-);
-const continueSectionBinding = bind<[string, string, string], void>(
-  'shellService.ContinueSection', (taskID: string, sectionID: string, instruction: string) => [taskID, sectionID, instruction],
 );
 const exportReportBinding = bind<[string], ReportExport>(
   'shellService.ExportReport', (taskID: string) => [taskID],
@@ -360,11 +355,11 @@ export class MyGoIPC implements IPC {
   }
 
   async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
-    await rewriteSelectionBinding(taskId, sectionId, old, next);
+    await rewriteSelectionCommand(taskId, sectionId, old, next);
   }
 
   async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
-    await continueSectionBinding(taskId, sectionId, instruction);
+    await continueSectionCommand(taskId, sectionId, instruction);
   }
 
   exportReport(taskId: string): Promise<ReportExport> {
