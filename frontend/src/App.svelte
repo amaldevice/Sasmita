@@ -3,6 +3,7 @@
   import Activity from './lib/Activity.svelte';
   import ApprovalCard from './lib/ApprovalCard.svelte';
   import AnswerText from './lib/AnswerText.svelte';
+  import ReasoningTrace from './lib/ReasoningTrace.svelte';
   import Sources from './lib/Sources.svelte';
   import ArtifactFrame from './lib/ArtifactFrame.svelte';
   import ArtifactLibrary from './lib/ArtifactLibrary.svelte';
@@ -143,8 +144,9 @@
   }
 
   $effect(() => {
-    // Read the streaming answer and the message count so every delta re-runs.
+    // Read the streaming answer, reasoning and message count so every delta re-runs.
     void run.answer;
+    void run.reasoning;
     void run.streaming;
     void (detail?.messages.length ?? 0);
     if (!threadEl || !stickToBottom) return;
@@ -1072,6 +1074,9 @@
                   onmouseleave={() => (hoveredAnswer = '')}
                 >
                   <h2 class="answer-title" data-testid="answer-title">{i18n.t('answer')}</h2>
+                  {#if message.reasoning}
+                    <ReasoningTrace text={message.reasoning} />
+                  {/if}
                   <AnswerText
                     text={message.text}
                     sources={sourcesByRun[message.runId ?? ''] ?? []}
@@ -1168,21 +1173,26 @@
                   {/each}
                 </div>
               {/if}
-              {#if run.answer}
+              {#if run.reasoning || run.answer}
                 <article class="message answer streaming" data-testid="streaming-answer">
                   <h2 class="answer-title" data-testid="answer-title">{i18n.t('answer')}</h2>
-                  <AnswerText
-                    text={run.answer}
-                    sources={run.sources}
-                    onCite={(n) => { sourceHighlight = n; sourcesOpen = true; }}
-                  />
-                  <Sources
-                    sources={run.sources}
-                    unavailable={run.webSearchUnavailable}
-                    bind:open={sourcesOpen}
-                    bind:highlight={sourceHighlight}
-                  />
-                  <Usage usage={run.usage} alwaysShow={usageSettings.alwaysShow} />
+                  {#if run.reasoning}
+                    <ReasoningTrace text={run.reasoning} live />
+                  {/if}
+                  {#if run.answer}
+                    <AnswerText
+                      text={run.answer}
+                      sources={run.sources}
+                      onCite={(n) => { sourceHighlight = n; sourcesOpen = true; }}
+                    />
+                    <Sources
+                      sources={run.sources}
+                      unavailable={run.webSearchUnavailable}
+                      bind:open={sourcesOpen}
+                      bind:highlight={sourceHighlight}
+                    />
+                    <Usage usage={run.usage} alwaysShow={usageSettings.alwaysShow} />
+                  {/if}
                 </article>
               {/if}
             </div>

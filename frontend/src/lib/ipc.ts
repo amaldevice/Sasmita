@@ -10,6 +10,7 @@ import uiReplay from '../fixtures/ui-blocks.json';
 import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
 import markdownReplay from '../fixtures/markdown-events.json';
+import reasoningReplay from '../fixtures/reasoning-events.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
 import { shellService } from '../mygo';
 import { isActiveStatus, latestSeq } from './activity';
@@ -1194,11 +1195,14 @@ export class FakeIPC implements IPC {
     this.controllers.set(runId, controller);
     this.listeners.set(runId, onEvent);
     let answer = '';
+    let reasoning = '';
     const blocks: UIBlock[] = [];
 
     const params = new URLSearchParams(location.search);
     const stream = (params.get('websearch') === '1'
       ? webSearchReplay
+      : params.get('reasoning') === '1'
+      ? reasoningReplay
       : params.get('markdown') === '1'
       ? markdownReplay
       : params.get('visualfail') === '1'
@@ -1259,6 +1263,10 @@ export class FakeIPC implements IPC {
           answer += (event.payload as { text: string }).text;
           snapshot.answer = answer;
         }
+        if (event.type === 'model.reasoning_delta') {
+          // Display-only, mirroring the Go read model: never part of the answer.
+          reasoning += (event.payload as { text: string }).text;
+        }
         if (event.type === 'ui.block') {
           const block = parseUIBlock(event.payload);
           if (block) blocks.push(block);
@@ -1275,6 +1283,7 @@ export class FakeIPC implements IPC {
               conversationId,
               role: 'assistant',
               text: answer,
+              reasoning: reasoning || undefined,
               runId,
               blocks: blocks.length > 0 ? structuredClone(blocks) : undefined,
               createdAt: new Date().toISOString(),

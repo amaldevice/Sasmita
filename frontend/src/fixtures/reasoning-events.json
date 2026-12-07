@@ -1,0 +1,74 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-12-01T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-12-01T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "model.request_started",
+    "timestamp": "2026-12-01T10:00:00.020Z",
+    "payload": { "version": 1 }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "model.reasoning_delta",
+    "timestamp": "2026-12-01T10:00:00.100Z",
+    "payload": { "version": 1, "text": "Pertama, baca anggaran **triwulan lalu**.\n\n" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "model.reasoning_delta",
+    "timestamp": "2026-12-01T10:00:00.200Z",
+    "payload": { "version": 1, "text": "lalu bandingkan dengan pengeluaran." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 6,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-01T10:00:00.300Z",
+    "payload": { "version": 1, "text": "Anggarannya cukup " }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 7,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-01T10:00:00.400Z",
+    "payload": { "version": 1, "text": "untuk triwulan ini." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 8,
+    "type": "model.usage",
+    "timestamp": "2026-12-01T10:00:00.500Z",
+    "payload": {
+      "version": 1,
+      "usage": {
+        "providerId": "openai",
+        "modelId": "deepseek-reasoner",
+        "inputTokens": 40,
+        "outputTokens": 20,
+        "totalTokens": 60
+      }
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 9,
+    "type": "run.completed",
+    "timestamp": "2026-12-01T10:00:00.600Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

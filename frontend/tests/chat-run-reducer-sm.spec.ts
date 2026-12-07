@@ -100,6 +100,15 @@ test('restore keeps an active snapshot live and clears stale artifacts on a sett
   expect(done.answer).toBe('Selesai.');
 });
 
+/** Ticket #146: reasoning deltas accumulate in their own field, never the answer. */
+test('reasoning deltas accumulate separately from the answer', () => {
+  let state = reduceRun(initialRunState(), { type: 'event', event: event(1, 'model.reasoning_delta', { text: 'hmm ' }) });
+  state = reduceRun(state, { type: 'event', event: event(2, 'model.reasoning_delta', { text: 'ok' }) });
+  state = reduceRun(state, { type: 'event', event: event(3, 'model.text_delta', { text: 'Jawaban.' }) });
+  expect(state.reasoning).toBe('hmm ok');
+  expect(state.answer).toBe('Jawaban.');
+});
+
 test('a rejected send rolls back to idle and keeps the error copy', () => {
   let state = reduceRun(initialRunState(), { type: 'begin' });
   state = reduceRun(state, { type: 'event', event: event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }) });
