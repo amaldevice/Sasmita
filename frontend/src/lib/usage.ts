@@ -194,7 +194,10 @@ export function formatCost(value: UsageData | number, locale: Locale): string {
   }).format(amount);
 }
 
-/** DESIGN.md: `waktu ↑ input ↓ output % cache`, monospace data only. */
+/**
+ * DESIGN.md: `waktu ↑ input ↓ output % cache` followed by TTFT and TPS, with
+ * monospace numerals only. The TPS unit is passed in because it is localized.
+ */
 export function formatUsageLine(usage: UsageData, locale: Locale, tpsUnit: string): string {
   const waktu = formatSeconds(usage.durationMs, locale);
   return `${waktu} ↑ ${formatCount(usage.inputTokens, locale)} ↓ ${formatCount(usage.outputTokens, locale)} ${formatPercent(usage.hitRate, locale)} cache · TTFT ${formatSeconds(usage.ttftMs, locale)} · ${formatTps(usage, locale)} ${tpsUnit}`;
