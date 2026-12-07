@@ -131,6 +131,25 @@
   let unavailableByRun = $state<Record<string, boolean>>({});
   let sourcesOpen = $state(false);
   let sourceHighlight = $state(0);
+  // Ticket #136: the thread follows streaming output while the reader stays at
+  // the bottom; scrolling up pins the view so new text does not yank it away.
+  const STICK_THRESHOLD_PX = 72;
+  let threadEl = $state<HTMLDivElement | null>(null);
+  let stickToBottom = $state(true);
+
+  function trackThreadScroll(event: Event) {
+    const el = event.currentTarget as HTMLElement;
+    stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD_PX;
+  }
+
+  $effect(() => {
+    // Read the streaming answer and the message count so every delta re-runs.
+    void run.answer;
+    void run.streaming;
+    void (detail?.messages.length ?? 0);
+    if (!threadEl || !stickToBottom) return;
+    threadEl.scrollTop = threadEl.scrollHeight;
+  });
   let searchQuery = $state('');
   let searchResults = $state<SearchResult[]>([]);
   let searched = $state(false);
@@ -393,6 +412,7 @@
     if (!ipc || id === selectedId) return;
     selectedId = id;
     detail = await ipc.getConversation(id);
+    stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
     await refreshRuns();
     await refreshReports();
@@ -459,6 +479,7 @@
     conversations = [created, ...conversations];
     selectedId = created.id;
     detail = await ipc.getConversation(created.id);
+    stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
   }
 
@@ -1022,7 +1043,7 @@
         </div>
       {/if}
 
-      <div class="thread" data-testid="thread">
+      <div class="thread" data-testid="thread" bind:this={threadEl} onscroll={trackThreadScroll}>
         {#if interrupted}
           <InterruptedRun run={interrupted} onContinue={() => void continueRun()} />
         {/if}
@@ -1501,7 +1522,7 @@
   button.primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
   button.primary:hover:not(:disabled) { background: var(--ink-btn); }
 
-  .thread { flex: 1; overflow-y: auto; padding: 8px 24px 28px; }
+  .thread { flex: 1; overflow-y: auto; padding: 8px 24px 40px; }
   .reading-column { width: 100%; max-width: 720px; margin: 0 auto; }
   .reading-column[data-view='baca'] { max-width: 1040px; }
 
