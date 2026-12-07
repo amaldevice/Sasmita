@@ -856,7 +856,9 @@ export class FakeIPC implements IPC {
     this.state.attachmentsByRun[runId] = [...(req.attachments ?? [])];
     this.state.mediaIdsByRun[runId] = mediaIds;
     this.save();
-    this.replay(runId, req.conversationId, onEvent);
+    // The shell's StartRun stays pending until a terminal event, so the run id
+    // is only observable through the events it streams.
+    await this.replay(runId, req.conversationId, onEvent);
     return { runId };
   }
 
@@ -874,7 +876,7 @@ export class FakeIPC implements IPC {
       originalRunId: runId,
     });
     this.save();
-    this.replay(resumedId, original.conversationId, onEvent);
+    await this.replay(resumedId, original.conversationId, onEvent);
     return { runId: resumedId };
   }
 
@@ -1183,7 +1185,7 @@ export class FakeIPC implements IPC {
     return { runId };
   }
 
-  private replay(runId: string, conversationId: string, onEvent: (event: RunEvent) => void): void {
+  private replay(runId: string, conversationId: string, onEvent: (event: RunEvent) => void): Promise<void> {
     const detail = this.state.details[conversationId];
     const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
     this.state.snapshots[runId] = snapshot;
@@ -1213,7 +1215,7 @@ export class FakeIPC implements IPC {
                 : params.get('ui') === '1'
                   ? uiReplay
                   : replay) as RunEvent[];
-    void (async () => {
+    return (async () => {
       for (const recorded of stream) {
         if (controller.cancelled) break;
         let event: RunEvent = {
