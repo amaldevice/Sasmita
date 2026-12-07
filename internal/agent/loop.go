@@ -31,15 +31,17 @@ type loopAgent struct {
 	limitedSupport bool
 	// revisions counts rejected artifact attempts per artifact within this run.
 	// The cap is deliberately per-run: disk Attempts are append-only history,
-	// not a budget, and a new run starts with a fresh loop. A successful
-	// revision is an immutable version; a rejected one overwrites nothing.
+	// not a budget, and a new run starts with a fresh loop. The map is
+	// checkpointed at an approval pause so a resume keeps the same budget. A
+	// successful revision is an immutable version; a rejected one overwrites
+	// nothing.
 	revisions map[string]*artifactRevision
 }
 
 type artifactRevision struct {
-	attempts int
-	reason   string
-	ref      string
+	Attempts int    `json:"attempts"`
+	Reason   string `json:"reason,omitempty"`
+	Ref      string `json:"ref,omitempty"`
 }
 
 func (l *loopAgent) Name(context.Context) string { return "sasmita.agent" }
@@ -303,14 +305,14 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		// A revision loop that already hit its limit is never reopened by
 		// another model turn. The last valid version stays current.
 		if isArtifactTool(effective.Name) {
-			if rev := l.revisionFor(effective); !artifacts.CanRevise(rev.attempts) {
+			if rev := l.revisionFor(effective); !artifacts.CanRevise(rev.Attempts) {
 				activity := domain.ToolActivity{
 					CallID: call.ID, Name: effective.Name, Risk: string(risk), Input: effective.Input,
-					Executed: false, Error: "artifact revision limit reached: " + rev.reason,
+					Executed: false, Error: "artifact revision limit reached: " + rev.Reason,
 				}
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
 				resultBlocks = failedToolResult(resultBlocks, call.ID,
-					fmt.Sprintf("artifact revision limit reached after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, rev.reason))
+					fmt.Sprintf("artifact revision limit reached after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.Attempts, rev.Reason))
 				continue
 			}
 		}
@@ -330,27 +332,27 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			activity.Error = err.Error()
 			if reason, ok := artifactValidationReason(err); ok && isArtifactTool(effective.Name) {
 				rev := l.revisionFor(effective)
-				rev.attempts++
-				rev.reason = reason
-				if rev.ref == "" {
+				rev.Attempts++
+				rev.Reason = reason
+				if rev.Ref == "" {
 					if id := artifactIDFrom(effective); id != "" {
-						rev.ref = artifacts.Scheme + "://" + id
+						rev.Ref = artifacts.Scheme + "://" + id
 					}
 				}
-				activity.Error = fmt.Sprintf("%s (attempt %d of %d)", err.Error(), rev.attempts, artifacts.MaxReviseAttempts)
+				activity.Error = fmt.Sprintf("%s (attempt %d of %d)", err.Error(), rev.Attempts, artifacts.MaxReviseAttempts)
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-				if !artifacts.CanRevise(rev.attempts) {
+				if !artifacts.CanRevise(rev.Attempts) {
 					emit(domain.AgentSignal{
 						Kind: domain.AgentArtifactRejected,
 						ArtifactRejection: &domain.ArtifactRejectionSignal{
-							Ref: rev.ref, Reason: reason, Attempts: rev.attempts,
+							Ref: rev.Ref, Reason: reason, Attempts: rev.Attempts,
 						},
 					})
 					resultBlocks = failedToolResult(resultBlocks, call.ID,
-						fmt.Sprintf("artifact validation failed after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.attempts, reason))
+						fmt.Sprintf("artifact validation failed after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.Attempts, reason))
 				} else {
 					resultBlocks = failedToolResult(resultBlocks, call.ID,
-						fmt.Sprintf("artifact validation failed (attempt %d of %d): %s. Revise the source and try again.", rev.attempts, artifacts.MaxReviseAttempts, reason))
+						fmt.Sprintf("artifact validation failed (attempt %d of %d): %s. Revise the source and try again.", rev.Attempts, artifacts.MaxReviseAttempts, reason))
 				}
 				continue
 			}

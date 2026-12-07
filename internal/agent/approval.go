@@ -50,6 +50,9 @@ type ApprovalResult struct {
 type agentCheckpoint struct {
 	Working []domain.Message `json:"working"`
 	Usage   *model.Usage     `json:"usage,omitempty"`
+	// Revisions carries the bounded revision budget across the pause, so a
+	// resume or restart cannot reset an artifact's attempts to zero (#144).
+	Revisions map[string]*artifactRevision `json:"revisions,omitempty"`
 }
 
 func checkpointKey(id string) string { return "approval." + id }
@@ -66,7 +69,7 @@ func (l *loopAgent) saveCheckpoint(ctx context.Context) {
 	if store == nil || l.checkpointID() == "" {
 		return
 	}
-	raw, err := json.Marshal(agentCheckpoint{Working: l.working})
+	raw, err := json.Marshal(agentCheckpoint{Working: l.working, Revisions: l.revisions})
 	if err != nil {
 		return
 	}
@@ -83,7 +86,13 @@ func (l *loopAgent) restoreCheckpoint(ctx context.Context) {
 		return
 	}
 	var state agentCheckpoint
-	if json.Unmarshal(raw, &state) == nil && len(state.Working) > 0 {
+	if json.Unmarshal(raw, &state) != nil {
+		return
+	}
+	if len(state.Working) > 0 {
 		l.working = state.Working
+	}
+	if len(state.Revisions) > 0 {
+		l.revisions = state.Revisions
 	}
 }

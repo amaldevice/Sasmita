@@ -57,6 +57,14 @@ test('a failed or denied visual tool clears the skeleton immediately', () => {
   expect(state.approval).toBeNull();
 });
 
+test('a cancelled run without a message leaves localization to the view', () => {
+  let state = reduceRun(initialRunState(), { type: 'begin' });
+  state = reduceRun(state, { type: 'event', event: event(9, 'run.cancelled', {}) });
+  expect(state.status).toBe('cancelled');
+  // The reducer stays locale-free; the shell renders the active locale's copy.
+  expect(state.error).toBe('');
+});
+
 test('terminal and interrupted transitions clear streaming, card and skeleton', () => {
   let state = reduceRun(initialRunState(), { type: 'hydrateApproval', approval, runId: 'r1' });
   state = reduceRun(state, { type: 'event', event: event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }) });

@@ -22,6 +22,25 @@ test('approval card shows action, resource and impact, then allows once', async 
   await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText('Selesai.', { timeout: 15_000 });
 });
 
+test('web search approval card and sources follow the English locale', async ({ page }) => {
+  await page.goto('/?fake=1&websearch=approval');
+  await page.getByTestId('toggle-language').click();
+  await page.getByTestId('composer-input').fill('perkembangan regulasi AI 2026');
+  await page.getByTestId('send-button').click();
+
+  const card = page.getByTestId('approval-card');
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId('approval-action')).toHaveText('Searching the web');
+  await expect(card.getByTestId('approval-impact')).toContainText(
+    'The query is sent to the active web search provider',
+  );
+  await expect(card.getByTestId('approve-conversation')).toHaveText('Allow for this conversation');
+
+  await page.getByTestId('approve-once').click();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId('sources-toggle')).toContainText('2 sources · Show sources');
+});
+
 test('deny records a denied tool step and never executes it', async ({ page }) => {
   await page.goto('/?fake=1&approval=1&step=120');
   await page.getByTestId('composer-input').fill('Timpa chart');
