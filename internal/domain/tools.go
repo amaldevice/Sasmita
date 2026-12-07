@@ -26,6 +26,7 @@ type AgentSignalKind string
 
 const (
 	AgentTextDelta        AgentSignalKind = "text_delta"
+	AgentReasoningDelta   AgentSignalKind = "reasoning_delta"
 	AgentUsage            AgentSignalKind = "usage"
 	AgentToolProposed     AgentSignalKind = "tool_proposed"
 	AgentToolExecuted     AgentSignalKind = "tool_executed"

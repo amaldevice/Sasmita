@@ -509,6 +509,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	}
 
 	var full, pending strings.Builder
+	var reasoning, pendingReasoning strings.Builder
 	var contentBlocks []json.RawMessage
 	var uiBlocks []json.RawMessage
 	flush := func() {
@@ -518,6 +519,14 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		s.emit(persistCtx, stream, run.ID, domain.EventModelTextDelta,
 			domain.TextDeltaPayload{Envelope: envelope(), Text: pending.String()})
 		pending.Reset()
+	}
+	flushReasoning := func() {
+		if pendingReasoning.Len() == 0 {
+			return
+		}
+		s.emit(persistCtx, stream, run.ID, domain.EventModelReasoningDelta,
+			domain.ReasoningDeltaPayload{Envelope: envelope(), Text: pendingReasoning.String()})
+		pendingReasoning.Reset()
 	}
 
 	// The ADK-backed agent owns the tool loop. It appends tool call/result
@@ -538,6 +547,12 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 			if pending.Len() >= s.cfg.CoalesceSize {
 				flush()
 			}
+		case domain.AgentReasoningDelta:
+			reasoning.WriteString(sig.Text)
+			pendingReasoning.WriteString(sig.Text)
+			if pendingReasoning.Len() >= s.cfg.CoalesceSize {
+				flushReasoning()
+			}
 		case domain.AgentApprovalRequired:
 			s.emitApprovalRequired(persistCtx, stream, run.ID, sig.Approval)
 		case domain.AgentApprovalResolved:
@@ -557,21 +572,25 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		}
 	})
 	flush()
+	flushReasoning()
 	if result.Text != "" && full.Len() == 0 {
 		full.WriteString(result.Text)
 		s.emit(persistCtx, stream, run.ID, domain.EventModelTextDelta,
 			domain.TextDeltaPayload{Envelope: envelope(), Text: result.Text})
 	}
+	if reasoning.Len() == 0 && result.Reasoning != "" {
+		reasoning.WriteString(result.Reasoning)
+	}
 	if result.Usage != nil {
 		s.emit(persistCtx, stream, run.ID, domain.EventModelUsage,
-			domain.UsagePayload{Envelope: envelope(), Usage: toDomainUsage(*result.Usage)})
+			domain.UsagePayload{Envelope: envelope(), Usage: toDomainUsage(*result.Usage, result.TTFTMS, result.GenerationMS)})
 	}
 	contentBlocks = append(result.Blocks, uiBlocks...)
 
 	if full.Len() > 0 || len(contentBlocks) > 0 {
-		s.persistAssistant(persistCtx, run, full.String(), contentBlocks)
+		s.persistAssistant(persistCtx, run, full.String(), reasoning.String(), contentBlocks)
 	}
-	s.persistUsage(persistCtx, run, result.Usage)
+	s.persistUsage(persistCtx, run, result.Usage, result.TTFTMS, result.GenerationMS)
 
 	if ctx.Err() != nil || errors.Is(streamErr, context.Canceled) {
 		// running -> cancelling -> cancelled (TAD §8.3). Each step is persisted.
@@ -606,8 +625,13 @@ func (s *Service) fail(ctx, persistCtx context.Context, run *domain.Run, stream 
 		domain.ErrorPayload{Envelope: envelope(), Message: cause.Error()})
 }
 
-func (s *Service) persistAssistant(ctx context.Context, run *domain.Run, text string, blocks []json.RawMessage) {
-	parts := make([]domain.ContentPart, 0, len(blocks)+1)
+func (s *Service) persistAssistant(ctx context.Context, run *domain.Run, text, reasoning string, blocks []json.RawMessage) {
+	parts := make([]domain.ContentPart, 0, len(blocks)+2)
+	if reasoning != "" {
+		// Display-only Reasoning Trace: no Raw block, so no adapter can ever
+		// replay it as prompt text (ticket #146).
+		parts = append(parts, domain.ContentPart{Type: "reasoning", Text: reasoning})
+	}
 	hasText := false
 	for _, raw := range blocks {
 		var probe struct {
@@ -641,7 +665,7 @@ func (s *Service) persistAssistant(ctx context.Context, run *domain.Run, text st
 	_ = s.store.AddMessage(ctx, message)
 }
 
-func toDomainUsage(u model.Usage) domain.Usage {
+func toDomainUsage(u model.Usage, ttftMS, generationMS int64) domain.Usage {
 	return domain.Usage{
 		ProviderID:       u.ProviderID,
 		ModelID:          u.ModelID,
@@ -651,14 +675,16 @@ func toDomainUsage(u model.Usage) domain.Usage {
 		CacheWriteTokens: u.CacheWriteTokens,
 		UncachedTokens:   u.UncachedTokens,
 		Estimated:        u.Estimated,
+		TTFTMs:           ttftMS,
+		GenerationMs:     generationMS,
 	}
 }
 
-func (s *Service) persistUsage(ctx context.Context, run *domain.Run, u *model.Usage) {
+func (s *Service) persistUsage(ctx context.Context, run *domain.Run, u *model.Usage, ttftMS, generationMS int64) {
 	if u == nil {
 		return
 	}
-	_ = s.store.AddUsage(ctx, run.ID, toDomainUsage(*u))
+	_ = s.store.AddUsage(ctx, run.ID, toDomainUsage(*u, ttftMS, generationMS))
 }
 
 // resumeFromApproval is the single owner of the awaiting_approval -> running

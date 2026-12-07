@@ -1,26 +1,28 @@
 <script lang="ts">
+  import { i18n } from './i18n.svelte';
   import type { SearchSource } from './types';
 
   let {
     sources = [],
     unavailable = false,
-    open = $bindable(false),
-    highlight = $bindable(0),
-  }: { sources?: SearchSource[]; unavailable?: boolean; open?: boolean; highlight?: number } = $props();
+    open = false,
+    highlight = 0,
+    ontoggle,
+  }: {
+    sources?: SearchSource[];
+    unavailable?: boolean;
+    open?: boolean;
+    highlight?: number;
+    ontoggle?: () => void;
+  } = $props();
 
-  let lang = $state<'id' | 'en'>('id');
-  const copy = {
-    id: { sources: 'sumber', unavailable: 'web search unavailable', open: 'Tampilkan sumber', close: 'Sembunyikan sumber' },
-    en: { sources: 'sources', unavailable: 'web search unavailable', open: 'Show sources', close: 'Hide sources' },
-  };
-  const t = $derived(copy[lang]);
   function domainOf(url: string): string {
     try { return new URL(url).hostname; } catch { return ''; }
   }
 </script>
 
 {#if unavailable}
-  <p class="unavailable" data-testid="websearch-unavailable">{t.unavailable}</p>
+  <p class="unavailable" data-testid="websearch-unavailable">{i18n.t('webSearchUnavailable')}</p>
 {:else if sources.length > 0}
   <div class="sources" data-testid="sources-panel">
     <button
@@ -28,8 +30,8 @@
       class="toggle"
       data-testid="sources-toggle"
       aria-expanded={open}
-      onclick={() => (open = !open)}
-    >{sources.length} {t.sources} · {open ? t.close : t.open}</button>
+      onclick={() => ontoggle?.()}
+    >{sources.length} {i18n.t('sources')} · {open ? i18n.t('hideSources') : i18n.t('showSources')}</button>
     {#if open}
       <ol class="list">
         {#each sources as source (source.n)}

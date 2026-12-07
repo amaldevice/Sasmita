@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
@@ -70,14 +71,19 @@ type UsageDTO struct {
 	CostUSD          float64 `json:"costUsd"`
 	CostEstimated    bool    `json:"costEstimated"`
 	DurationMs       int64   `json:"durationMs"`
+	TTFTMs           int64   `json:"ttftMs"`
+	GenerationMs     int64   `json:"generationMs"`
 }
 
 type MessageDTO struct {
-	ID             string            `json:"id"`
-	ConversationID string            `json:"conversationId"`
-	Role           string            `json:"role"`
-	Text           string            `json:"text"`
-	Blocks         []json.RawMessage `json:"blocks,omitempty"`
+	ID             string `json:"id"`
+	ConversationID string `json:"conversationId"`
+	Role           string `json:"role"`
+	Text           string `json:"text"`
+	// Reasoning is the display-only Reasoning Trace for this turn. It comes
+	// from the canonical read model, never from active context (ticket #146).
+	Reasoning string            `json:"reasoning,omitempty"`
+	Blocks    []json.RawMessage `json:"blocks,omitempty"`
 	// Media holds image preview descriptors derived from canonical image parts.
 	// It never contains image bytes.
 	Media     []AttachmentDTO `json:"media,omitempty"`
@@ -162,10 +168,11 @@ type UIDataDTO struct {
 }
 
 type RunSnapshotDTO struct {
-	RunID  string            `json:"runId"`
-	Status string            `json:"status"`
-	Answer string            `json:"answer"`
-	Events []domain.RunEvent `json:"events"`
+	RunID          string            `json:"runId"`
+	ConversationID string            `json:"conversationId"`
+	Status         string            `json:"status"`
+	Answer         string            `json:"answer"`
+	Events         []domain.RunEvent `json:"events"`
 }
 
 // RunDTO is the UI-facing lifecycle record used to show interrupted runs and
@@ -339,7 +346,11 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 	for _, m := range detail.Messages {
 		var blocks []json.RawMessage
 		var mediaDTOs []AttachmentDTO
+		var reasoning strings.Builder
 		for _, part := range m.Content {
+			if part.Type == "reasoning" {
+				reasoning.WriteString(part.Text)
+			}
 			if part.Type == "ui_block" && len(part.Raw) > 0 {
 				blocks = append(blocks, append(json.RawMessage(nil), part.Raw...))
 			}
@@ -354,7 +365,7 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 		}
 		messages = append(messages, MessageDTO{
 			ID: m.ID, ConversationID: m.ConversationID, Role: string(m.Role),
-			Text: m.Text(), Blocks: blocks, Media: mediaDTOs,
+			Text: m.Text(), Reasoning: reasoning.String(), Blocks: blocks, Media: mediaDTOs,
 			CreatedAt: m.CreatedAt, RunID: m.RunID, Usage: usageDTO(m.Usage),
 		})
 	}
@@ -469,10 +480,11 @@ func (s *Service) GetRunSnapshot(ctx context.Context, runID string) (RunSnapshot
 		return RunSnapshotDTO{}, err
 	}
 	return RunSnapshotDTO{
-		RunID:  snapshot.Run.ID,
-		Status: string(snapshot.Run.Status),
-		Answer: snapshot.Answer,
-		Events: snapshot.Events,
+		RunID:          snapshot.Run.ID,
+		ConversationID: snapshot.Run.ConversationID,
+		Status:         string(snapshot.Run.Status),
+		Answer:         snapshot.Answer,
+		Events:         snapshot.Events,
 	}, nil
 }
 
@@ -618,6 +630,7 @@ func usageDTO(u *usage.AnswerUsage) *UsageDTO {
 		UncachedTokens: u.UncachedTokens, TokenEstimated: u.TokenEstimated,
 		HitRate: u.HitRate, CostUSD: u.CostUSD,
 		CostEstimated: u.CostEstimated, DurationMs: u.DurationMs,
+		TTFTMs: u.TTFTMs, GenerationMs: u.GenerationMs,
 	}
 }
 

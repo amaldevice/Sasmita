@@ -57,6 +57,14 @@ test('a failed or denied visual tool clears the skeleton immediately', () => {
   expect(state.approval).toBeNull();
 });
 
+test('a cancelled run without a message leaves localization to the view', () => {
+  let state = reduceRun(initialRunState(), { type: 'begin' });
+  state = reduceRun(state, { type: 'event', event: event(9, 'run.cancelled', {}) });
+  expect(state.status).toBe('cancelled');
+  // The reducer stays locale-free; the shell renders the active locale's copy.
+  expect(state.error).toBe('');
+});
+
 test('terminal and interrupted transitions clear streaming, card and skeleton', () => {
   let state = reduceRun(initialRunState(), { type: 'hydrateApproval', approval, runId: 'r1' });
   state = reduceRun(state, { type: 'event', event: event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }) });
@@ -98,6 +106,15 @@ test('restore keeps an active snapshot live and clears stale artifacts on a sett
   expect(done.approval).toBeNull();
   expect(done.visualPending).toBe(false);
   expect(done.answer).toBe('Selesai.');
+});
+
+/** Ticket #146: reasoning deltas accumulate in their own field, never the answer. */
+test('reasoning deltas accumulate separately from the answer', () => {
+  let state = reduceRun(initialRunState(), { type: 'event', event: event(1, 'model.reasoning_delta', { text: 'hmm ' }) });
+  state = reduceRun(state, { type: 'event', event: event(2, 'model.reasoning_delta', { text: 'ok' }) });
+  state = reduceRun(state, { type: 'event', event: event(3, 'model.text_delta', { text: 'Jawaban.' }) });
+  expect(state.reasoning).toBe('hmm ok');
+  expect(state.answer).toBe('Jawaban.');
 });
 
 test('a rejected send rolls back to idle and keeps the error copy', () => {

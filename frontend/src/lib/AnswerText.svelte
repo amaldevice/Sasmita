@@ -9,9 +9,10 @@
   }: { text: string; sources?: SearchSource[]; onCite?: (n: number) => void } = $props();
 </script>
 
-<div class="answer-body">
+<div class="answer-body" data-testid="answer-text">
   <Markdown {text} {sources} {onCite} />
 </div>
+
 
 <style>
   .answer-body {

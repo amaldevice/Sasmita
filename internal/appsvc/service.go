@@ -110,6 +110,7 @@ type Service struct {
 	providerFor  func(context.Context, string) (model.ModelProvider, error)
 	genui        *genui.Store
 	discovery    *discovery.Service
+	registry     *tools.Registry
 	tables       *tools.TableStore
 	// modeResolver overlays persisted user Modes on the read-only catalog.
 	modeResolver *modes.Resolver
@@ -130,6 +131,25 @@ type Service struct {
 // their single configured adapter.
 func (s *Service) SetProviderResolver(resolve func(context.Context, string) (model.ModelProvider, error)) {
 	s.providerFor = resolve
+}
+
+// RefreshTools re-reads the enabled MCP servers into the registry and rebuilds
+// the discovery index. The frozen native tool list is untouched, so a running
+// conversation keeps the tools it was frozen with; a conversation started
+// after this call can discover and call the newly enabled tools (#139).
+func (s *Service) RefreshTools() error {
+	if s.registry == nil {
+		return nil
+	}
+	if s.cfg.MCPTools != nil {
+		if err := s.cfg.MCPTools.RegisterTools(s.registry); err != nil {
+			return err
+		}
+	}
+	if s.discovery != nil {
+		s.discovery.RefreshIndex()
+	}
+	return nil
 }
 
 // SetLimitedSupportModels updates the S3 marking after config is loaded. The
@@ -216,8 +236,8 @@ func New(store *repositories.Store, cfg Config) *Service {
 	}
 	var gen *genui.Store
 	var disc *discovery.Service
+	var registry *tools.Registry
 	if cfg.Agent == nil {
-		var registry *tools.Registry
 		if cfg.EnableTools {
 			registry = tools.New(tools.Config{
 				ArtifactsDir: cfg.ArtifactsDir, WorkspaceRoots: cfg.WorkspaceRoots,
@@ -286,6 +306,7 @@ func New(store *repositories.Store, cfg Config) *Service {
 		providerKind:   kind,
 		genui:          gen,
 		discovery:      disc,
+		registry:       registry,
 		tables:         cfg.Tables,
 		modeResolver:   modes.NewResolver(userModeLister(store)),
 		limitedSupport: limited,
@@ -366,6 +387,7 @@ func (s *Service) GetConversation(ctx context.Context, id string) (*domain.Conve
 			CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens,
 			UncachedTokens: u.UncachedTokens, Estimated: u.Estimated,
 			CostEstimate: u.CostEstimate,
+			TTFTMs:       u.TTFTMs, GenerationMs: u.GenerationMs,
 		})
 		if run, err := s.store.GetRun(ctx, m.RunID); err == nil && run.FinishedAt != nil {
 			view.DurationMs = run.FinishedAt.Sub(run.StartedAt).Milliseconds()

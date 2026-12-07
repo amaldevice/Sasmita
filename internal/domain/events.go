@@ -23,6 +23,7 @@ const (
 	EventApprovalRequired     = "tool.approval_required"
 	EventModelRequestStarted  = "model.request_started"
 	EventModelTextDelta       = "model.text_delta"
+	EventModelReasoningDelta  = "model.reasoning_delta"
 	EventModelUsage           = "model.usage"
 	EventContextCompacted     = "context.compacted"
 	EventContextBudgetWarning = "context.budget_warning"
@@ -73,6 +74,13 @@ type StatusPayload struct {
 }
 
 type TextDeltaPayload struct {
+	Envelope
+	Text string `json:"text"`
+}
+
+// ReasoningDeltaPayload is a display-only reasoning chunk. It feeds the
+// Reasoning Trace panel and is never appended to the answer or replayed.
+type ReasoningDeltaPayload struct {
 	Envelope
 	Text string `json:"text"`
 }

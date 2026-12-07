@@ -396,6 +396,7 @@ export interface RunEvent {
 
 export interface RunSnapshotDTO {
   runId: string;
+  conversationId: string;
   status: string;
   answer: string;
   events: RunEvent[];
@@ -480,6 +481,8 @@ export interface UsageDTO {
   costUsd: number;
   costEstimated: boolean;
   durationMs: number;
+  ttftMs: number;
+  generationMs: number;
 }
 
 /** UsageDropDTO is the only hit-rate warning the UI is allowed to show. */

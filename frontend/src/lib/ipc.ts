@@ -10,10 +10,14 @@ import uiReplay from '../fixtures/ui-blocks.json';
 import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
 import markdownReplay from '../fixtures/markdown-events.json';
+import reasoningReplay from '../fixtures/reasoning-events.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
+import webSearchApprovalReplay from '../fixtures/websearch-approval-events.json';
 import { shellService } from '../mygo';
+import { i18n } from './i18n.svelte';
 import { isActiveStatus, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
+import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
@@ -180,12 +184,6 @@ const approveSectionBinding = bind<[string, string], void>(
 );
 const regenerateSectionBinding = bind<[string, string], void>(
   'shellService.RegenerateSection', (taskID: string, sectionID: string) => [taskID, sectionID],
-);
-const rewriteSelectionBinding = bind<[string, string, string, string], void>(
-  'shellService.RewriteSelection', (taskID: string, sectionID: string, old: string, next: string) => [taskID, sectionID, old, next],
-);
-const continueSectionBinding = bind<[string, string, string], void>(
-  'shellService.ContinueSection', (taskID: string, sectionID: string, instruction: string) => [taskID, sectionID, instruction],
 );
 const exportReportBinding = bind<[string], ReportExport>(
   'shellService.ExportReport', (taskID: string) => [taskID],
@@ -358,11 +356,11 @@ export class MyGoIPC implements IPC {
   }
 
   async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
-    await rewriteSelectionBinding(taskId, sectionId, old, next);
+    await rewriteSelectionCommand(taskId, sectionId, old, next);
   }
 
   async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
-    await continueSectionBinding(taskId, sectionId, instruction);
+    await continueSectionCommand(taskId, sectionId, instruction);
   }
 
   exportReport(taskId: string): Promise<ReportExport> {
@@ -568,6 +566,12 @@ export class FakeIPC implements IPC {
   }
 
   async getConversation(conversationId: string): Promise<ConversationDetail> {
+    // `?reload=<ms>` widens the post-terminal window so a UI test can prove the
+    // streamed answer never blinks out while canonical history loads (#145).
+    const reloadMs = Number(new URLSearchParams(location.search).get('reload')) || 0;
+    if (reloadMs > 0 && this.state.runs.length > 0) {
+      await new Promise((resolve) => setTimeout(resolve, reloadMs));
+    }
     const detail = this.state.details[conversationId];
     if (!detail) throw new Error(`conversation ${conversationId} not found`);
     return structuredClone(detail);
@@ -1089,7 +1093,7 @@ export class FakeIPC implements IPC {
   async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
     if (!old || section.content.split(old).length - 1 !== 1) {
-      throw new Error('teks yang dipilih harus cocok tepat satu kali');
+      throw new Error(i18n.t('rewriteSelectionMismatch'));
     }
     this.appendSectionVersion(section, section.content.replace(old, next));
     this.save();
@@ -1137,7 +1141,7 @@ export class FakeIPC implements IPC {
   /** Drafts each remaining section, committing it before moving to the next. */
   private async draftSections(task: GenerationTask, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
     const runId = this.newRunId();
-    const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
+    const snapshot: RunSnapshot = { runId, conversationId: task.conversationId, status: 'running', answer: '', events: [] };
     this.state.snapshots[runId] = snapshot;
     this.state.runs.push({ runId, conversationId: task.conversationId, status: 'running', answer: '' });
     task.currentRunId = runId;
@@ -1208,17 +1212,22 @@ export class FakeIPC implements IPC {
 
   private replay(runId: string, conversationId: string, onEvent: (event: RunEvent) => void): Promise<void> {
     const detail = this.state.details[conversationId];
-    const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
+    const snapshot: RunSnapshot = { runId, conversationId, status: 'running', answer: '', events: [] };
     this.state.snapshots[runId] = snapshot;
     const controller = { cancelled: false };
     this.controllers.set(runId, controller);
     this.listeners.set(runId, onEvent);
     let answer = '';
+    let reasoning = '';
     const blocks: UIBlock[] = [];
 
     const params = new URLSearchParams(location.search);
-    const stream = (params.get('websearch') === '1'
+    const stream = (params.get('websearch') === 'approval'
+      ? webSearchApprovalReplay
+      : params.get('websearch') === '1'
       ? webSearchReplay
+      : params.get('reasoning') === '1'
+      ? reasoningReplay
       : params.get('markdown') === '1'
       ? markdownReplay
       : params.get('visualfail') === '1'
@@ -1279,6 +1288,10 @@ export class FakeIPC implements IPC {
           answer += (event.payload as { text: string }).text;
           snapshot.answer = answer;
         }
+        if (event.type === 'model.reasoning_delta') {
+          // Display-only, mirroring the Go read model: never part of the answer.
+          reasoning += (event.payload as { text: string }).text;
+        }
         if (event.type === 'ui.block') {
           const block = parseUIBlock(event.payload);
           if (block) blocks.push(block);
@@ -1295,6 +1308,7 @@ export class FakeIPC implements IPC {
               conversationId,
               role: 'assistant',
               text: answer,
+              reasoning: reasoning || undefined,
               runId,
               blocks: blocks.length > 0 ? structuredClone(blocks) : undefined,
               createdAt: new Date().toISOString(),

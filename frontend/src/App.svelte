@@ -3,6 +3,7 @@
   import Activity from './lib/Activity.svelte';
   import ApprovalCard from './lib/ApprovalCard.svelte';
   import AnswerText from './lib/AnswerText.svelte';
+  import ReasoningTrace from './lib/ReasoningTrace.svelte';
   import Sources from './lib/Sources.svelte';
   import ArtifactFrame from './lib/ArtifactFrame.svelte';
   import ArtifactLibrary from './lib/ArtifactLibrary.svelte';
@@ -28,12 +29,27 @@
   import Icon from './lib/Icon.svelte';
   import Onboarding from './lib/Onboarding.svelte';
   import Report from './lib/Report.svelte';
+  import { type ReportPhase } from './lib/reportPhase';
   import Sidebar from './lib/Sidebar.svelte';
   import Spark from './lib/Spark.svelte';
   import { i18n } from './lib/i18n.svelte';
   import { createIPC, type IPC } from './lib/ipc';
   import { readingMode } from './lib/layouts';
   import { isActiveStatus } from './lib/runStatus';
+  import {
+    isSendBusy,
+    rollbackOptimistic,
+    type SendAction,
+    type SendState,
+  } from './lib/sendState';
+  import {
+    isBlankRun,
+    reduceScopedSend,
+    reduceSourcePanels,
+    sendStateFor,
+    type SendStates,
+    type SourcePanels,
+  } from './lib/conversationScope';
   import { initialShellState, reduceShell, type ShellAction, type ShellState } from './lib/shellState';
   import {
     completeOnboarding,
@@ -46,7 +62,7 @@
   import MCPServers from './lib/MCPServers.svelte';
   import ModeEditor from './lib/ModeEditor.svelte';
   import { notifyOnApproval } from './lib/notifications.svelte';
-  import { ChatRun } from './lib/run.svelte';
+  import { ChatRuns } from './lib/run.svelte';
   import { theme } from './lib/theme.svelte';
   import { recordUsageEvent } from './lib/usage';
   import { usageSettings } from './lib/usage-settings.svelte';
@@ -76,12 +92,24 @@
   let detail = $state<ConversationDetail | null>(null);
   let draft = $state('');
   let attachments = $state<Attachment[]>([]);
-  let run = $state(new ChatRun());
+  // Ticket #147: every conversation owns its ChatRun. Switching chats swaps the
+  // view; live events keep landing in the run they belong to.
+  const runStore = new ChatRuns();
+  let run = $derived(runStore.for(selectedId));
   let runs = $state<RunRecord[]>([]);
   let generationTasks = $state<GenerationTask[]>([]);
   let reportError = $state('');
   let reportNotice = $state('');
-  let reportBusy = $state(false);
+  // Ticket #141: the report view has one phase, not a shared "busy" flag.
+  // `editing` is a synchronous section/task edit or export; `streaming` is a
+  // background run, which must keep Pause and Cancel usable.
+  let reportEditBusy = $state(false);
+  let reportRunActive = $state(false);
+  let reportPhase = $derived.by<ReportPhase>(() => {
+    if (reportEditBusy) return 'editing';
+    if (reportRunActive || activeReport?.status === 'drafting') return 'streaming';
+    return 'idle';
+  });
   let badges = $state<Record<string, SidebarBadge>>({});
   const seenRuns = new Set<string>();
   let badgesSeeded = false;
@@ -102,6 +130,21 @@
   function dispatch(action: ShellAction): ShellState {
     shell = reduceShell(shell, action);
     return shell;
+  }
+
+  // Ticket #145/#147: one explicit lifecycle per send attempt, keyed by the
+  // conversation it belongs to. The reducers are pure; these are their only
+  // mutable owners, exactly like `shell` and `ChatRuns`.
+  let lifecycles = $state<SendStates>({});
+  let lifecycle = $derived(sendStateFor(lifecycles, selectedId));
+
+  function sendFor(conversationId: string): SendState {
+    return sendStateFor(lifecycles, conversationId);
+  }
+
+  function dispatchLifecycle(action: SendAction): SendState {
+    lifecycles = reduceScopedSend(lifecycles, action);
+    return sendFor(action.conversationId);
   }
 
   let view = $derived(shell.view);
@@ -129,8 +172,17 @@
 
   let sourcesByRun = $state<Record<string, SearchSource[]>>({});
   let unavailableByRun = $state<Record<string, boolean>>({});
-  let sourcesOpen = $state(false);
-  let sourceHighlight = $state(0);
+  // Sources open/closed and citation highlight are per assistant answer, not one
+  // shared toggle for the whole thread (#147).
+  let sourcePanels = $state<SourcePanels>({});
+
+  function toggleSources(key: string): void {
+    sourcePanels = reduceSourcePanels(sourcePanels, { type: 'toggle', key });
+  }
+
+  function citeSource(key: string, n: number): void {
+    sourcePanels = reduceSourcePanels(sourcePanels, { type: 'cite', key, n });
+  }
   // Ticket #136: the thread follows streaming output while the reader stays at
   // the bottom; scrolling up pins the view so new text does not yank it away.
   const STICK_THRESHOLD_PX = 72;
@@ -143,8 +195,9 @@
   }
 
   $effect(() => {
-    // Read the streaming answer and the message count so every delta re-runs.
+    // Read the streaming answer, reasoning and message count so every delta re-runs.
     void run.answer;
+    void run.reasoning;
     void run.streaming;
     void (detail?.messages.length ?? 0);
     if (!threadEl || !stickToBottom) return;
@@ -182,6 +235,9 @@
     ),
   );
   let isEmpty = $derived(threadMessages.length === 0 && !run.answer && !run.streaming);
+  // The streamed answer outlives `run.streaming`: it stays until canonical
+  // history from GetConversation replaces it, so settling never flashes empty.
+  let streamedVisible = $derived(run.streaming || lifecycle.phase === 'reloading');
   let spotArtifact = $derived.by(() => {
     if (!run.artifactRef) return null;
     const id = run.artifactRef.replace(/^artifact:\/\//, '').split(/[?#/]/)[0];
@@ -227,12 +283,6 @@
     // Reconnect to a live run: rebuild its UI from the persisted snapshot and
     // reconcile the approval card with what is still pending. The native shell
     // asks through the event; startup asks from the persisted run record.
-    const restoreRun = async (id: string) => {
-      const snapshot = await safe(() => shell.getRunSnapshot(id), null);
-      if (!snapshot) return;
-      const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-      run.restore(snapshot, pending.find((item) => item.runId === id) ?? null);
-    };
     window.addEventListener('sasmita:restore-run', (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
       if (id) void restoreRun(id);
@@ -274,28 +324,61 @@
     // A reload mid-run must rebuild the live UI from the persisted snapshot,
     // not just show a card. Conversations without an active run still hydrate
     // a pending card so an approval left behind at shutdown stays actionable.
-    const activeRun = runs.find(
-      (record) => record.conversationId === selectedId && isActiveStatus(record.status),
-    );
-    if (activeRun) {
-      await restoreRun(activeRun.runId);
-    } else {
-      const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-      if (pending.length > 0) run.hydrateApproval(pending[0]);
-    }
+    await hydrateConversation(first.id, runs);
     await refreshBadges();
-    await hydrateSources();
   });
 
-  async function refreshRuns() {
-    if (!ipc || !selectedId) return;
-    runs = await ipc.listRuns(selectedId);
+  async function refreshRuns(conversationId = selectedId): Promise<RunRecord[]> {
+    if (!ipc || !conversationId) return [];
+    const records = await ipc.listRuns(conversationId);
+    // Only the visible chat's list drives its interrupted banner.
+    if (conversationId === selectedId) runs = records;
+    return records;
   }
 
-  async function refreshReports() {
+  async function refreshReports(conversationId = selectedId) {
     const client = ipc;
-    if (!client || !selectedId) return;
-    generationTasks = await safe(() => client.listGenerationTasks(selectedId), []);
+    if (!client || !conversationId) return;
+    const tasks = await safe(() => client.listGenerationTasks(conversationId), []);
+    if (conversationId === selectedId) generationTasks = tasks;
+  }
+
+  // Reconnect to a live run: rebuild its UI from the persisted snapshot and
+  // reconcile the approval card with what is still pending.
+  async function restoreRun(id: string, conversationId?: string): Promise<void> {
+    if (!ipc) return;
+    const snapshot = await safe(() => ipc!.getRunSnapshot(id), null);
+    if (!snapshot) return;
+    // The snapshot names its own conversation; `selectedId` is only a fallback
+    // for an older payload, never the assumption (#147).
+    const owner = conversationId || snapshot.conversationId || selectedId;
+    if (!owner) return;
+    const pending = await safe(() => ipc!.listPendingApprovals(owner), []);
+    runStore.for(owner).restore(snapshot, pending.find((item) => item.runId === id) ?? null);
+    const active = isActiveStatus(snapshot.status);
+    dispatchLifecycle({ type: 'restored', conversationId: owner, runId: id, active });
+    // A settled snapshot still needs its canonical history on screen.
+    if (!active) void reloadCanonical(owner, id);
+  }
+
+  // Opening a chat shows what persistence already knows about it: its Source
+  // chips, a pending Approval card and an interrupted run. Live state from this
+  // session wins over the snapshot, so a background stream is never clobbered.
+  async function hydrateConversation(conversationId: string, records?: RunRecord[]): Promise<void> {
+    if (!ipc) return;
+    await hydrateSources(conversationId);
+    if (!isBlankRun(runStore.stateOf(conversationId))) return;
+    const known = records ?? (await safe(() => ipc!.listRuns(conversationId), []));
+    const activeRun = known.find((record) => isActiveStatus(record.status));
+    if (activeRun) {
+      await restoreRun(activeRun.runId, conversationId);
+      return;
+    }
+    const pending = await safe(() => ipc!.listPendingApprovals(conversationId), []);
+    if (pending.length > 0) {
+      runStore.for(conversationId).hydrateApproval(pending[0]);
+      dispatchLifecycle({ type: 'restored', conversationId, runId: pending[0].runId, active: true });
+    }
   }
 
   // Sidebar badges reflect work that happened in another conversation. The
@@ -347,26 +430,46 @@
     const client = ipc;
     if (!client) return;
     const snapshot = await safe(() => client.getRunSnapshot(approval.runId), null);
-    await refreshRuns();
-    if (snapshot && !isActiveStatus(snapshot.status)) run.restore(snapshot, null);
+    // The run names its own conversation; the visible chat is only a fallback.
+    const conversationId = snapshot?.conversationId || selectedId;
+    await refreshRuns(conversationId);
+    if (snapshot && !isActiveStatus(snapshot.status)) {
+      runStore.for(conversationId).restore(snapshot, null);
+      // The decision ended the run: reload its canonical history once.
+      if (sendFor(conversationId).phase !== 'reloading') {
+        dispatchLifecycle({ type: 'restored', conversationId, runId: approval.runId, active: false });
+        void reloadCanonical(conversationId, approval.runId);
+      }
+    }
   }
 
-  // On terminal, reload canonical history from the typed binding so the
-  // streamed answer is replaced by the persisted message. Run state is also
-  // refreshed so a recovered run can offer Continue.
-  $effect(() => {
-    if (ipc && run.runId && !run.streaming) {
-      const id = selectedId;
-      void ipc.getConversation(id).then((loaded) => { detail = loaded; });
-      void ipc.getRunSnapshot(run.runId).then((snapshot) => {
-        for (const event of snapshot.events) {
-          if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
-        }
-      });
-      void refreshRuns();
-      void refreshBadges();
+  // One explicit settling edge (#145): the terminal event moves the lifecycle
+  // to `reloading`, and only then is canonical history fetched. The streamed
+  // answer keeps rendering until `canonicalLoaded` lands, so nothing flashes.
+  function settleTurn(conversationId: string, runId: string): void {
+    const before = sendFor(conversationId).phase;
+    dispatchLifecycle({ type: 'terminal', conversationId });
+    if (before !== 'submitting' && before !== 'streaming') return;
+    void reloadCanonical(conversationId, runId);
+  }
+
+  async function reloadCanonical(conversationId: string, runId: string): Promise<void> {
+    const client = ipc;
+    if (!client) return;
+    const loaded = await safe(() => client.getConversation(conversationId), null);
+    // Replace the streamed answer in the same update that settles the
+    // lifecycle, so there is no frame with neither answer on screen.
+    if (loaded && selectedId === conversationId) detail = loaded;
+    dispatchLifecycle({ type: 'canonicalLoaded', conversationId });
+    if (runId) {
+      const snapshot = await safe(() => client.getRunSnapshot(runId), null);
+      for (const event of snapshot?.events ?? []) {
+        if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
+      }
     }
-  });
+    await refreshRuns(conversationId);
+    void refreshBadges();
+  }
 
   function openPanel(artifact: ArtifactRecord) {
     dispatch({ type: 'OPEN_PANEL', artifact });
@@ -414,8 +517,11 @@
     detail = await ipc.getConversation(id);
     stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
-    await refreshRuns();
-    await refreshReports();
+    // A conversation keeps its own lifecycle and run UI, so switching only
+    // projects what that chat already has; it never resets or hydrates over it.
+    await refreshRuns(id);
+    await refreshReports(id);
+    await hydrateConversation(id);
   }
 
   async function cancel() {
@@ -435,8 +541,8 @@
   }
 
 
-  async function hydrateSources(): Promise<void> {
-    if (!ipc || !detail) return;
+  async function hydrateSources(conversationId = selectedId): Promise<void> {
+    if (!ipc || !detail || detail.conversation.id !== conversationId) return;
     for (const message of detail.messages) {
       if (message.role !== 'assistant' || !message.runId || sourcesByRun[message.runId]) continue;
       const snapshot = await ipc.getRunSnapshot(message.runId);
@@ -446,28 +552,42 @@
     }
   }
 
-  // Live events feed both the chat run and the Diagnostics usage log. Restore
-  // replays go through run.restore instead, so history is never double-counted.
-  function applyEvent(event: RunEvent): void {
-    run.apply(event);
+  // Live events feed the ChatRun of the conversation they belong to, plus the
+  // Diagnostics usage log. Restore replays go through run.restore instead, so
+  // history is never double-counted. The owner is always explicit (#147): a
+  // background stream must never write into the chat the reader is viewing.
+  function applyEvent(conversationId: string, event: RunEvent): void {
+    const owner = runStore.for(conversationId);
+    owner.apply(event);
+    // The first event adopts the run id (#134); mirror it so the settling edge
+    // and Stop read the same id. A stale event cannot adopt over a new attempt.
+    if (sendFor(conversationId).phase === 'submitting' && owner.runId) {
+      dispatchLifecycle({ type: 'streamStarted', conversationId, runId: owner.runId });
+    }
     if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
     recordUsageEvent(event);
-    if (event.type === 'tool.approval_required' && run.approval) {
-      notifyOnApproval(run.approval);
+    if (event.type === 'tool.approval_required' && owner.approval) {
+      notifyOnApproval(owner.approval);
       void refreshBadges();
     }
-    if (event.type.startsWith('generation.')) void refreshReports();
+    if (event.type.startsWith('generation.')) void refreshReports(conversationId);
     if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
       void refreshBadges();
-      void refreshReports();
+      void refreshReports(conversationId);
+      settleTurn(conversationId, event.runId);
     }
+  }
+
+  function listenerFor(conversationId: string): (event: RunEvent) => void {
+    return (event) => applyEvent(conversationId, event);
   }
 
   async function continueRun() {
     if (!ipc || !interrupted) return;
     const original = interrupted;
     run.begin();
-    const handle = await ipc.resumeRun(original.runId, applyEvent);
+    dispatchLifecycle({ type: 'submit', conversationId: selectedId, optimisticMessageId: '' });
+    const handle = await ipc.resumeRun(original.runId, listenerFor(selectedId));
     if (!run.runId) run.setRunId(handle.runId);
     await refreshRuns();
   }
@@ -481,6 +601,10 @@
     detail = await ipc.getConversation(created.id);
     stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
+    // A brand-new chat owns no run history, so no interrupted banner or report
+    // card from the previous chat may linger.
+    runs = [];
+    generationTasks = [];
   }
 
   async function estimateSelection(kind: 'mode' | 'model', value: string) {
@@ -596,8 +720,27 @@
     modelId = models[0]?.id ?? '';
   }
 
+  // Onboarding and Settings › Connections mutate profiles behind the shell's
+  // back. Re-read them and keep a valid selection so the next send uses the
+  // profile the user just created instead of a stale or deleted ID (#139).
+  async function refreshConnections() {
+    const connections = connectionIPC;
+    if (!connections) return;
+    profiles = await safe(() => connections.listProfiles(), profiles);
+    if (!profiles.some((profile) => profile.id === providerId)) {
+      providerId = profiles[0]?.id ?? '';
+      models = [];
+      modelId = '';
+    }
+    if (!providerId) return;
+    models = await safe(() => connections.listModels(providerId), []);
+    if (!models.some((item) => item.id === modelId)) {
+      modelId = models[0]?.id ?? '';
+    }
+  }
+
   async function send(text: string) {
-    if (!ipc || !detail || run.streaming) return;
+    if (!ipc || !detail || run.streaming || isSendBusy(lifecycle)) return;
     if (!providerId) {
       dispatch({ type: 'SET_NOTICE', notice: i18n.t('connectProviderFirst') });
       return;
@@ -614,21 +757,26 @@
     if (media.some((item) => capabilityOf(model, item.kind) === 'unknown')) {
       dispatch({ type: 'SET_NOTICE', notice: i18n.t('mediaUnknownNotice') });
     }
-    const before = detail.messages.length;
+    const conversationId = selectedId;
+    const optimisticMessageId = `local-${Date.now()}`;
     const userMessage = {
-      id: `local-${Date.now()}`,
-      conversationId: selectedId,
+      id: optimisticMessageId,
+      conversationId,
       role: 'user' as const,
       text,
       media: media.length > 0 ? media : undefined,
       createdAt: new Date().toISOString(),
     };
     detail.messages = [...detail.messages, userMessage];
-    // Read the placeholder state before the run: the terminal effect may
-    // already have replaced `detail` with the renamed conversation by the time
-    // the stream settles, which would make a post-hoc check always false.
+    // Read the placeholder state before the run: the run may replace `detail`
+    // with the renamed conversation before the stream settles, which would make
+    // a post-hoc check always false.
     const autoTitled = detail.conversation.title === i18n.t('newTitle');
-    run.begin();
+    // Every write names the conversation the attempt belongs to, so a switch
+    // while `startRun` is pending cannot land in another chat's run UI.
+    const owner = runStore.for(conversationId);
+    owner.begin();
+    dispatchLifecycle({ type: 'submit', conversationId, optimisticMessageId });
     // The send is accepted from the composer's point of view as soon as the
     // run begins; a refused send puts the attachments back for a retry.
     const pendingAttachments = attachments;
@@ -636,25 +784,28 @@
     try {
       const handle = await ipc.startRun(
         {
-          conversationId: selectedId, text, modelRef: refs, modeId, providerId,
+          conversationId, text, modelRef: refs, modeId, providerId,
           attachments: paths, mediaIds,
         },
-        applyEvent,
+        listenerFor(conversationId),
       );
       // The run id arrived with the stream's first event; this is only a
       // fallback for a stream that produced none.
-      if (!run.runId) run.setRunId(handle.runId);
+      if (!owner.runId) owner.setRunId(handle.runId);
     } catch (cause) {
-      // A refused send leaves no run and no optimistic user turn behind; the
-      // attachments stay so a one-click switch can retry immediately.
-      detail.messages = detail.messages.slice(0, before);
-      attachments = pendingAttachments;
+      // A refused send rolls back only the optimistic turn this attempt made;
+      // the attachments stay so a one-click switch can retry immediately.
+      if (detail.conversation.id === conversationId) {
+        detail.messages = rollbackOptimistic(detail.messages, optimisticMessageId);
+        attachments = pendingAttachments;
+      }
       const message = cause instanceof Error ? cause.message : String(cause);
-      run.sendFailed(message);
+      owner.sendFailed(message);
+      dispatchLifecycle({ type: 'refused', conversationId, message });
       handleSendError(cause);
       return;
     }
-    if (autoTitled) void refreshAutoTitle(selectedId);
+    if (autoTitled) void refreshAutoTitle(conversationId);
   }
 
   // The first turn auto-titles a conversation still on the localized
@@ -732,14 +883,17 @@
   function draftReport(action: 'approve' | 'resume') {
     const task = activeReport;
     if (!ipc || !task) return;
-    reportBusy = true;
+    reportRunActive = true;
     reportError = '';
     const pending = action === 'approve'
-      ? ipc.approveOutline(task.id, applyEvent)
-      : ipc.resumeGeneration(task.id, applyEvent);
+      ? ipc.approveOutline(task.id, listenerFor(task.conversationId))
+      : ipc.resumeGeneration(task.id, listenerFor(task.conversationId));
     void Promise.resolve(pending)
       .catch((cause) => { reportError = cause instanceof Error ? cause.message : String(cause); })
-      .finally(() => { reportBusy = false; void refreshReports(); });
+      .finally(() => {
+        reportRunActive = false;
+        void refreshReports();
+      });
   }
 
   async function pauseReport() {
@@ -770,7 +924,7 @@
   // from the canonical task after each one so the UI shows the newest version.
   async function reportEdit(action: () => Promise<void>) {
     if (!ipc) return;
-    reportBusy = true;
+    reportEditBusy = true;
     reportError = '';
     try {
       await action();
@@ -778,7 +932,7 @@
     } catch (cause) {
       reportError = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      reportBusy = false;
+      reportEditBusy = false;
     }
   }
 
@@ -895,6 +1049,12 @@
     generationTasks = generationTasks.filter((task) => task.conversationId !== target.id);
     searchResults = searchResults.filter((result) => result.conversationId !== target.id);
     delete badges[target.id];
+    // A deleted conversation takes its run UI and send lifecycle with it.
+    runStore.forget(target.id);
+    if (target.id in lifecycles) {
+      const { [target.id]: _gone, ...rest } = lifecycles;
+      lifecycles = rest;
+    }
     const recent = await safe(() => client.listRecentConversations('', 50), {
       items: [] as Conversation[], nextCursor: '',
     });
@@ -903,9 +1063,9 @@
       const next = conversations[0];
       selectedId = next?.id ?? '';
       detail = next ? await safe(() => client.getConversation(next.id), null) : null;
-      run = new ChatRun();
       await refreshRuns();
       await refreshReports();
+      if (next) await hydrateConversation(next.id);
     }
     await refreshBadges();
     await refreshSearch();
@@ -977,8 +1137,8 @@
           >
             <Icon name={theme.theme === 'dark' ? 'sun' : 'moon'} size={17} />
           </button>
-          <button class="icon-button lang" data-testid="toggle-language" aria-label={i18n.t('language')} title={i18n.t('language')} onclick={() => i18n.toggle()}>
-            {i18n.locale === 'id' ? 'EN' : 'ID'}
+          <button class="icon-button lang" data-testid="toggle-language" aria-label={`${i18n.t('language')}: ${i18n.locale === 'id' ? i18n.t('indonesian') : i18n.t('english')}`} title={i18n.t('language')} onclick={() => i18n.toggle()}>
+            {i18n.locale === 'id' ? 'ID' : 'EN'}
           </button>
           <div class="menu-wrap">
             <button
@@ -1078,6 +1238,7 @@
 
           {#each threadMessages as message (message.id)}
             {#if message.role === 'assistant'}
+              {@const panel = sourcePanels[message.id] ?? { open: false, highlight: 0 }}
               <div class="answer-group" data-testid="answer-group" data-format={format}>
                 {#if message.blocks && message.blocks.length > 0}
                   <div class="visual-grid" data-testid="visual-grid" data-format={format}>
@@ -1095,16 +1256,20 @@
                   onmouseleave={() => (hoveredAnswer = '')}
                 >
                   <h2 class="answer-title" data-testid="answer-title">{i18n.t('answer')}</h2>
+                  {#if message.reasoning}
+                    <ReasoningTrace text={message.reasoning} />
+                  {/if}
                   <AnswerText
                     text={message.text}
                     sources={sourcesByRun[message.runId ?? ''] ?? []}
-                    onCite={(n) => { sourceHighlight = n; sourcesOpen = true; }}
+                    onCite={(n) => citeSource(message.id, n)}
                   />
                   <Sources
                     sources={sourcesByRun[message.runId ?? ''] ?? []}
                     unavailable={unavailableByRun[message.runId ?? ''] ?? false}
-                    bind:open={sourcesOpen}
-                    bind:highlight={sourceHighlight}
+                    open={panel.open}
+                    highlight={panel.highlight}
+                    ontoggle={() => toggleSources(message.id)}
                   />
                   <Usage
                     usage={message.usage ?? null}
@@ -1175,6 +1340,10 @@
 
           {#if run.streaming}
             <Activity status={run.status} cancelling={run.cancelling} steps={run.steps} elapsedSeconds={run.elapsedSeconds} onCancel={() => void cancel()} />
+          {/if}
+          {#if streamedVisible}
+            {@const livePanelKey = `live:${selectedId}`}
+            {@const livePanel = sourcePanels[livePanelKey] ?? { open: false, highlight: 0 }}
             <div class="answer-group" data-testid="answer-group" data-format={format}>
               {#if run.visualPending}
                 <div class="visual-skeleton" data-testid="visual-skeleton" role="status" aria-label={i18n.t('buildingVisual')}>
@@ -1191,21 +1360,27 @@
                   {/each}
                 </div>
               {/if}
-              {#if run.answer}
+              {#if run.reasoning || run.answer}
                 <article class="message answer streaming" data-testid="streaming-answer">
                   <h2 class="answer-title" data-testid="answer-title">{i18n.t('answer')}</h2>
-                  <AnswerText
-                    text={run.answer}
-                    sources={run.sources}
-                    onCite={(n) => { sourceHighlight = n; sourcesOpen = true; }}
-                  />
-                  <Sources
-                    sources={run.sources}
-                    unavailable={run.webSearchUnavailable}
-                    bind:open={sourcesOpen}
-                    bind:highlight={sourceHighlight}
-                  />
-                  <Usage usage={run.usage} alwaysShow={usageSettings.alwaysShow} />
+                  {#if run.reasoning}
+                    <ReasoningTrace text={run.reasoning} live />
+                  {/if}
+                  {#if run.answer}
+                    <AnswerText
+                      text={run.answer}
+                      sources={run.sources}
+                      onCite={(n) => citeSource(livePanelKey, n)}
+                    />
+                    <Sources
+                      sources={run.sources}
+                      unavailable={run.webSearchUnavailable}
+                      open={livePanel.open}
+                      highlight={livePanel.highlight}
+                      ontoggle={() => toggleSources(livePanelKey)}
+                    />
+                    <Usage usage={run.usage} alwaysShow={usageSettings.alwaysShow} />
+                  {/if}
                 </article>
               {/if}
             </div>
@@ -1316,7 +1491,7 @@
     {:else if view === 'report'}
       <Report
         task={activeReport}
-        busy={reportBusy}
+        phase={reportPhase}
         error={reportError}
         notice={reportNotice}
         onCreate={(req) => void createReport(req)}
@@ -1384,9 +1559,9 @@
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'connections' })}
           >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+        {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} onChanged={() => void refreshConnections()} />{/if}
         <div class="setting-row">
-          <span>{i18n.locale === 'id' ? 'Pencarian web' : 'Web search'}</span>
+          <span>{i18n.t('webSearch')}</span>
           <button
             class="setting-button"
             data-testid="open-websearch"
@@ -1487,7 +1662,7 @@
   {/if}
 
   {#if showOnboarding}
-    <Onboarding onDone={() => { completeOnboarding(); dispatch({ type: 'COMPLETE_ONBOARDING' }); }} />
+    <Onboarding onDone={() => { completeOnboarding(); dispatch({ type: 'COMPLETE_ONBOARDING' }); void refreshConnections(); }} />
   {/if}
 </div>
 

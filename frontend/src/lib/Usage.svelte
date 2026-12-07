@@ -1,6 +1,6 @@
 <script lang="ts">
   import { i18n } from './i18n.svelte';
-  import { formatCost, formatCount, formatPercent, formatUsageLine, type UsageData } from './usage';
+  import { formatCost, formatCount, formatPercent, formatSeconds, formatTps, formatUsageLine, type UsageData } from './usage';
 
   let {
     usage,
@@ -21,6 +21,8 @@
         <dt>{i18n.t('inputTokens')}</dt><dd class="num">{formatCount(usage.inputTokens, i18n.locale)}</dd>
         <dt>{i18n.t('outputTokens')}</dt><dd class="num">{formatCount(usage.outputTokens, i18n.locale)}</dd>
         <dt>{i18n.t('cacheHit')}</dt><dd class="num">{formatPercent(usage.hitRate, i18n.locale)}</dd>
+        <dt>{i18n.t('ttft')}</dt><dd class="num">{formatSeconds(usage.ttftMs, i18n.locale)}</dd>
+        <dt>{i18n.t('tps')}</dt><dd class="num">{formatTps(usage, i18n.locale)}</dd>
         <dt>{i18n.t('cost')}</dt><dd class="num">{formatCost(usage, i18n.locale)}</dd>
       </dl>
       <div class="note">{usage.costEstimated ? i18n.t('appEstimate') : i18n.t('providerReported')}</div>

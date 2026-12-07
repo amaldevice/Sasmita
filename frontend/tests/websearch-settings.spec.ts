@@ -30,7 +30,13 @@ test('master switch, ordered chain, keyless cards, and ID/EN copy', async ({ pag
   await page.getByTestId('websearch-searxng-test').click();
   await expect(page.getByTestId('websearch-row-searxng')).toContainText('Connected');
 
-  await page.getByTestId('websearch-lang').click();
+  await expect(page.getByTestId('websearch-settings')).toContainText('Pencarian web');
+  await expect(page.getByTestId('websearch-settings')).toContainText('Tanpa key');
+
+  // The panel follows the global locale; it has no switch of its own.
+  await expect(page.getByTestId('websearch-lang')).toHaveCount(0);
+  await page.getByTestId('lang-en').click();
   await expect(page.getByTestId('websearch-settings')).toContainText('Web search');
   await expect(page.getByTestId('websearch-settings')).toContainText('Shared pool');
+  await expect(page.getByTestId('websearch-settings')).not.toContainText('Pencarian web');
 });
