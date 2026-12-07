@@ -27,23 +27,70 @@ func (f *fakeRunner) Run(_ context.Context, args []string, stdin string) ([]byte
 }
 
 func TestKeychainPutKeepsSecretOutOfArguments(t *testing.T) {
-	runner := &fakeRunner{}
+	runner := &fakeRunner{out: []byte("super-secret-key\n")}
 	store := secrets.Keychain{Service: "Sasmita", Runner: runner}
 	if err := store.Put(t.Context(), "profile-1", "super-secret-key"); err != nil {
 		t.Fatal(err)
 	}
-	if len(runner.args) != 1 {
-		t.Fatalf("invocations = %d", len(runner.args))
+	if len(runner.args) != 2 {
+		t.Fatalf("invocations = %d, want write then read-back", len(runner.args))
 	}
-	want := []string{"add-generic-password", "-a", "profile-1", "-s", "Sasmita", "-T", "", "-U", "-w"}
-	if !slices.Equal(runner.args[0], want) {
+	if want := []string{"-i"}; !slices.Equal(runner.args[0], want) {
 		t.Fatalf("args = %v, want %v", runner.args[0], want)
 	}
 	if strings.Contains(fmt.Sprint(runner.args[0]), "super-secret-key") {
 		t.Fatalf("secret leaked into argv: %v", runner.args[0])
 	}
-	if runner.stdin[0] != "super-secret-key" {
-		t.Fatalf("secret was not supplied on stdin: %q", runner.stdin[0])
+	want := `add-generic-password -a "profile-1" -s "Sasmita" -T "" -U -w "super-secret-key"` + "\n"
+	if runner.stdin[0] != want {
+		t.Fatalf("stdin = %q, want %q", runner.stdin[0], want)
+	}
+}
+
+// A store that accepts the write but keeps nothing must fail loudly instead of
+// leaving a profile that looks configured and answers 401.
+func TestKeychainPutRejectsAnEmptyStoredSecret(t *testing.T) {
+	runner := &fakeRunner{out: []byte("\n")}
+	store := secrets.Keychain{Service: "Sasmita", Runner: runner}
+	if err := store.Put(t.Context(), "profile-1", "super-secret-key"); err == nil {
+		t.Fatal("Put accepted an empty stored secret")
+	}
+}
+
+// The `-w` prompt truncates at 128 bytes; the whole key must reach the store.
+func TestKeychainPutSendsTheWholeLongSecret(t *testing.T) {
+	long := strings.Repeat("k", 566)
+	runner := &fakeRunner{out: []byte(long + "\n")}
+	store := secrets.Keychain{Service: "Sasmita", Runner: runner}
+	if err := store.Put(t.Context(), "profile-1", long); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(runner.stdin[0], long) {
+		t.Fatalf("stdin carried %d bytes, want the full %d", len(runner.stdin[0]), len(long))
+	}
+}
+
+func TestKeychainPutQuotesTheSecret(t *testing.T) {
+	secret := "pa\"ss\\word" // pa"ss\word
+	runner := &fakeRunner{out: []byte(secret + "\n")}
+	store := secrets.Keychain{Service: "Sasmita", Runner: runner}
+	if err := store.Put(t.Context(), "profile-1", secret); err != nil {
+		t.Fatal(err)
+	}
+	want := `add-generic-password -a "profile-1" -s "Sasmita" -T "" -U -w "pa\"ss\\word"` + "\n"
+	if runner.stdin[0] != want {
+		t.Fatalf("stdin = %q, want %q", runner.stdin[0], want)
+	}
+}
+
+func TestKeychainPutRejectsALineBreak(t *testing.T) {
+	runner := &fakeRunner{}
+	store := secrets.Keychain{Service: "Sasmita", Runner: runner}
+	if err := store.Put(t.Context(), "profile-1", "two\ncommands"); err == nil {
+		t.Fatal("Put accepted a secret with a line break")
+	}
+	if len(runner.args) != 0 {
+		t.Fatalf("a rejected secret still reached the store: %v", runner.args)
 	}
 }
 
