@@ -568,6 +568,12 @@ export class FakeIPC implements IPC {
   }
 
   async getConversation(conversationId: string): Promise<ConversationDetail> {
+    // `?reload=<ms>` widens the post-terminal window so a UI test can prove the
+    // streamed answer never blinks out while canonical history loads (#145).
+    const reloadMs = Number(new URLSearchParams(location.search).get('reload')) || 0;
+    if (reloadMs > 0 && this.state.runs.length > 0) {
+      await new Promise((resolve) => setTimeout(resolve, reloadMs));
+    }
     const detail = this.state.details[conversationId];
     if (!detail) throw new Error(`conversation ${conversationId} not found`);
     return structuredClone(detail);
