@@ -32,7 +32,7 @@
   import { type ReportPhase } from './lib/reportPhase';
   import Sidebar from './lib/Sidebar.svelte';
   import Spark from './lib/Spark.svelte';
-  import { i18n } from './lib/i18n.svelte';
+  import { i18n, isPlaceholderTitle } from './lib/i18n.svelte';
   import { createIPC, type IPC } from './lib/ipc';
   import { readingMode } from './lib/layouts';
   import { isActiveStatus } from './lib/runStatus';
@@ -231,7 +231,7 @@
   // must not render an empty user bubble or a blank Answer heading either.
   let threadMessages = $derived(
     (detail?.messages ?? []).filter(
-      (message) => message.text.trim() !== '' || (message.blocks?.length ?? 0) > 0 || (message.media?.length ?? 0) > 0,
+      (message) => (message.text ?? '').trim() !== '' || (message.blocks?.length ?? 0) > 0 || (message.media?.length ?? 0) > 0,
     ),
   );
   let isEmpty = $derived(threadMessages.length === 0 && !run.answer && !run.streaming);
@@ -275,9 +275,7 @@
         const created = await safe(() => shell.getConversation(id), null);
         if (!created) return;
         conversations = [created.conversation, ...conversations.filter((c) => c.id !== id)];
-        selectedId = id;
-        detail = created;
-        setReadingView('chat');
+        activateNewConversation(created);
       })();
     });
     // Reconnect to a live run: rebuild its UI from the persisted snapshot and
@@ -410,14 +408,15 @@
 
   async function resolveApproval(approval: Approval, decision: ApprovalDecision) {
     if (!ipc) return;
-    run.clearApproval();
+    const owner = run;
+    owner.clearApproval();
     try {
       await ipc.resolveApproval(approval.approvalId, decision, approval.arguments ?? '');
       await settleResolvedApproval(approval);
     } catch (cause) {
       // The decision did not reach the shell: put the card back so the user
       // can retry instead of staring at a run that waits forever.
-      run.approvalResolveFailed(approval);
+      owner.approvalResolveFailed(approval);
       handleSendError(cause);
     }
   }
@@ -585,26 +584,32 @@
   async function continueRun() {
     if (!ipc || !interrupted) return;
     const original = interrupted;
-    run.begin();
-    dispatchLifecycle({ type: 'submit', conversationId: selectedId, optimisticMessageId: '' });
-    const handle = await ipc.resumeRun(original.runId, listenerFor(selectedId));
-    if (!run.runId) run.setRunId(handle.runId);
-    await refreshRuns();
+    const conversationId = selectedId;
+    const owner = runStore.for(conversationId);
+    owner.begin();
+    dispatchLifecycle({ type: 'submit', conversationId, optimisticMessageId: '' });
+    const handle = await ipc.resumeRun(original.runId, listenerFor(conversationId));
+    if (!owner.runId) owner.setRunId(handle.runId);
+    await refreshRuns(conversationId);
   }
 
-  async function newChat() {
-    if (!ipc) return;
+  function activateNewConversation(loaded: ConversationDetail) {
     setReadingView('chat');
-    const created = await ipc.createConversation('p1', i18n.t('newTitle'), 'chat');
-    conversations = [created, ...conversations];
-    selectedId = created.id;
-    detail = await ipc.getConversation(created.id);
+    selectedId = loaded.conversation.id;
+    detail = loaded;
     stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
     // A brand-new chat owns no run history, so no interrupted banner or report
     // card from the previous chat may linger.
     runs = [];
     generationTasks = [];
+  }
+
+  async function newChat() {
+    if (!ipc) return;
+    const created = await ipc.createConversation('p1', i18n.t('newTitle'), 'chat');
+    conversations = [created, ...conversations];
+    activateNewConversation(await ipc.getConversation(created.id));
   }
 
   async function estimateSelection(kind: 'mode' | 'model', value: string) {
@@ -771,7 +776,7 @@
     // Read the placeholder state before the run: the run may replace `detail`
     // with the renamed conversation before the stream settles, which would make
     // a post-hoc check always false.
-    const autoTitled = detail.conversation.title === i18n.t('newTitle');
+    const autoTitled = isPlaceholderTitle(detail.conversation.title);
     // Every write names the conversation the attempt belongs to, so a switch
     // while `startRun` is pending cannot land in another chat's run UI.
     const owner = runStore.for(conversationId);

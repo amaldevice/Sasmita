@@ -207,6 +207,11 @@ test('streaming code is visible before storage and cannot run yet', async ({ pag
   await page.goto('/?fake=1&stream=1');
   await openLibrary(page);
   const pending = page.getByTestId('artifact-streaming');
+  await expect(pending.locator('h3')).toHaveText('Sedang ditulis');
+  await page.getByTestId('nav-settings').click();
+  await page.getByTestId('lang-en').click();
+  await openLibrary(page);
+  await expect(pending.locator('h3')).toHaveText('Being written');
   await expect(pending.getByTestId('artifact-code')).toContainText('streaming');
   const iframe = pending.getByTestId('artifact-iframe');
   expect(await iframe.getAttribute('src')).toBeNull();
