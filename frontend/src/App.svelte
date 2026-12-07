@@ -155,7 +155,14 @@
   let connectionIPC: ReturnType<typeof createConnectionIPC> | null = null;
 
   let readingView = $derived(readingMode(view));
-  let isEmpty = $derived((!detail || detail.messages.length === 0) && !run.answer && !run.streaming);
+  // The read model already drops tool-pair turns, but an older stored detail
+  // must not render an empty user bubble or a blank Answer heading either.
+  let threadMessages = $derived(
+    (detail?.messages ?? []).filter(
+      (message) => message.text.trim() !== '' || (message.blocks?.length ?? 0) > 0 || (message.media?.length ?? 0) > 0,
+    ),
+  );
+  let isEmpty = $derived(threadMessages.length === 0 && !run.answer && !run.streaming);
   let spotArtifact = $derived.by(() => {
     if (!run.artifactRef) return null;
     const id = run.artifactRef.replace(/^artifact:\/\//, '').split(/[?#/]/)[0];
@@ -1012,7 +1019,7 @@
             <EmptyState prompts={examplePrompts} onsuggest={(text) => void send(text)} />
           {/if}
 
-          {#each detail?.messages ?? [] as message (message.id)}
+          {#each threadMessages as message (message.id)}
             {#if message.role === 'assistant'}
               <div class="answer-group" data-testid="answer-group" data-format={format}>
                 {#if message.blocks && message.blocks.length > 0}
