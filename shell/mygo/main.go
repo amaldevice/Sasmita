@@ -158,6 +158,17 @@ func (s *shellService) ListProjects(ctx context.Context) ([]desktop.ProjectDTO, 
 	return s.bindings.ListProjects(ctx)
 }
 
+// Approval commands are bound by name: the inline card's decision buttons call
+// shellService.ResolveApproval, and startup hydration calls
+// shellService.ListPendingApprovals.
+func (s *shellService) ListPendingApprovals(ctx context.Context, conversationID string) ([]desktop.ApprovalDTO, error) {
+	return s.bindings.ListPendingApprovals(ctx, conversationID)
+}
+
+func (s *shellService) ResolveApproval(ctx context.Context, approvalID, decision, arguments string) error {
+	return s.bindings.ResolveApproval(ctx, approvalID, decision, arguments)
+}
+
 // NotifyApproval is the one-way binding used by the renderer's focus-gated
 // hook. The Go side checks frontmost state again, so a stale renderer cannot
 // produce a notification while Sasmita is in the foreground.
