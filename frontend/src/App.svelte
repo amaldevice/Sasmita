@@ -304,12 +304,25 @@
     run.clearApproval();
     try {
       await ipc.resolveApproval(approval.approvalId, decision, approval.arguments ?? '');
+      await settleResolvedApproval(approval);
     } catch (cause) {
       // The decision did not reach the shell: put the card back so the user
       // can retry instead of staring at a run that waits forever.
       run.approvalResolveFailed(approval);
       handleSendError(cause);
     }
+  }
+
+  // A card hydrated from persistence can belong to a run with no live stream
+  // (interrupted at restart). Once its decision is recorded there is nothing
+  // left to wake, so reconcile from the snapshot: the UI settles to the run's
+  // real status and offers Continue instead of spinning forever.
+  async function settleResolvedApproval(approval: Approval) {
+    const client = ipc;
+    if (!client) return;
+    const snapshot = await safe(() => client.getRunSnapshot(approval.runId), null);
+    await refreshRuns();
+    if (snapshot && !isActiveStatus(snapshot.status)) run.restore(snapshot, null);
   }
 
   // On terminal, reload canonical history from the typed binding so the

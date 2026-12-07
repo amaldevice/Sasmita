@@ -66,3 +66,47 @@ func TestEngineRunsToolLoopThroughDomainSignals(t *testing.T) {
 		t.Fatalf("tool pair = %+v", seen[domain.AgentToolPair])
 	}
 }
+
+// alwaysApproveGate models a decision that ended an approval wait: the result
+// carries the approval ID, unlike a call that policy or a grant let through.
+type alwaysApproveGate struct{}
+
+func (alwaysApproveGate) Authorize(context.Context, agent.ApprovalRequest) (agent.ApprovalResult, error) {
+	return agent.ApprovalResult{Allowed: true, ApprovalID: "apr-1"}, nil
+}
+
+// Waking from an approval wait is one step owned by the resumed run: the loop
+// announces the settled wait before it executes the authorized tool, so the
+// status change and its run.started event cannot race the tool loop.
+func TestApprovalResumeSignalPrecedesToolExecution(t *testing.T) {
+	registry := tools.New(tools.Config{ArtifactsDir: t.TempDir()})
+	engine := agent.New(agent.Config{
+		Provider: scriptedProvider{}, Tools: registry, Approvals: alwaysApproveGate{},
+		NewID: func() string { return "id" },
+	})
+	var kinds []domain.AgentSignalKind
+	_, err := engine.Run(context.Background(), agent.Request{
+		ConversationID: "conv-1", RunID: "run-1", ModelRef: "fake-model",
+		History: []domain.Message{{ID: "u1", Role: domain.RoleUser, Content: domain.TextContent("compute")}},
+	}, func(sig domain.AgentSignal) { kinds = append(kinds, sig.Kind) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, executed := -1, -1
+	for i, kind := range kinds {
+		switch kind {
+		case domain.AgentApprovalResolved:
+			if resolved >= 0 {
+				t.Fatalf("approval-resolved emitted more than once: %v", kinds)
+			}
+			resolved = i
+		case domain.AgentToolExecuted:
+			if executed < 0 {
+				executed = i
+			}
+		}
+	}
+	if resolved < 0 || executed < 0 || resolved > executed {
+		t.Fatalf("approval-resolved (index %d) must precede tool execution (index %d): %v", resolved, executed, kinds)
+	}
+}

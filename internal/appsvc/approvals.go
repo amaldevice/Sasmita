@@ -3,7 +3,6 @@ package appsvc
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"github.com/amaldevice/sasmita/internal/agent"
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -24,7 +23,7 @@ func (a approvalGateAdapter) Authorize(ctx context.Context, req agent.ApprovalRe
 		AllowedToolIDs: req.AllowedToolIDs, EnforceToolset: req.EnforceToolset,
 		OnPending: req.OnPending,
 	})
-	return agent.ApprovalResult{Allowed: result.Allowed, Denied: result.Denied, Reason: result.Reason}, err
+	return agent.ApprovalResult{Allowed: result.Allowed, Denied: result.Denied, ApprovalID: result.ApprovalID, Reason: result.Reason}, err
 }
 
 // GetApproval returns the stored decision record, including its argument hash
@@ -50,33 +49,8 @@ func (s *Service) PendingApprovals(ctx context.Context, conversationID string) (
 
 // ResolveApproval records allow once / always in this project / deny. If the
 // arguments on the table differ from the bound hash, the decision is rejected
-// and the run keeps waiting for a fresh approval (TAD §15.8).
+// and the run keeps waiting for a fresh approval (TAD §15.8). The run state is
+// not touched here: the resumed run owns the waiting -> running transition.
 func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision string, arguments json.RawMessage) error {
-	approval, err := s.store.GetApproval(ctx, approvalID)
-	if err != nil {
-		return err
-	}
-	if err := s.approvals.Resolve(ctx, approvalID, decision, arguments); err != nil {
-		return err
-	}
-	// The in-process waiter resumes; move the run back to running and keep the
-	// UI stream in sync. A run interrupted by a restart has no live waiter.
-	run, err := s.store.GetRun(ctx, approval.RunID)
-	if err != nil {
-		return err
-	}
-	if run.Status != domain.RunAwaitingApproval || !s.runtime.Has(run.ID) {
-		return nil
-	}
-	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.RunRunning, nil); err != nil {
-		if errors.Is(err, domain.ErrIllegalTransition) || errors.Is(err, domain.ErrTerminalRun) {
-			return nil
-		}
-		return err
-	}
-	raw, err := json.Marshal(domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunRunning)})
-	if err != nil {
-		return err
-	}
-	return s.runtime.Emit(run.ID, domain.EventRunStarted, raw, false)
+	return s.approvals.Resolve(ctx, approvalID, decision, arguments)
 }
