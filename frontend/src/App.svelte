@@ -36,6 +36,14 @@
   import { createIPC, type IPC } from './lib/ipc';
   import { readingMode } from './lib/layouts';
   import { isActiveStatus } from './lib/runStatus';
+  import {
+    initialSendState,
+    isSendBusy,
+    reduceSend,
+    rollbackOptimistic,
+    type SendAction,
+    type SendState,
+  } from './lib/sendState';
   import { initialShellState, reduceShell, type ShellAction, type ShellState } from './lib/shellState';
   import {
     completeOnboarding,
@@ -113,6 +121,15 @@
   function dispatch(action: ShellAction): ShellState {
     shell = reduceShell(shell, action);
     return shell;
+  }
+
+  // Ticket #145: one explicit lifecycle per send attempt. The reducer is pure;
+  // this is its only mutable owner, exactly like `shell` and `ChatRun`.
+  let lifecycle = $state<SendState>(initialSendState());
+
+  function dispatchLifecycle(action: SendAction): SendState {
+    lifecycle = reduceSend(lifecycle, action);
+    return lifecycle;
   }
 
   let view = $derived(shell.view);
@@ -194,6 +211,9 @@
     ),
   );
   let isEmpty = $derived(threadMessages.length === 0 && !run.answer && !run.streaming);
+  // The streamed answer outlives `run.streaming`: it stays until canonical
+  // history from GetConversation replaces it, so settling never flashes empty.
+  let streamedVisible = $derived(run.streaming || lifecycle.phase === 'reloading');
   let spotArtifact = $derived.by(() => {
     if (!run.artifactRef) return null;
     const id = run.artifactRef.replace(/^artifact:\/\//, '').split(/[?#/]/)[0];
@@ -244,6 +264,10 @@
       if (!snapshot) return;
       const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
       run.restore(snapshot, pending.find((item) => item.runId === id) ?? null);
+      const active = isActiveStatus(snapshot.status);
+      dispatchLifecycle({ type: 'restored', conversationId: selectedId, runId: id, active });
+      // A settled snapshot still needs its canonical history on screen.
+      if (!active) void reloadCanonical(selectedId, id);
     };
     window.addEventListener('sasmita:restore-run', (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
@@ -293,7 +317,15 @@
       await restoreRun(activeRun.runId);
     } else {
       const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-      if (pending.length > 0) run.hydrateApproval(pending[0]);
+      if (pending.length > 0) {
+        run.hydrateApproval(pending[0]);
+        dispatchLifecycle({
+          type: 'restored',
+          conversationId: selectedId,
+          runId: pending[0].runId,
+          active: true,
+        });
+      }
     }
     await refreshBadges();
     await hydrateSources();
@@ -360,25 +392,44 @@
     if (!client) return;
     const snapshot = await safe(() => client.getRunSnapshot(approval.runId), null);
     await refreshRuns();
-    if (snapshot && !isActiveStatus(snapshot.status)) run.restore(snapshot, null);
+    if (snapshot && !isActiveStatus(snapshot.status)) {
+      run.restore(snapshot, null);
+      // The decision ended the run: reload its canonical history once.
+      const conversationId = lifecycle.conversationId || selectedId;
+      if (lifecycle.phase !== 'reloading') {
+        dispatchLifecycle({ type: 'restored', conversationId, runId: approval.runId, active: false });
+        void reloadCanonical(conversationId, approval.runId);
+      }
+    }
   }
 
-  // On terminal, reload canonical history from the typed binding so the
-  // streamed answer is replaced by the persisted message. Run state is also
-  // refreshed so a recovered run can offer Continue.
-  $effect(() => {
-    if (ipc && run.runId && !run.streaming) {
-      const id = selectedId;
-      void ipc.getConversation(id).then((loaded) => { detail = loaded; });
-      void ipc.getRunSnapshot(run.runId).then((snapshot) => {
-        for (const event of snapshot.events) {
-          if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
-        }
-      });
-      void refreshRuns();
-      void refreshBadges();
+  // One explicit settling edge (#145): the terminal event moves the lifecycle
+  // to `reloading`, and only then is canonical history fetched. The streamed
+  // answer keeps rendering until `canonicalLoaded` lands, so nothing flashes.
+  function settleTurn(conversationId: string, runId: string): void {
+    const before = lifecycle.phase;
+    dispatchLifecycle({ type: 'terminal', conversationId });
+    if (before === 'reloading' || lifecycle.phase !== 'reloading') return;
+    void reloadCanonical(conversationId, runId);
+  }
+
+  async function reloadCanonical(conversationId: string, runId: string): Promise<void> {
+    const client = ipc;
+    if (!client) return;
+    const loaded = await safe(() => client.getConversation(conversationId), null);
+    // Replace the streamed answer in the same update that settles the
+    // lifecycle, so there is no frame with neither answer on screen.
+    if (loaded && selectedId === conversationId) detail = loaded;
+    dispatchLifecycle({ type: 'canonicalLoaded', conversationId });
+    if (runId) {
+      const snapshot = await safe(() => client.getRunSnapshot(runId), null);
+      for (const event of snapshot?.events ?? []) {
+        if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
+      }
     }
-  });
+    await refreshRuns();
+    void refreshBadges();
+  }
 
   function openPanel(artifact: ArtifactRecord) {
     dispatch({ type: 'OPEN_PANEL', artifact });
@@ -426,6 +477,7 @@
     detail = await ipc.getConversation(id);
     stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
+    dispatchLifecycle({ type: 'reset', conversationId: id });
     await refreshRuns();
     await refreshReports();
   }
@@ -462,6 +514,15 @@
   // replays go through run.restore instead, so history is never double-counted.
   function applyEvent(event: RunEvent): void {
     run.apply(event);
+    // The first event adopts the run id (#134); mirror it so the settling edge
+    // and Stop read the same id. A stale event cannot adopt over a new attempt.
+    if (lifecycle.phase === 'submitting' && run.runId) {
+      dispatchLifecycle({
+        type: 'streamStarted',
+        conversationId: lifecycle.conversationId,
+        runId: run.runId,
+      });
+    }
     if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
     recordUsageEvent(event);
     if (event.type === 'tool.approval_required' && run.approval) {
@@ -472,6 +533,7 @@
     if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
       void refreshBadges();
       void refreshReports();
+      settleTurn(lifecycle.conversationId, event.runId);
     }
   }
 
@@ -479,6 +541,7 @@
     if (!ipc || !interrupted) return;
     const original = interrupted;
     run.begin();
+    dispatchLifecycle({ type: 'submit', conversationId: selectedId, optimisticMessageId: '' });
     const handle = await ipc.resumeRun(original.runId, applyEvent);
     if (!run.runId) run.setRunId(handle.runId);
     await refreshRuns();
@@ -493,6 +556,7 @@
     detail = await ipc.getConversation(created.id);
     stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
+    dispatchLifecycle({ type: 'reset', conversationId: created.id });
   }
 
   async function estimateSelection(kind: 'mode' | 'model', value: string) {
@@ -628,7 +692,7 @@
   }
 
   async function send(text: string) {
-    if (!ipc || !detail || run.streaming) return;
+    if (!ipc || !detail || run.streaming || isSendBusy(lifecycle)) return;
     if (!providerId) {
       dispatch({ type: 'SET_NOTICE', notice: i18n.t('connectProviderFirst') });
       return;
@@ -645,10 +709,11 @@
     if (media.some((item) => capabilityOf(model, item.kind) === 'unknown')) {
       dispatch({ type: 'SET_NOTICE', notice: i18n.t('mediaUnknownNotice') });
     }
-    const before = detail.messages.length;
+    const conversationId = selectedId;
+    const optimisticMessageId = `local-${Date.now()}`;
     const userMessage = {
-      id: `local-${Date.now()}`,
-      conversationId: selectedId,
+      id: optimisticMessageId,
+      conversationId,
       role: 'user' as const,
       text,
       media: media.length > 0 ? media : undefined,
@@ -656,6 +721,7 @@
     };
     detail.messages = [...detail.messages, userMessage];
     run.begin();
+    dispatchLifecycle({ type: 'submit', conversationId, optimisticMessageId });
     // The send is accepted from the composer's point of view as soon as the
     // run begins; a refused send puts the attachments back for a retry.
     const pendingAttachments = attachments;
@@ -663,7 +729,7 @@
     try {
       const handle = await ipc.startRun(
         {
-          conversationId: selectedId, text, modelRef: refs, modeId, providerId,
+          conversationId, text, modelRef: refs, modeId, providerId,
           attachments: paths, mediaIds,
         },
         applyEvent,
@@ -672,12 +738,13 @@
       // fallback for a stream that produced none.
       if (!run.runId) run.setRunId(handle.runId);
     } catch (cause) {
-      // A refused send leaves no run and no optimistic user turn behind; the
-      // attachments stay so a one-click switch can retry immediately.
-      detail.messages = detail.messages.slice(0, before);
+      // A refused send rolls back only the optimistic turn this attempt made;
+      // the attachments stay so a one-click switch can retry immediately.
+      detail.messages = rollbackOptimistic(detail.messages, optimisticMessageId);
       attachments = pendingAttachments;
       const message = cause instanceof Error ? cause.message : String(cause);
       run.sendFailed(message);
+      dispatchLifecycle({ type: 'refused', conversationId, message });
       handleSendError(cause);
     }
   }
@@ -1189,6 +1256,8 @@
 
           {#if run.streaming}
             <Activity status={run.status} cancelling={run.cancelling} steps={run.steps} elapsedSeconds={run.elapsedSeconds} onCancel={() => void cancel()} />
+          {/if}
+          {#if streamedVisible}
             <div class="answer-group" data-testid="answer-group" data-format={format}>
               {#if run.visualPending}
                 <div class="visual-skeleton" data-testid="visual-skeleton" role="status" aria-label={i18n.t('buildingVisual')}>
