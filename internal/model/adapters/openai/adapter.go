@@ -321,7 +321,11 @@ type wireChunk struct {
 	Choices []struct {
 		Delta struct {
 			Content   string `json:"content"`
-			ToolCalls []struct {
+			// ReasoningContent (DeepSeek/Orvix) and Reasoning (OpenRouter)
+			// carry the same display-only reasoning stream.
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
+			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
 				Type     string `json:"type"`
@@ -394,6 +398,13 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 			return fmt.Errorf("invalid SSE chunk: %w", err)
 		}
 		for _, choice := range chunk.Choices {
+			// Reasoning is emitted before answer text; providers use one of the
+			// two field names, never both in the same chunk.
+			if reasoning := choice.Delta.ReasoningContent; reasoning != "" {
+				emit(model.StreamEvent{Kind: model.EventReasoningDelta, Text: reasoning})
+			} else if reasoning := choice.Delta.Reasoning; reasoning != "" {
+				emit(model.StreamEvent{Kind: model.EventReasoningDelta, Text: reasoning})
+			}
 			if choice.Delta.Content != "" {
 				emit(model.StreamEvent{Kind: model.EventTextDelta, Text: choice.Delta.Content})
 			}

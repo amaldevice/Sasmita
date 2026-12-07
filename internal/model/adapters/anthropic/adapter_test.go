@@ -2,6 +2,7 @@ package anthropic_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -231,6 +232,64 @@ func TestStableRequestPrefixIsByteExactPrefix(t *testing.T) {
 	stable := func(b []byte) []byte { return b[:len(b)-2] }
 	if !strings.HasPrefix(string(stable(p2)), string(stable(p1))) {
 		t.Fatalf("golden prefix broken\nturn 1: %s\nturn 2: %s", p1, p2)
+	}
+}
+
+// Anthropic thinking streams as `thinking_delta` chunks before the answer. The
+// deltas must reach the UI as reasoning events while the assembled thinking
+// block (with its signature) is still preserved verbatim (ticket #146).
+func TestStreamEmitsThinkingDeltasAndPreservesRawBlock(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, line := range []string{
+			`data: {"type":"message_start","message":{"usage":{"input_tokens":7,"output_tokens":0},"content":[]}}`,
+			`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"step one"}}`,
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":" and two"}}`,
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-xyz"}}`,
+			`data: {"type":"content_block_stop","index":0}`,
+			`data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
+			`data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"The answer"}}`,
+			`data: {"type":"content_block_stop","index":1}`,
+			`data: {"type":"message_delta","usage":{"output_tokens":3}}`,
+			`data: {"type":"message_stop"}`,
+		} {
+			fmt.Fprint(w, line+"\n\n")
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+		}
+	}))
+	defer srv.Close()
+
+	adapter := anthropic.Adapter{BaseURL: srv.URL, ProviderID: "anthropic"}
+	var reasoning []string
+	var answer []string
+	var blocks []json.RawMessage
+	err := adapter.Stream(t.Context(), model.StreamRequest{
+		Model: "claude-thinking", Messages: []model.Message{{Role: "user", Content: "Hi"}},
+	}, func(ev model.StreamEvent) {
+		switch ev.Kind {
+		case model.EventReasoningDelta:
+			reasoning = append(reasoning, ev.Text)
+		case model.EventTextDelta:
+			answer = append(answer, ev.Text)
+		case model.EventContentBlocks:
+			blocks = ev.ContentBlocks
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(reasoning, ""); got != "step one and two" {
+		t.Fatalf("streamed reasoning = %q", got)
+	}
+	if got := strings.Join(answer, ""); got != "The answer" {
+		t.Fatalf("streamed answer = %q", got)
+	}
+	want := `{"type":"thinking","thinking":"step one and two","signature":"sig-xyz"}`
+	if len(blocks) != 2 || string(blocks[0]) != want {
+		t.Fatalf("raw blocks = %s", blocks)
 	}
 }
 

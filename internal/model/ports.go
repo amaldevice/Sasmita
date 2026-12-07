@@ -53,11 +53,15 @@ const (
 	EventUsage
 	EventToolUse
 	EventContentBlocks
+	// EventReasoningDelta is a thinking/reasoning chunk that is display-only.
+	// It is never part of the final answer and never replayed as text.
+	EventReasoningDelta
 )
 
 // StreamEvent is a normalized provider event. Errors are returned from Stream.
 type StreamEvent struct {
-	Kind     StreamEventKind
+	Kind StreamEventKind
+	// Text is the delta for EventTextDelta and EventReasoningDelta.
 	Text     string
 	Usage    *Usage
 	ToolCall *ToolCall
