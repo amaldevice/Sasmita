@@ -4,7 +4,7 @@
   // versioned export that preserves approved work (#87).
   import { i18n } from './i18n.svelte';
   import Icon from './Icon.svelte';
-  import { canCancel, canMutate, canPause, type ReportPhase } from './reportPhase';
+  import { canCancel, canMutate, canPause, canResume, type ReportPhase } from './reportPhase';
   import type { GenerationTask, SectionState } from './types';
 
   type OutlineDraft = { title: string; requirements: string };
@@ -261,7 +261,7 @@
       <button data-testid="report-pause" disabled={!canPause(task.status)} onclick={onPause}>
         {i18n.t('reportPause')}
       </button>
-      <button data-testid="report-resume" disabled={task.status !== 'paused' && task.status !== 'drafting'} onclick={onResume}>
+      <button data-testid="report-resume" disabled={!canResume(task.status)} onclick={onResume}>
         {i18n.t('reportResume')}
       </button>
       <button data-testid="report-cancel" disabled={!canCancel(task.status)} onclick={onCancel}>
