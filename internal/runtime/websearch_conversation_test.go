@@ -110,3 +110,55 @@ func TestWebSearchConversationAllowanceScopedToSnapshot(t *testing.T) {
 		t.Fatalf("allowance survived chain change: %+v err %v", result, err)
 	}
 }
+
+// "Allow for this conversation" on the card in front of the user must let that
+// same call through. The allowance covers the rest of the conversation; the
+// waiting call itself is the one the user just approved, so denying it would
+// make the button look like Deny (ticket #133).
+func TestWebSearchAllowConversationWakesWaitingCall(t *testing.T) {
+	ctx := context.Background()
+	engine := policy.New()
+	args := json.RawMessage(`{"query":"x"}`)
+	store := &noFindStore{}
+	coordinator := runtime.NewApprovalCoordinator(store, engine)
+
+	type outcome struct {
+		result runtime.ApprovalResult
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		result, err := coordinator.Authorize(ctx, runtime.ApprovalRequest{
+			RunID: "run", ConversationID: "conv", CallID: "call-now", ToolID: "websearch", Arguments: args,
+		})
+		done <- outcome{result: result, err: err}
+	}()
+
+	// Wait for the card to be persisted before answering it.
+	var pending *domain.Approval
+	for i := 0; i < 100 && pending == nil; i++ {
+		if store.approval != nil {
+			pending = store.approval
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if pending == nil {
+		t.Fatal("no approval card was created")
+	}
+	if err := coordinator.Resolve(ctx, pending.ID, domain.ApprovalAllowConversation, args); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("Authorize: %v", got.err)
+		}
+		if !got.result.Allowed || got.result.Denied {
+			t.Fatalf("allow_conversation denied the call it approved: %+v", got.result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiting call was never woken")
+	}
+}

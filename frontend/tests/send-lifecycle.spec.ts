@@ -2,7 +2,6 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   initialSendState,
   isSendBusy,
-  keepsStreamedAnswer,
   reduceSend,
   rollbackOptimistic,
 } from '../src/lib/sendState';
@@ -35,13 +34,10 @@ test('a send walks idle -> submitting -> streaming -> reloading -> settled', () 
 
   state = reduceSend(state, { type: 'terminal', conversationId: CONV });
   expect(state.phase).toBe('reloading');
-  // The streamed answer must stay on screen while canonical history loads.
-  expect(keepsStreamedAnswer(state)).toBe(true);
 
   state = reduceSend(state, { type: 'canonicalLoaded', conversationId: CONV });
   expect(state.phase).toBe('settled');
   expect(state.optimisticMessageId).toBe('');
-  expect(keepsStreamedAnswer(state)).toBe(false);
   expect(isSendBusy(state)).toBe(false);
 });
 
@@ -65,7 +61,6 @@ test('a failed run that never streamed an event still reloads canonical history'
   });
   state = reduceSend(state, { type: 'terminal', conversationId: CONV });
   expect(state.phase).toBe('reloading');
-  expect(keepsStreamedAnswer(state)).toBe(true);
 });
 
 test('a stale reload cannot settle the attempt that replaced it', () => {
@@ -129,7 +124,6 @@ test('a restored snapshot resumes the lifecycle at the phase it really is in', (
     active: false,
   });
   expect(settled.phase).toBe('reloading');
-  expect(keepsStreamedAnswer(settled)).toBe(true);
 });
 
 /** Watch every DOM mutation and count moments where no answer is on screen. */

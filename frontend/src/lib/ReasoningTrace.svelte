@@ -26,7 +26,7 @@
   }
   .reasoning-summary {
     cursor: pointer; user-select: none;
-    font: 500 12px var(--mono); letter-spacing: 0.04em; text-transform: uppercase;
+    font-size: 12px; font-weight: 500;
   }
   .reasoning-summary:hover { color: var(--text); }
   .reasoning[data-live='true'] .reasoning-summary { color: var(--accent); }

@@ -29,16 +29,23 @@ export function runStateFor(states: RunStates, conversationId: string): ChatRunS
   return states[conversationId] ?? initialRunState();
 }
 
+/** Record one conversation's run UI, leaving every other conversation intact. */
+export function writeRun(
+  states: RunStates,
+  conversationId: string,
+  next: ChatRunState,
+): RunStates {
+  if (next === runStateFor(states, conversationId)) return states;
+  return { ...states, [conversationId]: next };
+}
+
 /** Reduce one run action into the conversation it names, leaving others intact. */
 export function reduceScopedRun(
   states: RunStates,
   conversationId: string,
   action: RunUIAction,
 ): RunStates {
-  const current = runStateFor(states, conversationId);
-  const next = reduceRun(current, action);
-  if (next === current) return states;
-  return { ...states, [conversationId]: next };
+  return writeRun(states, conversationId, reduceRun(runStateFor(states, conversationId), action));
 }
 
 export function sendStateFor(states: SendStates, conversationId: string): SendState {
@@ -63,8 +70,7 @@ export type SourcePanels = Record<string, SourcePanel>;
 
 export type SourcePanelAction =
   | { type: 'toggle'; key: string }
-  | { type: 'cite'; key: string; n: number }
-  | { type: 'close'; key: string };
+  | { type: 'cite'; key: string; n: number };
 
 export function reduceSourcePanels(panels: SourcePanels, action: SourcePanelAction): SourcePanels {
   const current = panels[action.key] ?? { open: false, highlight: 0 };
@@ -73,7 +79,5 @@ export function reduceSourcePanels(panels: SourcePanels, action: SourcePanelActi
       return { ...panels, [action.key]: { ...current, open: !current.open } };
     case 'cite':
       return { ...panels, [action.key]: { open: true, highlight: action.n } };
-    case 'close':
-      return { ...panels, [action.key]: { ...current, open: false } };
   }
 }

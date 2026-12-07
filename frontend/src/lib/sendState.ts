@@ -28,16 +28,10 @@ export type SendAction =
   | { type: 'terminal'; conversationId: string }
   | { type: 'canonicalLoaded'; conversationId: string }
   | { type: 'refused'; conversationId: string; message: string }
-  | { type: 'restored'; conversationId: string; runId: string; active: boolean }
-  | { type: 'reset'; conversationId: string };
+  | { type: 'restored'; conversationId: string; runId: string; active: boolean };
 
 export function initialSendState(conversationId = ''): SendState {
   return { conversationId, phase: 'idle', runId: '', optimisticMessageId: '', error: '' };
-}
-
-/** The streamed answer stays on screen while the run settles and history loads. */
-export function keepsStreamedAnswer(state: SendState): boolean {
-  return state.phase === 'streaming' || state.phase === 'reloading';
 }
 
 /** Sending is refused while an attempt is in flight or its history is loading. */
@@ -83,8 +77,6 @@ export function reduceSend(state: SendState, action: SendAction): SendState {
         phase: action.active ? 'streaming' : 'reloading',
         optimisticMessageId: '',
       };
-    case 'reset':
-      return initialSendState(action.conversationId);
   }
 }
 

@@ -93,11 +93,11 @@ func (b Builder) Build(conversationID, modelRef, runID string, history []domain.
 				rawParts++
 			}
 		}
-		if rawParts == 0 && len(m.Content) == 1 && m.Content[0].Type != "reasoning" {
+		if rawParts == 0 && len(m.Content) == 1 && m.Content[0].Type != domain.PartReasoning {
 			out.Content = m.Content[0].Text
 		} else {
 			for _, p := range m.Content {
-				if p.Type == "reasoning" {
+				if p.Type == domain.PartReasoning {
 					// A Reasoning Trace is display-only: replaying it as a text
 					// block would leak reasoning into the prompt (ticket #146).
 					continue

@@ -321,7 +321,9 @@ func (c *ApprovalCoordinator) wait(ctx context.Context, a *domain.Approval, reas
 
 func decisionResult(decision, approvalID, reason string) ApprovalResult {
 	switch decision {
-	case domain.ApprovalAllowOnce, domain.ApprovalAlways:
+	// "Allow for this conversation" grants the call on the card as well as the
+	// rest of the conversation; the allowance itself is stored by Resolve.
+	case domain.ApprovalAllowOnce, domain.ApprovalAllowConversation, domain.ApprovalAlways:
 		return ApprovalResult{Allowed: true, ApprovalID: approvalID, Reason: reason}
 	default:
 		return ApprovalResult{Denied: true, ApprovalID: approvalID, Reason: reason}

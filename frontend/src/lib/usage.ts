@@ -195,11 +195,9 @@ export function formatCost(value: UsageData | number, locale: Locale): string {
 }
 
 /** DESIGN.md: `waktu ↑ input ↓ output % cache`, monospace data only. */
-export function formatUsageLine(usage: UsageData, locale: Locale): string {
-  const waktu = usage.durationMs > 0
-    ? `${numberFormat(locale).format(Math.round(usage.durationMs / 100) / 10)}s`
-    : '—';
-  return `${waktu} ↑ ${formatCount(usage.inputTokens, locale)} ↓ ${formatCount(usage.outputTokens, locale)} ${formatPercent(usage.hitRate, locale)} cache · TTFT ${formatSeconds(usage.ttftMs, locale)} · ${formatTps(usage, locale)} tok/s`;
+export function formatUsageLine(usage: UsageData, locale: Locale, tpsUnit: string): string {
+  const waktu = formatSeconds(usage.durationMs, locale);
+  return `${waktu} ↑ ${formatCount(usage.inputTokens, locale)} ↓ ${formatCount(usage.outputTokens, locale)} ${formatPercent(usage.hitRate, locale)} cache · TTFT ${formatSeconds(usage.ttftMs, locale)} · ${formatTps(usage, locale)} ${tpsUnit}`;
 }
 
 /** A latency figure in seconds; `—` when it was never measured. */

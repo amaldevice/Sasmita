@@ -29,6 +29,35 @@ func TestRunEventJSONShape(t *testing.T) {
 	}
 }
 
+// The live usage popover reads the emitted event payload directly, so the
+// usage object must use the same camelCase keys as the UsageDTO the reload
+// path returns. A missing tag silently zeroes every live figure (ticket #140).
+func TestUsagePayloadJSONShape(t *testing.T) {
+	payload := domain.UsagePayload{Usage: domain.Usage{
+		ProviderID: "p", ModelID: "m",
+		InputTokens: 12, OutputTokens: 4, CacheReadTokens: 3,
+		TTFTMs: 400, GenerationMs: 2000,
+	}}
+	got, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Usage map[string]any `json:"usage"`
+	}
+	if err := json.Unmarshal(got, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"inputTokens", "outputTokens", "cacheReadTokens", "ttftMs", "generationMs"} {
+		if _, ok := decoded.Usage[key]; !ok {
+			t.Errorf("usage payload is missing %q: %s", key, got)
+		}
+	}
+	if decoded.Usage["ttftMs"] != float64(400) || decoded.Usage["generationMs"] != float64(2000) {
+		t.Errorf("timing did not survive the wire: %s", got)
+	}
+}
+
 func TestRunStatusTerminal(t *testing.T) {
 	for _, s := range []domain.RunStatus{domain.RunCompleted, domain.RunFailed, domain.RunCancelled} {
 		if !s.Terminal() {

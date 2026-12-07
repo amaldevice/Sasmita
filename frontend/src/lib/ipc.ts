@@ -877,8 +877,16 @@ export class FakeIPC implements IPC {
     if (!placeholders.includes(detail.conversation.title)) return;
     const clean = text.replace(/\s+/g, ' ').trim();
     if (!clean) return;
+    // Same rule as domain.DeriveConversationTitle: cut at 60 runes on a word
+    // boundary, then mark the cut with an ellipsis.
     const chars = [...clean];
-    const derived = chars.length <= 60 ? clean : `${chars.slice(0, 60).join('').trimEnd()}…`;
+    let derived = clean;
+    if (chars.length > 60) {
+      let cut = 60;
+      while (cut > 0 && chars[cut] !== ' ') cut--;
+      if (cut === 0) cut = 60;
+      derived = `${chars.slice(0, cut).join('').trim()}…`;
+    }
     const now = new Date().toISOString();
     const update = (c: Conversation): Conversation => ({ ...c, title: derived, updatedAt: now });
     this.state.conversations = this.state.conversations.map((c) =>

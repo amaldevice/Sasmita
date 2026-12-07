@@ -348,7 +348,7 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 		var mediaDTOs []AttachmentDTO
 		var reasoning strings.Builder
 		for _, part := range m.Content {
-			if part.Type == "reasoning" {
+			if part.Type == domain.PartReasoning {
 				reasoning.WriteString(part.Text)
 			}
 			if part.Type == "ui_block" && len(part.Raw) > 0 {

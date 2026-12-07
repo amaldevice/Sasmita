@@ -11,7 +11,7 @@
 
 {#if usage}
   {#if alwaysShow}
-    <div class="line num" data-testid="usage-line">{formatUsageLine(usage, i18n.locale)}</div>
+    <div class="line num" data-testid="usage-line">{formatUsageLine(usage, i18n.locale, i18n.t('tps'))}</div>
   {/if}
 
   {#if open}

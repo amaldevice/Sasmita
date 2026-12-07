@@ -50,6 +50,13 @@ type SearchResult struct {
 	Snippet        string
 }
 
+// Content part kinds. A part's Type names what it carries; reasoning is
+// display-only and never replayed into an active context (ticket #146).
+const (
+	PartText      = "text"
+	PartReasoning = "reasoning"
+)
+
 // ContentPart keeps message content structured so multimodal references and
 // tool-call IDs can be added without changing the wire shape.
 type ContentPart struct {
@@ -127,20 +134,20 @@ type Run struct {
 
 // Usage is a provider-reported (or explicitly estimated) token measurement.
 type Usage struct {
-	ProviderID       string
-	ModelID          string
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	UncachedTokens   int64
-	Estimated        bool
-	CostEstimate     string
+	ProviderID       string `json:"providerId"`
+	ModelID          string `json:"modelId"`
+	InputTokens      int64  `json:"inputTokens"`
+	OutputTokens     int64  `json:"outputTokens"`
+	CacheReadTokens  int64  `json:"cacheReadTokens"`
+	CacheWriteTokens int64  `json:"cacheWriteTokens"`
+	UncachedTokens   int64  `json:"uncachedTokens"`
+	Estimated        bool   `json:"estimated"`
+	CostEstimate     string `json:"costEstimate"`
 	// TTFTMs is request start to the first streamed delta; GenerationMs is the
 	// summed provider streaming span. Neither counts Approval waits or tool
 	// execution (ticket #140).
-	TTFTMs       int64
-	GenerationMs int64
+	TTFTMs       int64 `json:"ttftMs"`
+	GenerationMs int64 `json:"generationMs"`
 }
 
 // StartRunRequest is the typed IPC command payload for StartRun.

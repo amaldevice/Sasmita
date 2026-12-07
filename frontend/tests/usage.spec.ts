@@ -47,7 +47,9 @@ test('always-show-usage setting adds a monospace line that survives reload', asy
   await expect(line).toContainText('12');
   await expect(line).toContainText('25%');
   await expect(line).toContainText(/TTFT 0[.,]4s/);
-  await expect(line).toContainText(/2[.,]5 tok\/s/);
+  await expect(line).toContainText(/2[.,]5/);
+  // The TPS unit is localized: `Token/dtk` in Indonesian, `Tokens/s` in English.
+  await expect(line).toContainText(/Token/);
   expect(await line.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/mono/i);
 
   await page.reload();

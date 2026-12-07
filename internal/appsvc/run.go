@@ -630,7 +630,7 @@ func (s *Service) persistAssistant(ctx context.Context, run *domain.Run, text, r
 	if reasoning != "" {
 		// Display-only Reasoning Trace: no Raw block, so no adapter can ever
 		// replay it as prompt text (ticket #146).
-		parts = append(parts, domain.ContentPart{Type: "reasoning", Text: reasoning})
+		parts = append(parts, domain.ContentPart{Type: domain.PartReasoning, Text: reasoning})
 	}
 	hasText := false
 	for _, raw := range blocks {
