@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
@@ -75,11 +76,14 @@ type UsageDTO struct {
 }
 
 type MessageDTO struct {
-	ID             string            `json:"id"`
-	ConversationID string            `json:"conversationId"`
-	Role           string            `json:"role"`
-	Text           string            `json:"text"`
-	Blocks         []json.RawMessage `json:"blocks,omitempty"`
+	ID             string `json:"id"`
+	ConversationID string `json:"conversationId"`
+	Role           string `json:"role"`
+	Text           string `json:"text"`
+	// Reasoning is the display-only Reasoning Trace for this turn. It comes
+	// from the canonical read model, never from active context (ticket #146).
+	Reasoning string            `json:"reasoning,omitempty"`
+	Blocks    []json.RawMessage `json:"blocks,omitempty"`
 	// Media holds image preview descriptors derived from canonical image parts.
 	// It never contains image bytes.
 	Media     []AttachmentDTO `json:"media,omitempty"`
@@ -341,7 +345,11 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 	for _, m := range detail.Messages {
 		var blocks []json.RawMessage
 		var mediaDTOs []AttachmentDTO
+		var reasoning strings.Builder
 		for _, part := range m.Content {
+			if part.Type == "reasoning" {
+				reasoning.WriteString(part.Text)
+			}
 			if part.Type == "ui_block" && len(part.Raw) > 0 {
 				blocks = append(blocks, append(json.RawMessage(nil), part.Raw...))
 			}
@@ -356,7 +364,7 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 		}
 		messages = append(messages, MessageDTO{
 			ID: m.ID, ConversationID: m.ConversationID, Role: string(m.Role),
-			Text: m.Text(), Blocks: blocks, Media: mediaDTOs,
+			Text: m.Text(), Reasoning: reasoning.String(), Blocks: blocks, Media: mediaDTOs,
 			CreatedAt: m.CreatedAt, RunID: m.RunID, Usage: usageDTO(m.Usage),
 		})
 	}

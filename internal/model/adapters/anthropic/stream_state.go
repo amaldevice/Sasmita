@@ -127,6 +127,11 @@ func (a *streamAccumulator) applyDelta(index int, delta streamDelta, emit func(m
 		}
 	case "thinking_delta":
 		block.thinking += delta.Thinking
+		// The assembled block keeps the raw thinking text and signature for
+		// replay; the same chunk also drives the live Reasoning Trace.
+		if delta.Thinking != "" {
+			emit(model.StreamEvent{Kind: model.EventReasoningDelta, Text: delta.Thinking})
+		}
 	case "signature_delta":
 		block.signature += delta.Signature
 	case "input_json_delta":

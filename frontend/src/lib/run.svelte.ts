@@ -12,6 +12,8 @@ export class ChatRun {
 
   get runId(): string { return this.state.runId; }
   get answer(): string { return this.state.answer; }
+  /** Live Reasoning Trace for this run, shown while streaming. */
+  get reasoning(): string { return this.state.reasoning; }
   get streaming(): boolean { return isStreaming(this.state); }
   get status(): string { return this.state.status; }
   get cancelling(): boolean { return isCancelling(this.state); }
