@@ -20,7 +20,7 @@ func TestExamplePromptCatalogIsSeededForVisualAnswers(t *testing.T) {
 			t.Fatalf("duplicate prompt id %q", prompt.ID)
 		}
 		seen[prompt.ID] = true
-		if prompt.ID == "" || prompt.Prompt == "" || prompt.VisualHint == "" {
+		if prompt.ID == "" || prompt.Prompt == "" || prompt.PromptEN == "" || prompt.VisualHint == "" {
 			t.Fatalf("incomplete catalog entry: %+v", prompt)
 		}
 		if prompt.TitleID == "" || prompt.TitleEN == "" || prompt.DetailID == "" || prompt.DetailEN == "" {

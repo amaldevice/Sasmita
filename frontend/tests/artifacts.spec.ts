@@ -128,6 +128,16 @@ test('bridge rejects wrong origin, wrong source, unknown types and oversized sta
   await expect(page.getByTestId('artifact-size')).toHaveCount(0);
 });
 
+test('artifact frame status follows the active locale', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('sasmita.locale', 'en'));
+  await page.goto('/?fake=1');
+  await openLibrary(page);
+  await page.getByTestId('artifact-row').nth(1).click();
+  const frame = page.getByTestId('artifact-frame');
+  await expect(frame).toHaveAttribute('data-status', 'froze_view');
+  await expect(frame.getByTestId('artifact-status')).toHaveText('frozen');
+});
+
 test('explicit Run clears a frozen artifact without auto-running it', async ({ page }) => {
   await page.goto('/?fake=1');
   await openLibrary(page);

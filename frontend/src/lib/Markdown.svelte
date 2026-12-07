@@ -3,6 +3,7 @@
   // a real element, so model output cannot inject HTML. Source chips stay
   // buttons when the run has a matching search source (ticket #136).
   import { parseMarkdown, type Block, type Inline } from './markdown';
+  import { i18n } from './i18n.svelte';
   import type { SearchSource } from './types';
 
   let {
@@ -31,7 +32,7 @@
           type="button"
           class="cite"
           data-testid={`cite-${node.n}`}
-          aria-label={`Sumber ${node.n}`}
+          aria-label={`${i18n.t('sourceLabel')} ${node.n}`}
           onclick={() => onCite?.(node.n)}
         >{node.n}</button>
       {:else if node.type === 'cite'}[{node.n}]{/if}

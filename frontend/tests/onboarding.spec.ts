@@ -83,7 +83,7 @@ test('empty state has a heading, one sentence and 2x2 cards wired to the run pat
   await page.getByTestId('toggle-language').click();
   await expect(page.getByTestId('empty-title')).toHaveText('Start with a first question');
 
-  const prompt = 'Jelaskan alur training neural network dengan diagram';
+  const prompt = 'Explain the neural-network training flow with a diagram';
   await cards.first().click();
   await expect(page.getByTestId('user-message').locator('p')).toHaveText(prompt);
   await expect(page.getByTestId('assistant-answer').locator('p')).toBeVisible({ timeout: 15_000 });
