@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { i18n } from './i18n.svelte';
   import {
     createWebSearchIPC,
     type ConnectionResult,
@@ -10,7 +11,6 @@
 
   const ipc = createWebSearchIPC();
   let providers = $state<WebSearchProvider[]>([]);
-  let lang = $state<'id' | 'en'>('id');
   let results = $state<Record<string, ConnectionResult | null>>({});
   let error = $state('');
   let searxngUrl = $state('http://127.0.0.1:8888');
@@ -78,7 +78,7 @@
       notDetected: 'Not detected on the local port.',
     },
   };
-  const t = $derived(copy[lang]);
+  const t = $derived(copy[i18n.locale]);
   const master = $derived(providers.some((item) => item.enabled));
 
   async function reload() {
@@ -138,9 +138,6 @@
   <header>
     <h2>{t.title}</h2>
     <div class="head-actions">
-      <button class="lang" data-testid="websearch-lang" onclick={() => (lang = lang === 'id' ? 'en' : 'id')}>
-        {lang === 'id' ? 'EN' : 'ID'}
-      </button>
       <button onclick={onClose} aria-label={t.close}>{t.close}</button>
     </div>
   </header>

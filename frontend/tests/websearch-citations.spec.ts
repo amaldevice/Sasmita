@@ -27,4 +27,9 @@ test('inline markers open a source panel; model-mentioned URLs stay plain text',
 
   await page.reload();
   await expect(page.getByTestId('cite-1')).toBeVisible();
+
+  // The same citations and source panel read in English.
+  await page.getByTestId('toggle-language').click();
+  await expect(page.getByTestId('sources-toggle')).toContainText('2 sources · Show sources');
+  await expect(page.getByTestId('cite-1')).toHaveAttribute('aria-label', 'Source 1');
 });
