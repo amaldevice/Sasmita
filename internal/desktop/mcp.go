@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -123,6 +124,7 @@ func (s *Service) TestMCPServer(ctx context.Context, id string) (MCPTestResultDT
 	for _, tool := range result.Tools {
 		out.Tools = append(out.Tools, mcpToolDTO(tool))
 	}
+	s.refreshMCPTools()
 	return out, nil
 }
 
@@ -130,21 +132,45 @@ func (s *Service) EnableMCPServer(ctx context.Context, id string) error {
 	if s.mcp == nil {
 		return errMCPUnavailable
 	}
-	return s.mcp.Enable(ctx, id)
+	if err := s.mcp.Enable(ctx, id); err != nil {
+		return err
+	}
+	s.refreshMCPTools()
+	return nil
 }
 
 func (s *Service) DisableMCPServer(ctx context.Context, id string) error {
 	if s.mcp == nil {
 		return errMCPUnavailable
 	}
-	return s.mcp.Disable(ctx, id)
+	if err := s.mcp.Disable(ctx, id); err != nil {
+		return err
+	}
+	s.refreshMCPTools()
+	return nil
 }
 
 func (s *Service) RemoveMCPServer(ctx context.Context, id string) error {
 	if s.mcp == nil {
 		return errMCPUnavailable
 	}
-	return s.mcp.Remove(ctx, id)
+	if err := s.mcp.Remove(ctx, id); err != nil {
+		return err
+	}
+	s.refreshMCPTools()
+	return nil
+}
+
+// refreshMCPTools publishes the enabled server set to discovery so a newly
+// started conversation can use it without an app restart (#139). A failure is
+// logged, never returned: the lifecycle change already persisted.
+func (s *Service) refreshMCPTools() {
+	if s.svc == nil {
+		return
+	}
+	if err := s.svc.RefreshTools(); err != nil {
+		log.Printf("MCP tool refresh: %v", err)
+	}
 }
 
 func mcpServerDTO(server domain.MCPServer) MCPServerDTO {

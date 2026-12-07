@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -86,6 +87,9 @@ type Result struct {
 }
 
 type Registry struct {
+	// mu guards tools and defs: a discovery refresh may run while a
+	// conversation is executing tool calls (#139).
+	mu        sync.RWMutex
 	tools     map[string]*boundedTool
 	defs      []model.ToolDefinition
 	artifacts *ArtifactStore
@@ -142,12 +146,29 @@ func (r *Registry) RegisterDiscovery(t Tool) {
 	if spec.MaxOutputBytes <= 0 || spec.MaxOutputBytes > r.outputCap {
 		spec.MaxOutputBytes = r.outputCap
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.tools[spec.Name] = &boundedTool{tool: t, spec: spec}
+}
+
+// ClearDiscovery removes every discovery-only tool with the given source. It
+// never touches the frozen provider list (ADR-0003); callers use it before
+// re-registering a changed set so stale entries cannot linger.
+func (r *Registry) ClearDiscovery(source string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, bt := range r.tools {
+		if bt.spec.Source == source {
+			delete(r.tools, name)
+		}
+	}
 }
 
 // EnabledSpecs returns every executable tool in deterministic name order,
 // including discovery-only tools that are not in the frozen Definitions.
 func (r *Registry) EnabledSpecs() []Spec {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	names := make([]string, 0, len(r.tools))
 	for name := range r.tools {
 		names = append(names, name)
@@ -168,6 +189,8 @@ func (r *Registry) register(t Tool) {
 	if spec.MaxOutputBytes <= 0 || spec.MaxOutputBytes > r.outputCap {
 		spec.MaxOutputBytes = r.outputCap
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.tools[spec.Name] = &boundedTool{tool: t, spec: spec}
 	r.defs = append(r.defs, model.ToolDefinition{
 		Name: spec.Name, Description: spec.Description, InputSchema: append(json.RawMessage(nil), spec.InputSchema...),
@@ -177,10 +200,14 @@ func (r *Registry) register(t Tool) {
 
 // Definitions returns a frozen copy of the tool schemas sent to the provider.
 func (r *Registry) Definitions() []model.ToolDefinition {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return append([]model.ToolDefinition(nil), r.defs...)
 }
 
 func (r *Registry) Spec(name string) (Spec, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	bt, ok := r.tools[name]
 	if !ok {
 		return Spec{}, false
@@ -190,7 +217,9 @@ func (r *Registry) Spec(name string) (Spec, bool) {
 
 // Execute dispatches one call under its timeout and output cap.
 func (r *Registry) Execute(ctx context.Context, call model.ToolCall) (Result, error) {
+	r.mu.RLock()
 	bt, ok := r.tools[call.Name]
+	r.mu.RUnlock()
 	if !ok {
 		return Result{}, fmt.Errorf("unknown tool %q", call.Name)
 	}

@@ -393,6 +393,9 @@ func (m *Manager) RegisterTools(registry *tools.Registry) error {
 	if err != nil {
 		return err
 	}
+	// A refresh replaces the previous MCP set so a disabled or removed server
+	// stops being discoverable and name collisions stay stable.
+	registry.ClearDiscovery(tools.SourceMCP)
 	for _, server := range servers {
 		if !server.Enabled {
 			continue
