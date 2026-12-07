@@ -187,9 +187,10 @@ test('a frozen artifact never runs from leftover library state', async ({ page }
   const frame = page.getByTestId('artifact-frame');
   await expect(frame).toHaveAttribute('data-status', 'froze_view');
   expect(await frame.getByTestId('artifact-iframe').getAttribute('src')).toBeNull();
-  // No store/pending affordance can promote a frozen artifact into a running view.
+  // What is frozen stays inspectable; only the store-and-run path is withheld.
+  await expect(frame.getByTestId('artifact-code')).toBeVisible();
+  await expect(frame.getByTestId('artifact-pending')).toBeVisible();
   await expect(frame.getByTestId('artifact-store')).toHaveCount(0);
-  await expect(frame.getByTestId('artifact-pending')).toHaveCount(0);
 });
 
 test('streaming code is visible before storage and cannot run yet', async ({ page }) => {
@@ -203,4 +204,6 @@ test('streaming code is visible before storage and cannot run yet', async ({ pag
   await pending.getByTestId('artifact-store').click();
   await expect.poll(async () => await iframe.getAttribute('src')).toContain('artifact://pending/');
   await expect(pending.getByTestId('artifact-code')).toHaveCount(0);
+  // Storing re-rendered the frame and the override survived: the iframe is live.
+  expect(await iframe.getAttribute('src')).toBe('artifact://pending/');
 });

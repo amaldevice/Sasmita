@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     ArtifactBridge,
     bridgeLog,
@@ -31,27 +32,32 @@
   let versionCount = $derived(artifact.versions.length);
 
   // The bridge belongs to one artifact: rebind and drop the previous artifact's
-  // view state whenever the frame is pointed at a different record.
+  // view state whenever the frame is pointed at a different record. `data` and
+  // the callbacks are read untracked so a new object identity from the parent
+  // does not restart the bridge and wipe the user's store override.
   $effect(() => {
     const id = artifact.id;
     const frame = frameEl;
+    if (!frame) return;
+
+    const declared = untrack(() => data);
+    const suggest = untrack(() => onSuggestPrompt);
     width = 0;
     height = 0;
     error = '';
     savedBytes = 0;
     storedOverride = '';
-    if (!frame) return;
 
     resetBridgeLog();
     const options: ArtifactBridgeOptions = {
       frame,
-      data,
+      data: declared,
       storage: localStorage,
       stateKey: `artifact.state.${id}`,
       onResize: (w, h) => { width = w; height = h; },
       onError: (message) => { error = message; },
       onSaveState: (bytes) => { savedBytes = bytes; },
-      onSuggestPrompt: (prompt) => onSuggestPrompt?.(prompt),
+      onSuggestPrompt: (prompt) => suggest?.(prompt),
     };
     const bridge = new ArtifactBridge(options);
     bridge.start();
@@ -78,12 +84,14 @@
     {/if}
   </header>
 
-  {#if !storedRef && artifact.status !== 'froze_view'}
+  {#if !storedRef}
     <pre class="code" data-testid="artifact-code">{source}</pre>
     <p class="note" data-testid="artifact-pending">{i18n.t('artifactPending')}</p>
-    <button class="store" data-testid="artifact-store" onclick={() => (storedOverride = 'artifact://' + artifact.id)}>
-      {i18n.t('storeAndRun')}
-    </button>
+    {#if artifact.status !== 'froze_view'}
+      <button class="store" data-testid="artifact-store" onclick={() => (storedOverride = 'artifact://' + artifact.id)}>
+        {i18n.t('storeAndRun')}
+      </button>
+    {/if}
   {/if}
 
   <!-- sandbox="allow-scripts" only: no allow-same-origin, never srcdoc. -->
