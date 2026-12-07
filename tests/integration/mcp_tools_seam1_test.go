@@ -184,6 +184,149 @@ func TestSeam1MCPToolsJoinDiscoveryWithSourceAndEgress(t *testing.T) {
 	}
 }
 
+// Seam 1 (#139): enabling a new MCP server must reach the discovery index so a
+// conversation started afterwards can find and call its tools, while an
+// already-active conversation keeps the tool list it was frozen with
+// (ADR-0001, ADR-0003). The refresh happens without restarting the service.
+func TestSeam1MCPToolsRefreshForNewConversationsOnly(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := repositories.New(db)
+	now := time.Now()
+	if err := store.CreateProject(ctx, &domain.Project{ID: "p1", Name: "Work", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	mgr := mcpmgr.NewManager(mcpmgr.ManagerConfig{
+		Store: store, Secrets: &mcpMemorySecrets{values: map[string]string{}},
+		NewID:         func() string { return fmt.Sprintf("mcp-refresh-%d", time.Now().UnixNano()) },
+		TerminateWait: 300 * time.Millisecond,
+	})
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	var calls atomic.Int32
+	var mu sync.Mutex
+	var bodies [][]byte
+	turns := []string{
+		discoverySSE("Mencari. ", "refresh-1", "find_tools", `{"query":"ping"}`),
+		mcpFinalSSE("Belum ada."),
+		discoverySSE("Mencari lagi. ", "refresh-2", "find_tools", `{"query":"ping"}`),
+		mcpFinalSSE("Ketemu."),
+		discoverySSE("Mencari. ", "refresh-3", "find_tools", `{"query":"ping"}`),
+		discoverySSE("Memanggil. ", "refresh-4", "call_tool", `{"name":"ping","args":{}}`),
+		mcpFinalSSE("Selesai."),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		i := int(calls.Add(1)) - 1
+		if i >= len(turns) {
+			i = len(turns) - 1
+		}
+		fmt.Fprint(w, turns[i])
+	}))
+	defer srv.Close()
+
+	// The service starts with no MCP server: its index knows only built-ins.
+	svc := appsvc.New(store, appsvc.Config{
+		Provider:      anthropic.Adapter{BaseURL: srv.URL, ProviderID: "anthropic"},
+		DefaultModel:  "gpt-test",
+		CoalesceSize:  8,
+		NewID:         newIDGenerator(),
+		EnableTools:   true,
+		ArtifactsDir:  t.TempDir(),
+		ToolOutputCap: 8192,
+		MCPTools:      mgr,
+	})
+	convA, err := svc.CreateConversation(ctx, "p1", "MCP refresh", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(conversationID, text string) []domain.RunEvent {
+		t.Helper()
+		h, err := svc.StartRun(ctx, domain.StartRunRequest{
+			ConversationID: conversationID, Text: text, ModelRef: "gpt-test", ModeID: "chat",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return drain(t, h)
+	}
+	if out, ok := toolOutput(t, run(convA.ID, "cari ping"), "find_tools"); !ok || !strings.Contains(out, `"count":0`) {
+		t.Fatalf("ping was findable before the server was enabled: %q", out)
+	}
+
+	// Add, test, and enable the server while the app is running. Only the
+	// explicit refresh is allowed to publish it to discovery.
+	server, err := mgr.Add(ctx, domain.AddMCPServerRequest{
+		Name: "fake", Command: os.Args[0], Args: []string{"-test.run=^$"},
+		Env: map[string]string{
+			mcpFakeServerEnv: "server",
+			mcpPIDFileEnv:    filepath.Join(t.TempDir(), "pid"),
+		},
+		StartupTimeout:    5 * time.Second,
+		CallTimeout:       300 * time.Millisecond,
+		IdleTimeout:       5 * time.Second,
+		Concurrency:       1,
+		PermissionProfile: "read_only",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := mgr.Test(ctx, server.ID); err != nil || !result.OK {
+		t.Fatalf("MCP Test = %+v (err %v)", result, err)
+	}
+	if err := mgr.Enable(ctx, server.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshTools(); err != nil {
+		t.Fatalf("RefreshTools: %v", err)
+	}
+
+	// The conversation that existed before the enable can now discover it too,
+	// but its frozen provider list must be unchanged.
+	if out, ok := toolOutput(t, run(convA.ID, "cari ping lagi"), "find_tools"); !ok || !strings.Contains(out, `"name":"ping"`) {
+		t.Fatalf("newly enabled MCP tool missing from discovery: %q", out)
+	}
+
+	convB, err := svc.CreateConversation(ctx, "p1", "MCP after enable", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := run(convB.ID, "cari dan panggil ping")
+	if out, ok := toolOutput(t, events, "find_tools"); !ok || !strings.Contains(out, `"name":"ping"`) {
+		t.Fatalf("new conversation cannot find the MCP tool: %q", out)
+	}
+	if out, ok := toolOutput(t, events, "ping"); !ok || !strings.Contains(out, "pong") {
+		t.Fatalf("new conversation cannot call the MCP tool: %+v", events)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) < len(turns) {
+		t.Fatalf("provider saw %d requests, want %d", len(bodies), len(turns))
+	}
+	base := nativeToolNames(t, bodies[0])
+	for i, body := range bodies {
+		names := nativeToolNames(t, body)
+		if contains(names, "ping") {
+			t.Fatalf("request %d leaked the MCP tool into the frozen list: %v", i, names)
+		}
+		if strings.Join(names, ",") != strings.Join(base, ",") {
+			t.Fatalf("request %d tool list changed after refresh: %v != %v", i, names, base)
+		}
+	}
+}
+
 // runMCPCall drives one call_tool envelope at a provider that answers once,
 // then finishes. When the profile needs consent, resolve records the decision.
 func runMCPCall(t *testing.T, tool, profile string, resolve func(*testing.T, *appsvc.Service, string, *appsvc.RunHandle) []domain.RunEvent) []domain.RunEvent {
