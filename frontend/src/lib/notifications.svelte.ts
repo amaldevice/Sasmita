@@ -1,4 +1,5 @@
 import { i18n } from './i18n.svelte';
+import { policyAction } from './policyText';
 import type { Approval } from './types';
 
 /**
@@ -26,6 +27,6 @@ export function notifyOnApproval(approval: Approval): void {
   const notify = bridgeNotifier();
   if (!notify) return;
   if (document.hidden || !document.hasFocus()) {
-    notify(i18n.t('approvalNeeded'), `${approval.action} — ${approval.resource}`);
+    notify(i18n.t('approvalNeeded'), `${policyAction(approval.action, i18n.locale)} — ${approval.resource}`);
   }
 }
