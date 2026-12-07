@@ -53,6 +53,13 @@ type Tool interface {
 	Execute(ctx context.Context, args json.RawMessage) (string, error)
 }
 
+// resultTool lets built-in tools populate Result metadata (such as ArtifactID
+// and ArtifactRef for Tier 2 artifacts) without relying on output truncation.
+type resultTool interface {
+	Tool
+	ExecuteResult(ctx context.Context, args json.RawMessage) (Result, error)
+}
+
 // ConversationSearcher is the repository capability the search tool needs;
 // no tool talks to SQL directly.
 type ConversationSearcher interface {
@@ -226,22 +233,22 @@ func (r *Registry) Execute(ctx context.Context, call model.ToolCall) (Result, er
 	start := time.Now()
 	runCtx, cancel := context.WithTimeout(ctx, bt.spec.Timeout)
 	defer cancel()
-	out, err := bt.tool.Execute(runCtx, call.Input)
+	result, err := bt.ExecuteResult(runCtx, call.Input)
+	result.Duration = time.Since(start)
 	if err != nil {
-		return Result{Duration: time.Since(start)}, err
+		return Result{Duration: result.Duration}, err
 	}
-	result := Result{Output: out, Duration: time.Since(start)}
-	if len(out) > bt.spec.MaxOutputBytes {
-		art, err := r.artifacts.Write(call.Name, out)
+	if len(result.Output) > bt.spec.MaxOutputBytes {
+		art, err := r.artifacts.Write(call.Name, result.Output)
 		if err != nil {
 			return result, err
 		}
-		summary := summarize(out, 256)
+		summary := summarize(result.Output, 256)
 		result.Output, result.Summary = summary, summary
 		result.ArtifactID, result.ArtifactRef, result.Truncated = art.ID, art.Ref, true
 		return result, nil
 	}
-	result.Summary = summarize(out, 256)
+	result.Summary = summarize(result.Output, 256)
 	return result, nil
 }
 
@@ -262,4 +269,14 @@ type boundedTool struct {
 func (b *boundedTool) Spec() Spec { return b.spec }
 func (b *boundedTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
 	return b.tool.Execute(ctx, args)
+}
+func (b *boundedTool) ExecuteResult(ctx context.Context, args json.RawMessage) (Result, error) {
+	if rt, ok := b.tool.(resultTool); ok {
+		return rt.ExecuteResult(ctx, args)
+	}
+	out, err := b.tool.Execute(ctx, args)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Output: out}, nil
 }

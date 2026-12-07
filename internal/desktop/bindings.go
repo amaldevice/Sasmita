@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
+	"github.com/amaldevice/sasmita/internal/artifacts"
 	"github.com/amaldevice/sasmita/internal/backup"
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/mcp"
@@ -205,6 +206,25 @@ type ApprovalDTO struct {
 	CreatedAt  string `json:"createdAt"`
 }
 
+type ArtifactVersionDTO struct {
+	Version    int    `json:"version"`
+	Ref        string `json:"ref"`
+	SHA256     string `json:"sha256"`
+	SizeBytes  int    `json:"sizeBytes"`
+	SourceKind string `json:"sourceKind"`
+}
+
+type ArtifactDTO struct {
+	ID             string               `json:"id"`
+	Ref            string               `json:"ref"`
+	URI            string               `json:"uri"`
+	Title          string               `json:"title"`
+	SourceKind     string               `json:"sourceKind"`
+	RuntimeVersion string               `json:"runtimeVersion"`
+	Status         string               `json:"status"`
+	Versions       []ArtifactVersionDTO `json:"versions"`
+}
+
 // Bindings is the typed IPC surface exposed to the frontend.
 type Bindings interface {
 	GenerationCommands
@@ -235,6 +255,8 @@ type Bindings interface {
 	ResolveApproval(ctx context.Context, approvalID, decision, arguments string) error
 	GetUIData(ctx context.Context, ref string, limit int) (UIDataDTO, error)
 	SaveUIState(ctx context.Context, runID, blockID string, patch json.RawMessage) error
+	ListArtifacts(ctx context.Context) ([]ArtifactDTO, error)
+	OpenArtifact(ctx context.Context, id string) (ArtifactDTO, error)
 	// RecoverArtifact is the explicit user Run after a watchdog freeze. The
 	// watchdog never calls it: froze_view stays sticky until this command.
 	RecoverArtifact(ctx context.Context, id string) error
@@ -545,6 +567,51 @@ func (s *Service) GetUIData(_ context.Context, ref string, limit int) (UIDataDTO
 
 func (s *Service) SaveUIState(ctx context.Context, runID, blockID string, patch json.RawMessage) error {
 	return s.svc.SaveUIState(ctx, runID, blockID, patch)
+}
+
+// ListArtifacts returns every persisted Tier 2 artifact with immutable version metadata.
+func (s *Service) ListArtifacts(ctx context.Context) ([]ArtifactDTO, error) {
+	items, err := s.svc.ListArtifacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ArtifactDTO, 0, len(items))
+	for _, a := range items {
+		out = append(out, artifactDTO(a))
+	}
+	return out, nil
+}
+
+// OpenArtifact loads one Tier 2 artifact by ID.
+func (s *Service) OpenArtifact(ctx context.Context, id string) (ArtifactDTO, error) {
+	a, err := s.svc.OpenArtifact(ctx, id)
+	if err != nil {
+		return ArtifactDTO{}, err
+	}
+	return artifactDTO(*a), nil
+}
+
+func artifactDTO(a artifacts.Artifact) ArtifactDTO {
+	versions := make([]ArtifactVersionDTO, 0, len(a.Versions))
+	for _, v := range a.Versions {
+		versions = append(versions, ArtifactVersionDTO{
+			Version:    v.Number,
+			Ref:        v.Ref,
+			SHA256:     v.SHA256,
+			SizeBytes:  v.Size,
+			SourceKind: string(v.Kind),
+		})
+	}
+	return ArtifactDTO{
+		ID:             a.ID,
+		Ref:            a.Ref,
+		URI:            a.URI,
+		Title:          a.DisplayTitle(),
+		SourceKind:     string(a.SourceKind),
+		RuntimeVersion: a.RuntimeVersion,
+		Status:         string(a.Status),
+		Versions:       versions,
+	}
 }
 
 // RecoverArtifact delegates the user-driven edge out of froze_view to the

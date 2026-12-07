@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/appsvc"
+	"github.com/amaldevice/sasmita/internal/desktop"
 	"github.com/amaldevice/sasmita/internal/watchdog"
 	"github.com/egoist/mygo"
 )
@@ -70,6 +71,16 @@ func (s *shellService) OpenArtifactWindow(_ context.Context, uri string) error {
 	// Untrusted is per window: no Go calls, no broad navigation, own process.
 	mygo.NewWindow(mygo.WindowOptions{Title: "Artifact", URL: uri, Page: mygo.PageOptions{Untrusted: true}})
 	return nil
+}
+
+// ListArtifacts returns persisted Tier 2 artifacts for chat cards and the library.
+func (s *shellService) ListArtifacts(ctx context.Context) ([]desktop.ArtifactDTO, error) {
+	return s.bindings.ListArtifacts(ctx)
+}
+
+// OpenArtifact returns one persisted Tier 2 artifact by ID.
+func (s *shellService) OpenArtifact(ctx context.Context, id string) (desktop.ArtifactDTO, error) {
+	return s.bindings.OpenArtifact(ctx, id)
 }
 
 // RecoverArtifact is the renderer's explicit "Run" for a frozen artifact. The

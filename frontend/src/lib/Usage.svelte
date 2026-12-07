@@ -40,7 +40,7 @@
     position: absolute;
     right: 16px;
     bottom: 12px;
-    z-index: 2;
+    z-index: 20;
     width: max-content;
     max-width: 320px;
     padding: 12px 14px;

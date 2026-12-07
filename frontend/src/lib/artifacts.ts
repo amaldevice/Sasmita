@@ -25,13 +25,51 @@ export interface ArtifactIPC {
   openArtifact(id: string): Promise<ArtifactRecord | null>;
   /** Explicit user Run: the only edge out of froze_view. */
   recoverArtifact(id: string): Promise<void>;
+  /** Opens a frozen/untrusted artifact in an isolated shell window. */
+  openArtifactWindow(uri: string): Promise<void>;
 }
 
-// Bound directly here: mygo.ts is generated and the artifact list is still a
-// seam-2 fixture, so only the recovery command crosses IPC for now.
+const listArtifactsBinding = bind<[], ArtifactRecord[]>(
+  'shellService.ListArtifacts', () => [],
+);
+const openArtifactBinding = bind<[string], ArtifactRecord | null>(
+  'shellService.OpenArtifact', (id: string) => [id],
+);
 const recoverArtifactBinding = bind<[string], void>(
   'shellService.RecoverArtifact', (id: string) => [id],
 );
+const openArtifactWindowBinding = bind<[string], void>(
+  'shellService.OpenArtifactWindow', (uri: string) => [uri],
+);
+const reportLiveArtifactsBinding = bind<[string[]], void>(
+  'shellService.ReportLiveArtifacts', (ids: string[]) => [ids],
+);
+
+export function reportLiveArtifacts(ids: string[]): void {
+  if (isMyGo()) void reportLiveArtifactsBinding(ids);
+}
+
+const ARTIFACT_REF_ID_RE = /^artifact:\/\/([A-Za-z0-9_-]{1,128})(?:[?#\/].*)?$/;
+const ARTIFACT_URI_GLOBAL_RE = /artifact:\/\/([A-Za-z0-9_-]{1,128})/g;
+
+export function artifactIdFromRef(ref: string): string {
+  const m = ARTIFACT_REF_ID_RE.exec(ref.trim());
+  return m ? m[1] : '';
+}
+
+export function extractArtifactIdsFromText(text: string): string[] {
+  if (!text) return [];
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const m of text.matchAll(ARTIFACT_URI_GLOBAL_RE)) {
+    const id = m[1];
+    if (!seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
 
 // Seam-2 fixture: replayed exactly like the RunEvent fixtures in ipc.ts.
 export const fixtureArtifacts: ArtifactRecord[] = [
@@ -81,17 +119,23 @@ export function createArtifactIPC(): ArtifactIPC {
   const fake = new URLSearchParams(location.search).get('fake') === '1' || !isMyGo();
   return {
     async listArtifacts() {
+      if (!fake) return listArtifactsBinding();
       return structuredClone(fixtureArtifacts);
     },
     async openArtifact(id: string) {
+      if (!fake) return openArtifactBinding(id);
       return structuredClone(fixtureArtifacts.find((a) => a.id === id) ?? null);
     },
     async recoverArtifact(id: string) {
-      if (!fake) await recoverArtifactBinding(id);
-      // The fixture is the list's state in both paths, so it follows the
-      // successful command and the refreshed record shows the artifact running.
+      if (!fake) {
+        await recoverArtifactBinding(id);
+        return;
+      }
       const artifact = fixtureArtifacts.find((a) => a.id === id);
       if (artifact?.status === 'froze_view') artifact.status = 'ok';
+    },
+    async openArtifactWindow(uri: string) {
+      if (!fake) await openArtifactWindowBinding(uri);
     },
   };
 }

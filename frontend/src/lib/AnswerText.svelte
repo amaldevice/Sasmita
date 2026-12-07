@@ -6,11 +6,17 @@
     text,
     sources = [],
     onCite,
-  }: { text: string; sources?: SearchSource[]; onCite?: (n: number) => void } = $props();
+    onArtifact,
+  }: {
+    text: string;
+    sources?: SearchSource[];
+    onCite?: (n: number) => void;
+    onArtifact?: (id: string) => void;
+  } = $props();
 </script>
 
 <div class="answer-body" data-testid="answer-text">
-  <Markdown {text} {sources} {onCite} />
+  <Markdown {text} {sources} {onCite} {onArtifact} />
 </div>
 
 

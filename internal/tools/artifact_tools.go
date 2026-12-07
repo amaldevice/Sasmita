@@ -37,15 +37,20 @@ func (createArtifactTool) Spec() Spec {
 }
 
 func (t createArtifactTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	res, err := t.ExecuteResult(ctx, args)
+	return res.Output, err
+}
+
+func (t createArtifactTool) ExecuteResult(ctx context.Context, args json.RawMessage) (Result, error) {
 	var in artifacts.CreateInput
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", fmt.Errorf("create_artifact: invalid arguments: %w", err)
+		return Result{}, fmt.Errorf("create_artifact: invalid arguments: %w", err)
 	}
 	a, err := t.editor.Create(ctx, in)
 	if err != nil {
-		return "", fmt.Errorf("create_artifact: %w", err)
+		return Result{}, fmt.Errorf("create_artifact: %w", err)
 	}
-	return artifactResult(a), nil
+	return artifactOutcome(a), nil
 }
 
 type editArtifactTool struct{ editor ArtifactEditor }
@@ -60,18 +65,23 @@ func (editArtifactTool) Spec() Spec {
 }
 
 func (t editArtifactTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	res, err := t.ExecuteResult(ctx, args)
+	return res.Output, err
+}
+
+func (t editArtifactTool) ExecuteResult(ctx context.Context, args json.RawMessage) (Result, error) {
 	var in struct {
-		ID    string         `json:"id"`
+		ID    string           `json:"id"`
 		Edits []artifacts.Edit `json:"edits"`
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", fmt.Errorf("edit_artifact: invalid arguments: %w", err)
+		return Result{}, fmt.Errorf("edit_artifact: invalid arguments: %w", err)
 	}
 	a, err := t.editor.Edit(ctx, in.ID, in.Edits)
 	if err != nil {
-		return "", fmt.Errorf("edit_artifact: %w", err)
+		return Result{}, fmt.Errorf("edit_artifact: %w", err)
 	}
-	return artifactResult(a), nil
+	return artifactOutcome(a), nil
 }
 
 type rewriteArtifactTool struct{ editor ArtifactEditor }
@@ -86,28 +96,41 @@ func (rewriteArtifactTool) Spec() Spec {
 }
 
 func (t rewriteArtifactTool) Execute(ctx context.Context, args json.RawMessage) (string, error) {
+	res, err := t.ExecuteResult(ctx, args)
+	return res.Output, err
+}
+
+func (t rewriteArtifactTool) ExecuteResult(ctx context.Context, args json.RawMessage) (Result, error) {
 	var in struct {
-		ID    string               `json:"id"`
+		ID    string                 `json:"id"`
 		Input artifacts.RewriteInput `json:"input"`
 	}
 	// The model calls rewrite_artifact(id, source, ...): accept both a flat
 	// argument object and a nested input object.
 	if err := json.Unmarshal(args, &in); err != nil {
-		return "", fmt.Errorf("rewrite_artifact: invalid arguments: %w", err)
+		return Result{}, fmt.Errorf("rewrite_artifact: invalid arguments: %w", err)
 	}
 	payload := in.Input
 	if payload.Source == "" {
 		var flat artifacts.RewriteInput
 		if err := json.Unmarshal(args, &flat); err != nil {
-			return "", fmt.Errorf("rewrite_artifact: invalid arguments: %w", err)
+			return Result{}, fmt.Errorf("rewrite_artifact: invalid arguments: %w", err)
 		}
 		payload = flat
 	}
 	a, err := t.editor.Rewrite(ctx, in.ID, payload)
 	if err != nil {
-		return "", fmt.Errorf("rewrite_artifact: %w", err)
+		return Result{}, fmt.Errorf("rewrite_artifact: %w", err)
 	}
-	return artifactResult(a), nil
+	return artifactOutcome(a), nil
+}
+
+func artifactOutcome(a artifacts.Artifact) Result {
+	return Result{
+		Output:      artifactResult(a),
+		ArtifactID:  a.ID,
+		ArtifactRef: a.Ref,
+	}
 }
 
 func artifactResult(a artifacts.Artifact) string {
