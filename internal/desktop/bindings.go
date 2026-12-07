@@ -70,6 +70,8 @@ type UsageDTO struct {
 	CostUSD          float64 `json:"costUsd"`
 	CostEstimated    bool    `json:"costEstimated"`
 	DurationMs       int64   `json:"durationMs"`
+	TTFTMs           int64   `json:"ttftMs"`
+	GenerationMs     int64   `json:"generationMs"`
 }
 
 type MessageDTO struct {
@@ -618,6 +620,7 @@ func usageDTO(u *usage.AnswerUsage) *UsageDTO {
 		UncachedTokens: u.UncachedTokens, TokenEstimated: u.TokenEstimated,
 		HitRate: u.HitRate, CostUSD: u.CostUSD,
 		CostEstimated: u.CostEstimated, DurationMs: u.DurationMs,
+		TTFTMs: u.TTFTMs, GenerationMs: u.GenerationMs,
 	}
 }
 

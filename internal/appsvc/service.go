@@ -387,6 +387,7 @@ func (s *Service) GetConversation(ctx context.Context, id string) (*domain.Conve
 			CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens,
 			UncachedTokens: u.UncachedTokens, Estimated: u.Estimated,
 			CostEstimate: u.CostEstimate,
+			TTFTMs:       u.TTFTMs, GenerationMs: u.GenerationMs,
 		})
 		if run, err := s.store.GetRun(ctx, m.RunID); err == nil && run.FinishedAt != nil {
 			view.DurationMs = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
