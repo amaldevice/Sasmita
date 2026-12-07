@@ -193,6 +193,26 @@ test('startup restores an active run from its snapshot without stale artifacts',
   await expect(page.getByTestId('send-button')).toHaveAttribute('aria-label', 'Hentikan');
 });
 
+test('resolving a hydrated card on an interrupted run settles into Continue', async ({ page }) => {
+  await seedFakeState(page, 'interrupted', [
+    event(1, 'run.queued', {}),
+    event(2, 'tool.approval_required', approval),
+    event(3, 'run.interrupted', {}),
+  ]);
+  await page.goto('/?fake=1');
+
+  await expect(page.getByTestId('approval-card')).toBeVisible();
+  await page.getByTestId('approve-once').click();
+
+  // No live waiter can resume this run, so the decision must settle the UI
+  // rather than leave it in an active stream that never receives another event.
+  await expect(page.getByTestId('approval-card')).toHaveCount(0);
+  await expect(page.getByTestId('run-status')).toHaveCount(0);
+  await expect(page.getByTestId('activity-spinner')).toHaveCount(0);
+  await expect(page.getByTestId('interrupted-run')).toBeVisible();
+  await expect(page.getByTestId('continue-run')).toBeVisible();
+});
+
 test('a failed visual tool drops the skeleton before the streamed answer arrives', async ({ page }) => {
   await page.goto('/?fake=1&visualfail=1&step=200');
   await page.evaluate(() => {

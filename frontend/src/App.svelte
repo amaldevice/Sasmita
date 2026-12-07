@@ -131,6 +131,25 @@
   let unavailableByRun = $state<Record<string, boolean>>({});
   let sourcesOpen = $state(false);
   let sourceHighlight = $state(0);
+  // Ticket #136: the thread follows streaming output while the reader stays at
+  // the bottom; scrolling up pins the view so new text does not yank it away.
+  const STICK_THRESHOLD_PX = 72;
+  let threadEl = $state<HTMLDivElement | null>(null);
+  let stickToBottom = $state(true);
+
+  function trackThreadScroll(event: Event) {
+    const el = event.currentTarget as HTMLElement;
+    stickToBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD_PX;
+  }
+
+  $effect(() => {
+    // Read the streaming answer and the message count so every delta re-runs.
+    void run.answer;
+    void run.streaming;
+    void (detail?.messages.length ?? 0);
+    if (!threadEl || !stickToBottom) return;
+    threadEl.scrollTop = threadEl.scrollHeight;
+  });
   let searchQuery = $state('');
   let searchResults = $state<SearchResult[]>([]);
   let searched = $state(false);
@@ -155,7 +174,14 @@
   let connectionIPC: ReturnType<typeof createConnectionIPC> | null = null;
 
   let readingView = $derived(readingMode(view));
-  let isEmpty = $derived((!detail || detail.messages.length === 0) && !run.answer && !run.streaming);
+  // The read model already drops tool-pair turns, but an older stored detail
+  // must not render an empty user bubble or a blank Answer heading either.
+  let threadMessages = $derived(
+    (detail?.messages ?? []).filter(
+      (message) => message.text.trim() !== '' || (message.blocks?.length ?? 0) > 0 || (message.media?.length ?? 0) > 0,
+    ),
+  );
+  let isEmpty = $derived(threadMessages.length === 0 && !run.answer && !run.streaming);
   let spotArtifact = $derived.by(() => {
     if (!run.artifactRef) return null;
     const id = run.artifactRef.replace(/^artifact:\/\//, '').split(/[?#/]/)[0];
@@ -304,12 +330,25 @@
     run.clearApproval();
     try {
       await ipc.resolveApproval(approval.approvalId, decision, approval.arguments ?? '');
+      await settleResolvedApproval(approval);
     } catch (cause) {
       // The decision did not reach the shell: put the card back so the user
       // can retry instead of staring at a run that waits forever.
       run.approvalResolveFailed(approval);
       handleSendError(cause);
     }
+  }
+
+  // A card hydrated from persistence can belong to a run with no live stream
+  // (interrupted at restart). Once its decision is recorded there is nothing
+  // left to wake, so reconcile from the snapshot: the UI settles to the run's
+  // real status and offers Continue instead of spinning forever.
+  async function settleResolvedApproval(approval: Approval) {
+    const client = ipc;
+    if (!client) return;
+    const snapshot = await safe(() => client.getRunSnapshot(approval.runId), null);
+    await refreshRuns();
+    if (snapshot && !isActiveStatus(snapshot.status)) run.restore(snapshot, null);
   }
 
   // On terminal, reload canonical history from the typed binding so the
@@ -373,6 +412,7 @@
     if (!ipc || id === selectedId) return;
     selectedId = id;
     detail = await ipc.getConversation(id);
+    stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
     await refreshRuns();
     await refreshReports();
@@ -428,7 +468,7 @@
     const original = interrupted;
     run.begin();
     const handle = await ipc.resumeRun(original.runId, applyEvent);
-    run.setRunId(handle.runId);
+    if (!run.runId) run.setRunId(handle.runId);
     await refreshRuns();
   }
 
@@ -439,6 +479,7 @@
     conversations = [created, ...conversations];
     selectedId = created.id;
     detail = await ipc.getConversation(created.id);
+    stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
   }
 
@@ -584,6 +625,10 @@
     };
     detail.messages = [...detail.messages, userMessage];
     run.begin();
+    // The send is accepted from the composer's point of view as soon as the
+    // run begins; a refused send puts the attachments back for a retry.
+    const pendingAttachments = attachments;
+    attachments = [];
     try {
       const handle = await ipc.startRun(
         {
@@ -592,12 +637,14 @@
         },
         applyEvent,
       );
-      attachments = [];
-      run.setRunId(handle.runId);
+      // The run id arrived with the stream's first event; this is only a
+      // fallback for a stream that produced none.
+      if (!run.runId) run.setRunId(handle.runId);
     } catch (cause) {
       // A refused send leaves no run and no optimistic user turn behind; the
       // attachments stay so a one-click switch can retry immediately.
       detail.messages = detail.messages.slice(0, before);
+      attachments = pendingAttachments;
       const message = cause instanceof Error ? cause.message : String(cause);
       run.sendFailed(message);
       handleSendError(cause);
@@ -996,7 +1043,7 @@
         </div>
       {/if}
 
-      <div class="thread" data-testid="thread">
+      <div class="thread" data-testid="thread" bind:this={threadEl} onscroll={trackThreadScroll}>
         {#if interrupted}
           <InterruptedRun run={interrupted} onContinue={() => void continueRun()} />
         {/if}
@@ -1006,7 +1053,7 @@
             <EmptyState prompts={examplePrompts} onsuggest={(text) => void send(text)} />
           {/if}
 
-          {#each detail?.messages ?? [] as message (message.id)}
+          {#each threadMessages as message (message.id)}
             {#if message.role === 'assistant'}
               <div class="answer-group" data-testid="answer-group" data-format={format}>
                 {#if message.blocks && message.blocks.length > 0}
@@ -1475,7 +1522,7 @@
   button.primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
   button.primary:hover:not(:disabled) { background: var(--ink-btn); }
 
-  .thread { flex: 1; overflow-y: auto; padding: 8px 24px 28px; }
+  .thread { flex: 1; overflow-y: auto; padding: 8px 24px 40px; }
   .reading-column { width: 100%; max-width: 720px; margin: 0 auto; }
   .reading-column[data-view='baca'] { max-width: 1040px; }
 

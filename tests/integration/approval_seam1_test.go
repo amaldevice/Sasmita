@@ -283,6 +283,36 @@ func TestSeam1ApprovalAndCheckpointResumeAfterRestart(t *testing.T) {
 	_ = h1
 }
 
+// Seam 1: cancelling a run that is paused on a card ends the wait. The pending
+// approval is set aside in persistence so a reload never hydrates a card whose
+// run can no longer answer it.
+func TestSeam1CancelWhileAwaitingSupersedesPendingApproval(t *testing.T) {
+	ctx := context.Background()
+	svc, store := newApprovalService(t, filepath.Join(t.TempDir(), "sasmita.db"), &approvalProvider{})
+	h, _, approval := startUntilApproval(t, svc)
+
+	if err := svc.CancelRun(ctx, h.RunID); err != nil {
+		t.Fatalf("CancelRun: %v", err)
+	}
+	stored, err := store.GetApproval(ctx, approval.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != domain.ApprovalSuperseded || stored.Decision != "" {
+		t.Fatalf("pending approval after cancel = %+v, want superseded with no decision", stored)
+	}
+	pending, err := svc.PendingApprovals(ctx, "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("pending approvals after cancel = %+v, want none", pending)
+	}
+	if !eventTypes(drain(t, h))[domain.EventRunCancelled] {
+		t.Fatal("cancelled run did not reach its terminal event")
+	}
+}
+
 // Seam 1: "always allow in this project" stores a grant bound to the policy
 // snapshot; a later identical operation in the same project needs no approval.
 func TestSeam1AlwaysAllowUsesProjectGrant(t *testing.T) {
@@ -306,5 +336,85 @@ func TestSeam1AlwaysAllowUsesProjectGrant(t *testing.T) {
 	}
 	if eventTypes(drain(t, h2))[domain.EventToolExecuted] == false {
 		t.Fatal("granted operation did not execute")
+	}
+}
+
+// unnamedWrite is the same overwrite the card shows, without a concrete name;
+// its resource on the card is the implicit "artifact baru".
+var unnamedWrite = json.RawMessage(`{"content":"x","overwrite":true}`)
+
+// unnamedWriteProvider proposes the nameless overwrite, then finishes.
+type unnamedWriteProvider struct{ calls int }
+
+func (p *unnamedWriteProvider) Name() string { return "approval-unnamed-fake" }
+
+func (p *unnamedWriteProvider) Stream(_ context.Context, _ model.StreamRequest, emit func(model.StreamEvent)) error {
+	p.calls++
+	if p.calls == 1 {
+		emit(model.StreamEvent{Kind: model.EventToolUse, ToolCall: &model.ToolCall{
+			ID: "write-1", Name: "write_artifact", Input: append(json.RawMessage(nil), unnamedWrite...),
+		}})
+		return nil
+	}
+	emit(model.StreamEvent{Kind: model.EventTextDelta, Text: "Selesai."})
+	return nil
+}
+
+// Seam 1: an "always" decision on a nameless write_artifact creates a grant
+// under the same resource identifier the next evaluation looks up.
+func TestSeam1AlwaysAllowWithoutArtifactNameMatchesGrant(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sasmita.db")
+	provider := &unnamedWriteProvider{}
+	svc, store := newApprovalService(t, path, provider)
+	h1, _, approval := startUntilApproval(t, svc)
+	if err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAlways, approval.Arguments); err != nil {
+		t.Fatalf("ResolveApproval: %v", err)
+	}
+	_ = drain(t, h1)
+	if grants, err := store.ListGrants(context.Background(), "p1"); err != nil || len(grants) != 1 {
+		t.Fatalf("grants = %+v (err %v)", grants, err)
+	}
+	provider.calls = 0
+	h2, err := svc.StartRun(context.Background(), domain.StartRunRequest{
+		ConversationID: "c1", Text: "tulis lagi", ModelRef: "fake", ModeID: "chat",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := drain(t, h2)
+	if eventTypes(events)[domain.EventToolExecuted] == false {
+		t.Fatalf("granted nameless overwrite did not execute: %+v", events)
+	}
+	if eventTypes(events)[domain.EventApprovalRequired] {
+		t.Fatal("granted nameless overwrite asked for approval again")
+	}
+}
+
+// Seam 1: waking from an approval wait has one owner. The run.started event
+// that leaves awaiting_approval is emitted by the resumed run itself, between
+// the card and the tool it authorizes, exactly once.
+func TestSeam1ApprovalResumeEmitsSingleRunStarted(t *testing.T) {
+	svc, _ := newApprovalService(t, filepath.Join(t.TempDir(), "sasmita.db"), &approvalProvider{})
+	h, _, approval := startUntilApproval(t, svc)
+	if err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
+		t.Fatalf("ResolveApproval: %v", err)
+	}
+	events := drain(t, h)
+	started, executed := -1, -1
+	for i, ev := range events {
+		switch ev.Type {
+		case domain.EventRunStarted:
+			if started >= 0 {
+				t.Fatalf("run.started emitted more than once after the wait: %+v", events)
+			}
+			started = i
+		case domain.EventToolExecuted:
+			if executed < 0 {
+				executed = i
+			}
+		}
+	}
+	if started < 0 || executed < 0 || started > executed {
+		t.Fatalf("run.started (index %d) must precede the resumed tool (index %d): %+v", started, executed, events)
 	}
 }

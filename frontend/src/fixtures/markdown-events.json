@@ -1,0 +1,84 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-12-01T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-12-01T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "tool.proposed",
+    "timestamp": "2026-12-01T10:00:01.000Z",
+    "payload": {
+      "version": 1,
+      "callId": "call-md",
+      "name": "websearch",
+      "risk": "read_only",
+      "egress": "network",
+      "input": { "query": "ringkas regulasi AI 2026" },
+      "executed": false,
+      "status": "proposed"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "tool.executed",
+    "timestamp": "2026-12-01T10:00:02.000Z",
+    "payload": {
+      "version": 1,
+      "callId": "call-md",
+      "name": "websearch",
+      "egress": "network",
+      "executed": true,
+      "status": "executed",
+      "output": "{\"query\":\"ringkas regulasi AI 2026\",\"provider\":\"tavily\",\"results\":[{\"title\":\"EU AI Act guidance\",\"url\":\"https://commission.europa.eu/ai\",\"excerpt\":\"High-risk reporting duties.\",\"published\":\"2026-11-29\",\"provider\":\"tavily\"},{\"title\":\"Evaluation checklist\",\"url\":\"https://nist.gov/ai\",\"excerpt\":\"Pre-release evaluation.\",\"provider\":\"tavily\"}],\"truncated\":false}"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-01T10:00:03.000Z",
+    "payload": {
+      "version": 1,
+      "text": "## Ringkasan\n\nRegulasi AI **berkembang cepat** pada 2026 [1]. Ada tiga hal yang perlu *diperhatikan*:\n\n1. Kewajiban laporan risiko tinggi [2]\n2. Evaluasi sebelum rilis\n3. Transparansi model\n\n### Daftar periksa\n\n- Dokumentasi teknis\n- Uji coba `eval-suite`\n- Audit pihak ketiga\n\n"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 6,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-01T10:00:03.200Z",
+    "payload": {
+      "version": 1,
+      "text": "```ts\nconst policy = evaluate(\"high-risk\");\nconsole.log(policy.report);\n```\n\n| Tahap | Pemilik |\n| --- | --- |\n| Uji | Tim ML |\n| Audit | Kepatuhan |\n\nSelengkapnya di [panduan resmi](https://commission.europa.eu/ai).\n\n"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 7,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-01T10:00:03.400Z",
+    "payload": {
+      "version": 1,
+      "text": "Tim kepatuhan mencatat bahwa setiap perubahan kebijakan harus melewati tinjauan hukum sebelum diterapkan ke produksi. Proses ini memakan waktu beberapa minggu dan melibatkan banyak pihak.\n\nPemantauan berkelanjutan tetap diperlukan setelah rilis. Log audit disimpan selama dua tahun dan diperiksa setiap kuartal oleh tim independen.\n\nSisa markup mentah tetap teks: <script>alert(1)</script> dan <img src=x onerror=alert(1)>. Tautan tidak aman seperti [klik di sini](javascript:alert(1)) tidak boleh menjadi tautan.\n\nPenanda tanpa sumber tetap teks biasa [99]."
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 8,
+    "type": "run.completed",
+    "timestamp": "2026-12-01T10:00:03.600Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

@@ -9,6 +9,7 @@ import uiFallbackReplay from '../fixtures/ui-fallback.json';
 import uiReplay from '../fixtures/ui-blocks.json';
 import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
+import markdownReplay from '../fixtures/markdown-events.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
 import webSearchApprovalReplay from '../fixtures/websearch-approval-events.json';
 import { shellService } from '../mygo';
@@ -858,7 +859,9 @@ export class FakeIPC implements IPC {
     this.state.attachmentsByRun[runId] = [...(req.attachments ?? [])];
     this.state.mediaIdsByRun[runId] = mediaIds;
     this.save();
-    this.replay(runId, req.conversationId, onEvent);
+    // The shell's StartRun stays pending until a terminal event, so the run id
+    // is only observable through the events it streams.
+    await this.replay(runId, req.conversationId, onEvent);
     return { runId };
   }
 
@@ -876,7 +879,7 @@ export class FakeIPC implements IPC {
       originalRunId: runId,
     });
     this.save();
-    this.replay(resumedId, original.conversationId, onEvent);
+    await this.replay(resumedId, original.conversationId, onEvent);
     return { runId: resumedId };
   }
 
@@ -1142,7 +1145,7 @@ export class FakeIPC implements IPC {
         await new Promise((resolve) => setTimeout(resolve, this.reportStepMs()));
         if (controller.cancelled) break;
         section.state = 'done';
-        section.content = `Bagian ${section.position}: ${section.title}.`;
+        section.content = `**${section.title}** memuat ringkasan *singkat* bagian ${section.position}.\n\n- poin pertama\n- poin kedua`;
         section.artifactId = `report-${task.id}-s${section.position}`;
         task.usedTokens += 100;
         task.continuitySummary = 'compaction summary\nplan:\n- (none)';
@@ -1185,7 +1188,7 @@ export class FakeIPC implements IPC {
     return { runId };
   }
 
-  private replay(runId: string, conversationId: string, onEvent: (event: RunEvent) => void): void {
+  private replay(runId: string, conversationId: string, onEvent: (event: RunEvent) => void): Promise<void> {
     const detail = this.state.details[conversationId];
     const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
     this.state.snapshots[runId] = snapshot;
@@ -1200,6 +1203,8 @@ export class FakeIPC implements IPC {
       ? webSearchApprovalReplay
       : params.get('websearch') === '1'
       ? webSearchReplay
+      : params.get('markdown') === '1'
+      ? markdownReplay
       : params.get('visualfail') === '1'
       ? visualFailReplay
       : params.get('revision') === '1'
@@ -1217,7 +1222,7 @@ export class FakeIPC implements IPC {
                 : params.get('ui') === '1'
                   ? uiReplay
                   : replay) as RunEvent[];
-    void (async () => {
+    return (async () => {
       for (const recorded of stream) {
         if (controller.cancelled) break;
         let event: RunEvent = {
