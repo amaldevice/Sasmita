@@ -101,6 +101,26 @@ test('frozen artifact retries only on an explicit user Run', async ({ page }) =>
   await expect(root.locator('[data-testid="lifecycle-live"][data-block="webgl-a"]')).toBeVisible();
 });
 
+test('a frozen artifact stays frozen when the conversation reloads and another artifact runs', async ({ page }) => {
+  await openLifecycle(page);
+  const root = page.getByTestId('artifact-lifecycle');
+  await page.evaluate(() => {
+    (window as unknown as Record<string, (id: string) => void>).__sasmitaWatchdog('webgl-a');
+  });
+  const frozen = () => root.locator('[data-testid="artifact-card"][data-block="webgl-a"][data-view="froze_view"]');
+  await expect(frozen()).toBeVisible();
+
+  await root.getByTestId('lifecycle-reopen').click();
+  await expect(frozen()).toBeVisible();
+
+  const parked = root.locator('[data-testid="artifact-card"][data-block="plain-b"][data-view="parked"]');
+  await parked.getByTestId('artifact-run').click();
+  await expect(root.locator('[data-testid="lifecycle-live"][data-block="plain-b"]')).toBeVisible();
+  // Running a neighbour never revives the frozen artifact.
+  await expect(frozen()).toBeVisible();
+  await expect(root.locator('[data-testid="lifecycle-live"][data-block="webgl-a"]')).toHaveCount(0);
+});
+
 test('a block streaming when the app closed is interrupted with a continue action', async ({ page }) => {
   await openLifecycle(page);
   const root = page.getByTestId('artifact-lifecycle');
