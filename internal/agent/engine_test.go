@@ -30,6 +30,52 @@ func (scriptedProvider) Stream(_ context.Context, req model.StreamRequest, emit 
 	return nil
 }
 
+// reasoningProvider streams display-only reasoning before each answer, and one
+// tool call in between, so reasoning must survive the tool turn (ticket #146).
+type reasoningProvider struct{}
+
+func (reasoningProvider) Name() string { return "fake" }
+
+func (reasoningProvider) Stream(_ context.Context, req model.StreamRequest, emit func(model.StreamEvent)) error {
+	if len(req.Messages) <= 2 {
+		emit(model.StreamEvent{Kind: model.EventReasoningDelta, Text: "need to multiply. "})
+		emit(model.StreamEvent{Kind: model.EventTextDelta, Text: "calling "})
+		emit(model.StreamEvent{Kind: model.EventToolUse, ToolCall: &model.ToolCall{
+			ID: "c1", Name: "calculator", Input: json.RawMessage(`{"expression":"6*7"}`),
+		}})
+		return nil
+	}
+	emit(model.StreamEvent{Kind: model.EventReasoningDelta, Text: "got 42, answer now."})
+	emit(model.StreamEvent{Kind: model.EventTextDelta, Text: "42"})
+	return nil
+}
+
+func TestEngineCarriesReasoningAcrossToolTurns(t *testing.T) {
+	registry := tools.New(tools.Config{ArtifactsDir: t.TempDir()})
+	engine := agent.New(agent.Config{Provider: reasoningProvider{}, Tools: registry, NewID: func() string { return "id" }})
+	var reasoning []string
+	result, err := engine.Run(context.Background(), agent.Request{
+		ConversationID: "conv-1", RunID: "run-1", ModelRef: "fake-model",
+		History: []domain.Message{{ID: "u1", Role: domain.RoleUser, Content: domain.TextContent("compute")}},
+	}, func(sig domain.AgentSignal) {
+		if sig.Kind == domain.AgentReasoningDelta {
+			reasoning = append(reasoning, sig.Text)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(reasoning, ""); got != "need to multiply. got 42, answer now." {
+		t.Fatalf("reasoning signals = %q", got)
+	}
+	if result.Reasoning != "need to multiply. got 42, answer now." {
+		t.Fatalf("result reasoning = %q", result.Reasoning)
+	}
+	if result.Text != "calling 42" {
+		t.Fatalf("reasoning leaked into the answer: %q", result.Text)
+	}
+}
+
 func TestEngineRunsToolLoopThroughDomainSignals(t *testing.T) {
 	registry := tools.New(tools.Config{ArtifactsDir: t.TempDir()})
 	engine := agent.New(agent.Config{Provider: scriptedProvider{}, Tools: registry, NewID: func() string { return "id" }})

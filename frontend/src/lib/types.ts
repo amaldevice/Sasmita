@@ -175,6 +175,8 @@ export interface Message {
   conversationId: string;
   role: Role;
   text: string;
+  /** Display-only Reasoning Trace for this turn (ticket #146). */
+  reasoning?: string;
   blocks?: UIBlock[];
   /** Image descriptors derived from canonical image parts (ticket #66). */
   media?: Attachment[];

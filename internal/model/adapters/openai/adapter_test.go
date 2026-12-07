@@ -109,6 +109,51 @@ func TestStableRequestPrefixIsByteExactPrefix(t *testing.T) {
 	}
 }
 
+// Reasoning-capable [OI] endpoints stream reasoning as `reasoning_content`
+// (DeepSeek/Orvix) or `reasoning` (OpenRouter). Both must arrive as reasoning
+// deltas, separate from the answer text (ticket #146).
+func TestStreamNormalizesReasoningDeltas(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, line := range []string{
+			`data: {"choices":[{"delta":{"reasoning_content":"step one"}}]}`,
+			`data: {"choices":[{"delta":{"reasoning":" and two"}}]}`,
+			`data: {"choices":[{"delta":{"reasoning_content":" final"}}]}`,
+			`data: {"choices":[{"delta":{"content":"The answer"}}]}`,
+			`data: [DONE]`,
+		} {
+			fmt.Fprint(w, line+"\n\n")
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+		}
+	}))
+	defer srv.Close()
+
+	adapter := openai.Adapter{BaseURL: srv.URL, ProviderID: "openai"}
+	var reasoning []string
+	var answer []string
+	err := adapter.Stream(t.Context(), model.StreamRequest{
+		Model: "deepseek-reasoner", Messages: []model.Message{{Role: "user", Content: "Hi"}},
+	}, func(ev model.StreamEvent) {
+		switch ev.Kind {
+		case model.EventReasoningDelta:
+			reasoning = append(reasoning, ev.Text)
+		case model.EventTextDelta:
+			answer = append(answer, ev.Text)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(reasoning, ""); got != "step one and two final" {
+		t.Fatalf("streamed reasoning = %q", got)
+	}
+	if got := strings.Join(answer, ""); got != "The answer" {
+		t.Fatalf("streamed answer = %q", got)
+	}
+}
+
 // An [OI]-compatible provider can report a failure inside an HTTP 200 SSE
 // stream as a top-level error object. That must fail the turn with the
 // provider's message instead of decoding an empty chunk and completing as if

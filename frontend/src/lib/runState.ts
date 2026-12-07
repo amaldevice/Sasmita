@@ -17,6 +17,8 @@ import { sourcesFromOutput } from './websearch';
 export interface ChatRunState {
   runId: string;
   answer: string;
+  /** Display-only Reasoning Trace accumulated from model.reasoning_delta. */
+  reasoning: string;
   /** Whether a live stream is attached. Presentation also needs an active status. */
   liveStream: boolean;
   status: string;
@@ -67,6 +69,7 @@ interface EventPayload {
 function blankFields(): Omit<ChatRunState, 'runId'> {
   return {
     answer: '',
+    reasoning: '',
     liveStream: false,
     status: '',
     seq: 0,
@@ -237,6 +240,9 @@ function reduceEvent(state: ChatRunState, event: RunEvent): ChatRunState {
     }
     case 'model.text_delta':
       return { ...next, answer: next.answer + (payload.text ?? ''), deltaCount: next.deltaCount + 1 };
+    case 'model.reasoning_delta':
+      // Display-only: never appended to the answer (ticket #146).
+      return { ...next, reasoning: next.reasoning + (payload.text ?? '') };
     case 'model.usage': {
       const usage = usageFromEvent(event);
       if (!usage) return next;

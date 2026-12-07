@@ -21,6 +21,8 @@ export class ChatRun {
 
   get runId(): string { return this.read().runId; }
   get answer(): string { return this.read().answer; }
+  /** Live Reasoning Trace for this run, shown while streaming. */
+  get reasoning(): string { return this.read().reasoning; }
   get streaming(): boolean { return isStreaming(this.read()); }
   get status(): string { return this.read().status; }
   get cancelling(): boolean { return isCancelling(this.read()); }
