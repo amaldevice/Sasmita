@@ -23,6 +23,10 @@ type Record struct {
 	Estimated bool
 	// CostEstimate is non-empty only when the provider reported a cost.
 	CostEstimate string
+	// TTFTMs and GenerationMs are the per-answer latency figures; zero when
+	// the provider reported no timing.
+	TTFTMs       int64
+	GenerationMs int64
 }
 
 // Row is one aggregated line in Diagnostics. Key is a model id (Models) or a

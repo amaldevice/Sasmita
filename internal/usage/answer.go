@@ -17,6 +17,10 @@ type AnswerUsage struct {
 	CostUSD        float64
 	CostEstimated  bool
 	DurationMs     int64
+	// TTFTMs and GenerationMs exclude Approval waits and tool execution; zero
+	// means the provider reported no timing (ticket #140).
+	TTFTMs       int64
+	GenerationMs int64
 }
 
 // ViewOf computes the figures shown for a single answer. Cost that was not
@@ -32,6 +36,8 @@ func ViewOf(r Record) AnswerUsage {
 		UncachedTokens:   r.UncachedTokens,
 		TokenEstimated:   r.Estimated,
 		HitRate:          HitRate(r.InputTokens, r.CacheReadTokens),
+		TTFTMs:           r.TTFTMs,
+		GenerationMs:     r.GenerationMs,
 	}
 	if reported, err := parseFloatCost(r.CostEstimate); err == nil && reported > 0 {
 		view.CostUSD = reported

@@ -522,14 +522,14 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	}
 	if result.Usage != nil {
 		s.emit(persistCtx, stream, run.ID, domain.EventModelUsage,
-			domain.UsagePayload{Envelope: envelope(), Usage: toDomainUsage(*result.Usage)})
+			domain.UsagePayload{Envelope: envelope(), Usage: toDomainUsage(*result.Usage, result.TTFTMS, result.GenerationMS)})
 	}
 	contentBlocks = append(result.Blocks, uiBlocks...)
 
 	if full.Len() > 0 || len(contentBlocks) > 0 {
 		s.persistAssistant(persistCtx, run, full.String(), contentBlocks)
 	}
-	s.persistUsage(persistCtx, run, result.Usage)
+	s.persistUsage(persistCtx, run, result.Usage, result.TTFTMS, result.GenerationMS)
 
 	if ctx.Err() != nil || errors.Is(streamErr, context.Canceled) {
 		// running -> cancelling -> cancelled (TAD §8.3). Each step is persisted.
@@ -599,7 +599,7 @@ func (s *Service) persistAssistant(ctx context.Context, run *domain.Run, text st
 	_ = s.store.AddMessage(ctx, message)
 }
 
-func toDomainUsage(u model.Usage) domain.Usage {
+func toDomainUsage(u model.Usage, ttftMS, generationMS int64) domain.Usage {
 	return domain.Usage{
 		ProviderID:       u.ProviderID,
 		ModelID:          u.ModelID,
@@ -609,14 +609,16 @@ func toDomainUsage(u model.Usage) domain.Usage {
 		CacheWriteTokens: u.CacheWriteTokens,
 		UncachedTokens:   u.UncachedTokens,
 		Estimated:        u.Estimated,
+		TTFTMs:           ttftMS,
+		GenerationMs:     generationMS,
 	}
 }
 
-func (s *Service) persistUsage(ctx context.Context, run *domain.Run, u *model.Usage) {
+func (s *Service) persistUsage(ctx context.Context, run *domain.Run, u *model.Usage, ttftMS, generationMS int64) {
 	if u == nil {
 		return
 	}
-	_ = s.store.AddUsage(ctx, run.ID, toDomainUsage(*u))
+	_ = s.store.AddUsage(ctx, run.ID, toDomainUsage(*u, ttftMS, generationMS))
 }
 
 // emitApprovalRequired persists the waiting state and streams the inline card.

@@ -325,10 +325,12 @@ func (s *Store) AddUsage(ctx context.Context, runID string, u domain.Usage) erro
 	}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO usage_records(run_id, provider_id, model_id, input_tokens, output_tokens,
-		     cache_read_tokens, cache_write_tokens, uncached_tokens, estimated, cost_estimate)
-		 VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		     cache_read_tokens, cache_write_tokens, uncached_tokens, estimated, cost_estimate,
+		     ttft_ms, generation_ms)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 		runID, u.ProviderID, u.ModelID, u.InputTokens, u.OutputTokens,
-		u.CacheReadTokens, u.CacheWriteTokens, u.UncachedTokens, estimated, u.CostEstimate)
+		u.CacheReadTokens, u.CacheWriteTokens, u.UncachedTokens, estimated, u.CostEstimate,
+		u.TTFTMs, u.GenerationMs)
 	return err
 }
 
@@ -571,7 +573,7 @@ func changed(res sql.Result) error {
 func (s *Store) ListUsage(ctx context.Context, runID string) ([]domain.Usage, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT provider_id, model_id, input_tokens, output_tokens, cache_read_tokens,
-		     cache_write_tokens, uncached_tokens, estimated, cost_estimate
+		     cache_write_tokens, uncached_tokens, estimated, cost_estimate, ttft_ms, generation_ms
 		 FROM usage_records WHERE run_id = ? ORDER BY id ASC`, runID)
 	if err != nil {
 		return nil, err
@@ -582,7 +584,8 @@ func (s *Store) ListUsage(ctx context.Context, runID string) ([]domain.Usage, er
 		var u domain.Usage
 		var estimated int
 		if err := rows.Scan(&u.ProviderID, &u.ModelID, &u.InputTokens, &u.OutputTokens,
-			&u.CacheReadTokens, &u.CacheWriteTokens, &u.UncachedTokens, &estimated, &u.CostEstimate); err != nil {
+			&u.CacheReadTokens, &u.CacheWriteTokens, &u.UncachedTokens, &estimated, &u.CostEstimate,
+			&u.TTFTMs, &u.GenerationMs); err != nil {
 			return nil, err
 		}
 		u.Estimated = estimated != 0
