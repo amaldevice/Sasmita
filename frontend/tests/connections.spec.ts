@@ -68,6 +68,48 @@ test('profiles, unknown capabilities and plain-language connection results', asy
   await expect(page.getByTestId('profile-row').last()).toContainText('api-key');
 });
 
+/** #139: profile mutations in Settings update the chat shell immediately. */
+test('adding or deleting a profile updates the chat header selection', async ({ page }) => {
+  await page.goto('/?fake=1');
+  const provider = page.getByTestId('provider-select');
+  await expect(provider).toHaveValue('profile-ok');
+
+  const openConnections = async () => {
+    await page.getByTestId('nav-settings').click();
+    await page.getByTestId('open-connections').click();
+  };
+  // The header only exists in the chat view, so leave Settings before asserting.
+  const backToChat = async () => {
+    await page.locator('[data-testid="connections-panel"] header button').click();
+    await expect(page.getByTestId('connections-panel')).toHaveCount(0);
+    await page.getByTestId('recent-conversation').first().click();
+    await expect(provider).toBeVisible();
+  };
+
+  await openConnections();
+  await page.getByTestId('profile-name').fill('Local model');
+  await page.getByTestId('profile-base-url').fill('http://localhost:11434');
+  await page.getByTestId('save-profile').click();
+  await expect(page.getByTestId('profile-row')).toHaveCount(4);
+
+  await backToChat();
+  await expect(provider.locator('option')).toHaveCount(4);
+  await expect(provider).toContainText('Local model');
+
+  // Deleting the selected profile moves the header to a profile that still exists.
+  await openConnections();
+  await page
+    .getByTestId('profile-row')
+    .filter({ hasText: 'Anthropic Fake' })
+    .locator('button.remove')
+    .click();
+  await expect(page.getByTestId('profile-row')).toHaveCount(3);
+
+  await backToChat();
+  await expect(provider).toHaveValue('profile-bad');
+  await expect(provider).not.toContainText('Anthropic Fake');
+});
+
 /** Every connection label follows the selected locale — no ID leakage in EN. */
 test('connection panel is fully localized in English', async ({ page }) => {
   await page.goto('/?fake=1');

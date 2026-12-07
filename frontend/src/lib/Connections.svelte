@@ -12,7 +12,7 @@
   } from './connections';
   import { i18n } from './i18n.svelte';
 
-  let { onClose }: { onClose: () => void } = $props();
+  let { onClose, onChanged }: { onClose: () => void; onChanged?: () => void } = $props();
 
   const ipc: ConnectionIPC = createConnectionIPC();
   let profiles = $state<ProviderProfile[]>([]);
@@ -82,6 +82,7 @@
       auth = '';
       headerText = '';
       select(created.id);
+      onChanged?.();
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     }
@@ -95,6 +96,7 @@
       models = [];
       result = null;
     }
+    onChanged?.();
   }
 </script>
 
