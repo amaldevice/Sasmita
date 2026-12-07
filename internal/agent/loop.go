@@ -81,6 +81,7 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		provider = l.engine.cfg.Provider
 	}
 	var allText strings.Builder
+	ttftRecorded := false
 	for turn := 0; turn < maxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -89,7 +90,19 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		var calls []model.ToolCall
 		var blocks []json.RawMessage
 		var text strings.Builder
+		// The generation span starts at the provider request, not at the run.
+		// Tool execution and Approval waits happen between turns and are
+		// therefore outside every measured span (ticket #140).
+		turnStarted := time.Now()
+		firstDelta := false
 		err := provider.Stream(ctx, request, func(ev model.StreamEvent) {
+			if !firstDelta {
+				firstDelta = true
+				if !ttftRecorded {
+					ttftRecorded = true
+					result.TTFTMS = time.Since(turnStarted).Milliseconds()
+				}
+			}
 			switch ev.Kind {
 			case model.EventTextDelta:
 				text.WriteString(ev.Text)
@@ -106,6 +119,7 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 				blocks = append(blocks, ev.ContentBlocks...)
 			}
 		})
+		result.GenerationMS += time.Since(turnStarted).Milliseconds()
 		if err != nil {
 			return result, err
 		}

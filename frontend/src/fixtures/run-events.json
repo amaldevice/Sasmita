@@ -47,7 +47,9 @@
         "inputTokens": 12,
         "outputTokens": 5,
         "cacheReadTokens": 3,
-        "estimated": false
+        "estimated": false,
+        "ttftMs": 400,
+        "generationMs": 2000
       }
     }
   },

@@ -17,6 +17,10 @@ export interface UsageData {
   costUsd: number;
   costEstimated: boolean;
   durationMs: number;
+  /** Request start to the first streamed delta; 0 when unmeasured. */
+  ttftMs: number;
+  /** Provider streaming span, excluding Approval waits and tool execution. */
+  generationMs: number;
 }
 
 export interface UsageRow {
@@ -92,6 +96,8 @@ interface RawUsage {
   estimated?: boolean;
   costEstimate?: string;
   costUsd?: number;
+  ttftMs?: number;
+  generationMs?: number;
 }
 
 export function hitRate(input: number, cacheRead: number): number {
@@ -140,6 +146,8 @@ function normalize(raw: RawUsage, durationMs = 0): UsageData | null {
     costUsd: providerReported ? reported : estimateCost(raw.modelId ?? '', uncached, cacheRead, cacheWrite, output),
     costEstimated: !providerReported,
     durationMs,
+    ttftMs: raw.ttftMs ?? 0,
+    generationMs: raw.generationMs ?? 0,
   };
 }
 
@@ -191,7 +199,22 @@ export function formatUsageLine(usage: UsageData, locale: Locale): string {
   const waktu = usage.durationMs > 0
     ? `${numberFormat(locale).format(Math.round(usage.durationMs / 100) / 10)}s`
     : '—';
-  return `${waktu} ↑ ${formatCount(usage.inputTokens, locale)} ↓ ${formatCount(usage.outputTokens, locale)} ${formatPercent(usage.hitRate, locale)} cache`;
+  return `${waktu} ↑ ${formatCount(usage.inputTokens, locale)} ↓ ${formatCount(usage.outputTokens, locale)} ${formatPercent(usage.hitRate, locale)} cache · TTFT ${formatSeconds(usage.ttftMs, locale)} · ${formatTps(usage, locale)} tok/s`;
+}
+
+/** A latency figure in seconds; `—` when it was never measured. */
+export function formatSeconds(ms: number, locale: Locale): string {
+  return ms > 0 ? `${numberFormat(locale).format(Math.round(ms / 100) / 10)}s` : '—';
+}
+
+/**
+ * Output tokens over the provider generation span. `—` when the provider
+ * reported no output tokens or no timing, e.g. a cancelled run.
+ */
+export function formatTps(usage: UsageData, locale: Locale): string {
+  if (usage.outputTokens <= 0 || usage.generationMs <= 0) return '—';
+  const tps = usage.outputTokens / (usage.generationMs / 1000);
+  return numberFormat(locale).format(Math.round(tps * 10) / 10);
 }
 
 interface StoredUsage {
