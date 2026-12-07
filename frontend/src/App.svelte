@@ -455,7 +455,7 @@
     const original = interrupted;
     run.begin();
     const handle = await ipc.resumeRun(original.runId, applyEvent);
-    run.setRunId(handle.runId);
+    if (!run.runId) run.setRunId(handle.runId);
     await refreshRuns();
   }
 
@@ -612,6 +612,10 @@
     };
     detail.messages = [...detail.messages, userMessage];
     run.begin();
+    // The send is accepted from the composer's point of view as soon as the
+    // run begins; a refused send puts the attachments back for a retry.
+    const pendingAttachments = attachments;
+    attachments = [];
     try {
       const handle = await ipc.startRun(
         {
@@ -620,12 +624,14 @@
         },
         applyEvent,
       );
-      attachments = [];
-      run.setRunId(handle.runId);
+      // The run id arrived with the stream's first event; this is only a
+      // fallback for a stream that produced none.
+      if (!run.runId) run.setRunId(handle.runId);
     } catch (cause) {
       // A refused send leaves no run and no optimistic user turn behind; the
       // attachments stay so a one-click switch can retry immediately.
       detail.messages = detail.messages.slice(0, before);
+      attachments = pendingAttachments;
       const message = cause instanceof Error ? cause.message : String(cause);
       run.sendFailed(message);
       handleSendError(cause);
