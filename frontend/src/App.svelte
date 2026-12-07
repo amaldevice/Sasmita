@@ -601,6 +601,25 @@
       const message = cause instanceof Error ? cause.message : String(cause);
       run.sendFailed(message);
       handleSendError(cause);
+      return;
+    }
+    void refreshAutoTitle();
+  }
+
+  // The first turn auto-titles a conversation still on the localized
+  // placeholder (ticket #138). Go persists the rename through the canonical
+  // path before the run returns; refresh the read models without disturbing
+  // the streamed answer.
+  async function refreshAutoTitle() {
+    if (!ipc || !detail) return;
+    if (detail.conversation.title !== i18n.t('newTitle')) return;
+    const id = detail.conversation.id;
+    try {
+      const refreshed = await ipc.getConversation(id);
+      detail = { ...detail, conversation: refreshed.conversation };
+      conversations = conversations.map((c) => (c.id === id ? refreshed.conversation : c));
+    } catch {
+      // A title refresh must never surface as a send failure.
     }
   }
 
@@ -865,7 +884,7 @@
     {#if view === 'chat' || view === 'baca'}
       <header class="top">
         <div class="title-block">
-          <h1>{detail?.conversation.title ?? i18n.t('newChat')}</h1>
+          <h1 data-testid="conversation-title">{detail?.conversation.title ?? i18n.t('newChat')}</h1>
           <span class="mode">{modeLabel(modes.find((m) => m.id === modeId), i18n.locale)}</span>
         </div>
         <div class="actions">

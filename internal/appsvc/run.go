@@ -181,7 +181,8 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	if len(req.MediaIDs) > 0 {
 		egressProvider = s.remoteProviderLabel(ctx, req.ProviderID)
 	}
-	if _, err := s.store.GetConversation(ctx, req.ConversationID); err != nil {
+	conv, err := s.store.GetConversation(ctx, req.ConversationID)
+	if err != nil {
 		return nil, err
 	}
 	modelRef := req.ModelRef
@@ -253,6 +254,15 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 		}
 	} else if err := s.store.StartRunTx(ctx, run, userMessage, now); err != nil {
 		return nil, err
+	}
+
+	// The first turn replaces a localized placeholder title with one derived
+	// from the user's message (ticket #138). This is a local rename through the
+	// canonical path; a failed write must never fail the turn.
+	if domain.IsPlaceholderConversationTitle(conv.Title) {
+		if title := domain.DeriveConversationTitle(req.Text); title != "" {
+			_ = s.store.RenameConversation(ctx, conv.ID, title, now)
+		}
 	}
 
 	stream := newEventStream(128)
