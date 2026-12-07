@@ -226,7 +226,12 @@ func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision 
 		return err
 	}
 	if decision == domain.ApprovalAlways {
-		resourceHash := hashString(a.Resource)
+		// Key the grant exactly the way Authorize looks it up. The card's
+		// Resource is display text (e.g. "artifact baru" for a nameless
+		// write_artifact); resourceOf is the stable identifier shared with the
+		// HasGrant query, so an always decision cannot be stored under a key
+		// the next evaluation never asks for.
+		resourceHash := hashString(resourceOf(a.ToolID, a.Arguments))
 		if a.ToolID == "websearch" {
 			resourceHash = c.webSearchGrantHash(a.ToolID)
 		}
