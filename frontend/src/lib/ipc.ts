@@ -9,6 +9,7 @@ import uiFallbackReplay from '../fixtures/ui-fallback.json';
 import uiReplay from '../fixtures/ui-blocks.json';
 import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
+import markdownReplay from '../fixtures/markdown-events.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
 import { shellService } from '../mygo';
 import { isActiveStatus, latestSeq } from './activity';
@@ -1140,7 +1141,7 @@ export class FakeIPC implements IPC {
         await new Promise((resolve) => setTimeout(resolve, this.reportStepMs()));
         if (controller.cancelled) break;
         section.state = 'done';
-        section.content = `Bagian ${section.position}: ${section.title}.`;
+        section.content = `**${section.title}** memuat ringkasan *singkat* bagian ${section.position}.\n\n- poin pertama\n- poin kedua`;
         section.artifactId = `report-${task.id}-s${section.position}`;
         task.usedTokens += 100;
         task.continuitySummary = 'compaction summary\nplan:\n- (none)';
@@ -1196,6 +1197,8 @@ export class FakeIPC implements IPC {
     const params = new URLSearchParams(location.search);
     const stream = (params.get('websearch') === '1'
       ? webSearchReplay
+      : params.get('markdown') === '1'
+      ? markdownReplay
       : params.get('visualfail') === '1'
       ? visualFailReplay
       : params.get('revision') === '1'

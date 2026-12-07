@@ -4,6 +4,7 @@
   // versioned export that preserves approved work (#87).
   import { i18n } from './i18n.svelte';
   import Icon from './Icon.svelte';
+  import Markdown from './Markdown.svelte';
   import type { GenerationTask, SectionState } from './types';
 
   type OutlineDraft = { title: string; requirements: string };
@@ -192,7 +193,9 @@
             <span class="state" data-testid="report-section-state">{sectionLabel(section.state)}</span>
           </header>
           {#if section.state === 'done' || section.state === 'approved'}
-            <p data-testid="report-section-content">{section.content}</p>
+            <div class="section-content" data-testid="report-section-content">
+              <Markdown text={section.content} />
+            </div>
             <span class="version" data-testid="report-section-version">
               {i18n.t('reportVersion')} {section.version}
             </span>
@@ -306,7 +309,7 @@
   .section header { display: flex; align-items: center; gap: 10px; }
   .section .position { color: var(--faint); font: 12px var(--mono); }
   .section .state { margin-left: auto; color: var(--mute); font-size: 12.5px; }
-  .section p { margin: 10px 0 0; line-height: 1.65; white-space: pre-wrap; }
+  .section-content { margin-top: 10px; line-height: 1.65; }
   .section[data-state='drafting'] { border-color: var(--violet); }
   .version { display: inline-block; margin-top: 8px; color: var(--mute); font: 12px var(--mono); }
   .section-edit { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
