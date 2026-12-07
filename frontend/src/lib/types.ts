@@ -226,6 +226,8 @@ export interface RunEvent {
 
 export interface RunSnapshot {
   runId: string;
+  /** The conversation this run belongs to; restore routes by it, not `selectedId`. */
+  conversationId?: string;
   status: string;
   answer: string;
   events: RunEvent[];

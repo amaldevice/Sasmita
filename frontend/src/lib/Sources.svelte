@@ -4,9 +4,16 @@
   let {
     sources = [],
     unavailable = false,
-    open = $bindable(false),
-    highlight = $bindable(0),
-  }: { sources?: SearchSource[]; unavailable?: boolean; open?: boolean; highlight?: number } = $props();
+    open = false,
+    highlight = 0,
+    ontoggle,
+  }: {
+    sources?: SearchSource[];
+    unavailable?: boolean;
+    open?: boolean;
+    highlight?: number;
+    ontoggle?: () => void;
+  } = $props();
 
   let lang = $state<'id' | 'en'>('id');
   const copy = {
@@ -28,7 +35,7 @@
       class="toggle"
       data-testid="sources-toggle"
       aria-expanded={open}
-      onclick={() => (open = !open)}
+      onclick={() => ontoggle?.()}
     >{sources.length} {t.sources} · {open ? t.close : t.open}</button>
     {#if open}
       <ol class="list">
