@@ -860,11 +860,31 @@ export class FakeIPC implements IPC {
     });
     this.state.attachmentsByRun[runId] = [...(req.attachments ?? [])];
     this.state.mediaIdsByRun[runId] = mediaIds;
+    this.autoTitle(req.conversationId, req.text);
     this.save();
     // The shell's StartRun stays pending until a terminal event, so the run id
     // is only observable through the events it streams.
     await this.replay(runId, req.conversationId, onEvent);
     return { runId };
+  }
+
+  // Mirrors the Go auto-title seam (ticket #138): the first turn replaces a
+  // localized placeholder title with one derived from the user's message.
+  private autoTitle(conversationId: string, text: string): void {
+    const detail = this.state.details[conversationId];
+    if (!detail) return;
+    const placeholders = ['New chat', 'Percakapan baru'];
+    if (!placeholders.includes(detail.conversation.title)) return;
+    const clean = text.replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const chars = [...clean];
+    const derived = chars.length <= 60 ? clean : `${chars.slice(0, 60).join('').trimEnd()}…`;
+    const now = new Date().toISOString();
+    const update = (c: Conversation): Conversation => ({ ...c, title: derived, updatedAt: now });
+    this.state.conversations = this.state.conversations.map((c) =>
+      c.id === conversationId ? update(c) : c,
+    );
+    this.state.details[conversationId] = { ...detail, conversation: update(detail.conversation) };
   }
 
   async resumeRun(runId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {

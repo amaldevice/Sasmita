@@ -768,6 +768,10 @@
       createdAt: new Date().toISOString(),
     };
     detail.messages = [...detail.messages, userMessage];
+    // Read the placeholder state before the run: the run may replace `detail`
+    // with the renamed conversation before the stream settles, which would make
+    // a post-hoc check always false.
+    const autoTitled = detail.conversation.title === i18n.t('newTitle');
     // Every write names the conversation the attempt belongs to, so a switch
     // while `startRun` is pending cannot land in another chat's run UI.
     const owner = runStore.for(conversationId);
@@ -799,6 +803,25 @@
       owner.sendFailed(message);
       dispatchLifecycle({ type: 'refused', conversationId, message });
       handleSendError(cause);
+      return;
+    }
+    if (autoTitled) void refreshAutoTitle(conversationId);
+  }
+
+  // The first turn auto-titles a conversation still on the localized
+  // placeholder (ticket #138). Go persists the rename through the canonical
+  // path before the run returns; refresh the read models without disturbing
+  // the streamed answer.
+  async function refreshAutoTitle(id: string) {
+    if (!ipc) return;
+    try {
+      const refreshed = await ipc.getConversation(id);
+      if (detail?.conversation.id === id) {
+        detail = { ...detail, conversation: refreshed.conversation };
+      }
+      conversations = conversations.map((c) => (c.id === id ? refreshed.conversation : c));
+    } catch {
+      // A title refresh must never surface as a send failure.
     }
   }
 
@@ -1072,7 +1095,7 @@
     {#if view === 'chat' || view === 'baca'}
       <header class="top">
         <div class="title-block">
-          <h1>{detail?.conversation.title ?? i18n.t('newChat')}</h1>
+          <h1 data-testid="conversation-title">{detail?.conversation.title ?? i18n.t('newChat')}</h1>
           <span class="mode">{modeLabel(modes.find((m) => m.id === modeId), i18n.locale)}</span>
         </div>
         <div class="actions">
