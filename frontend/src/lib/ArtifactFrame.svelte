@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import {
     ArtifactBridge,
     bridgeLog,
@@ -31,13 +30,24 @@
   let storedRef = $derived(storedOverride || (artifact.status === 'ok' ? artifact.ref : ''));
   let versionCount = $derived(artifact.versions.length);
 
-  onMount(() => {
+  // The bridge belongs to one artifact: rebind and drop the previous artifact's
+  // view state whenever the frame is pointed at a different record.
+  $effect(() => {
+    const id = artifact.id;
+    const frame = frameEl;
+    width = 0;
+    height = 0;
+    error = '';
+    savedBytes = 0;
+    storedOverride = '';
+    if (!frame) return;
+
     resetBridgeLog();
     const options: ArtifactBridgeOptions = {
-      frame: frameEl as HTMLIFrameElement,
+      frame,
       data,
       storage: localStorage,
-      stateKey: `artifact.state.${artifact.id}`,
+      stateKey: `artifact.state.${id}`,
       onResize: (w, h) => { width = w; height = h; },
       onError: (message) => { error = message; },
       onSaveState: (bytes) => { savedBytes = bytes; },
@@ -68,7 +78,7 @@
     {/if}
   </header>
 
-  {#if !storedRef}
+  {#if !storedRef && artifact.status !== 'froze_view'}
     <pre class="code" data-testid="artifact-code">{source}</pre>
     <p class="note" data-testid="artifact-pending">{i18n.t('artifactPending')}</p>
     <button class="store" data-testid="artifact-store" onclick={() => (storedOverride = 'artifact://' + artifact.id)}>

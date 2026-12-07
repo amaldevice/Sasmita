@@ -152,6 +152,46 @@ test('explicit Run clears a frozen artifact without auto-running it', async ({ p
   await expect(page.getByTestId('artifact-frame')).toHaveAttribute('data-status', 'ok');
 });
 
+test('switching artifacts rebinds the bridge and resets the frame view', async ({ page }) => {
+  await page.goto('/?fake=1');
+  await openLibrary(page);
+
+  const frame = page.getByTestId('artifact-frame');
+  await post(page, msg('resize', { width: 640, height: 480 }));
+  await expect(frame.getByTestId('artifact-size')).toHaveText('640×480');
+  await post(page, msg('saveState', { state: { step: 1 } }));
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('artifact.state.abc123')))
+    .toBe('{"step":1}');
+
+  await page.getByTestId('artifact-row').nth(1).click();
+  await expect(frame).toHaveAttribute('data-status', 'froze_view');
+  // The previous artifact's view state never survives the switch.
+  await expect(frame.getByTestId('artifact-size')).toHaveCount(0);
+
+  // The listener now answers for B, not the artifact that was shown before.
+  await post(page, msg('saveState', { state: { step: 2 } }));
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('artifact.state.def456')))
+    .toBe('{"step":2}');
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('artifact.state.abc123')))
+    .toBe('{"step":1}');
+});
+
+test('a frozen artifact never runs from leftover library state', async ({ page }) => {
+  await page.goto('/?fake=1');
+  await openLibrary(page);
+  await page.getByTestId('artifact-row').nth(1).click();
+
+  const frame = page.getByTestId('artifact-frame');
+  await expect(frame).toHaveAttribute('data-status', 'froze_view');
+  expect(await frame.getByTestId('artifact-iframe').getAttribute('src')).toBeNull();
+  // No store/pending affordance can promote a frozen artifact into a running view.
+  await expect(frame.getByTestId('artifact-store')).toHaveCount(0);
+  await expect(frame.getByTestId('artifact-pending')).toHaveCount(0);
+});
+
 test('streaming code is visible before storage and cannot run yet', async ({ page }) => {
   await page.goto('/?fake=1&stream=1');
   await openLibrary(page);
