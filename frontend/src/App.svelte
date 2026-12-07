@@ -624,6 +624,10 @@
       createdAt: new Date().toISOString(),
     };
     detail.messages = [...detail.messages, userMessage];
+    // Read the placeholder state before the run: the terminal effect may
+    // already have replaced `detail` with the renamed conversation by the time
+    // the stream settles, which would make a post-hoc check always false.
+    const autoTitled = detail.conversation.title === i18n.t('newTitle');
     run.begin();
     // The send is accepted from the composer's point of view as soon as the
     // run begins; a refused send puts the attachments back for a retry.
@@ -650,20 +654,20 @@
       handleSendError(cause);
       return;
     }
-    void refreshAutoTitle();
+    if (autoTitled) void refreshAutoTitle(selectedId);
   }
 
   // The first turn auto-titles a conversation still on the localized
   // placeholder (ticket #138). Go persists the rename through the canonical
   // path before the run returns; refresh the read models without disturbing
   // the streamed answer.
-  async function refreshAutoTitle() {
-    if (!ipc || !detail) return;
-    if (detail.conversation.title !== i18n.t('newTitle')) return;
-    const id = detail.conversation.id;
+  async function refreshAutoTitle(id: string) {
+    if (!ipc) return;
     try {
       const refreshed = await ipc.getConversation(id);
-      detail = { ...detail, conversation: refreshed.conversation };
+      if (detail?.conversation.id === id) {
+        detail = { ...detail, conversation: refreshed.conversation };
+      }
       conversations = conversations.map((c) => (c.id === id ? refreshed.conversation : c));
     } catch {
       // A title refresh must never surface as a send failure.
