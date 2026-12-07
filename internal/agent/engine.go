@@ -52,7 +52,7 @@ type Request struct {
 }
 
 type Result struct {
-	Text   string
+	Text string
 	// Reasoning is the accumulated display-only reasoning across every turn of
 	// this run. It is never part of the answer or the active context.
 	Reasoning string

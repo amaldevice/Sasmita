@@ -154,7 +154,8 @@ func TestStreamNormalizesReasoningDeltas(t *testing.T) {
 	}
 }
 
-func TestStreamCancellation(t *testing.T) {	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func TestStreamCancellation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"partial"}}]}`+"\n\n")
 		w.(http.Flusher).Flush()

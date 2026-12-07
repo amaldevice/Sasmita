@@ -221,12 +221,12 @@ func TestSeam1AnthropicThinkingTraceAcrossToolTurns(t *testing.T) {
 	defer srv.Close()
 
 	svc := reasoningService(t, appsvc.Config{
-		Provider:       anthropic.Adapter{BaseURL: srv.URL, ProviderID: "anthropic"},
-		DefaultModel:   "claude-thinking",
-		CoalesceSize:   8,
-		EnableTools:    true,
-		ArtifactsDir:   t.TempDir(),
-		ToolOutputCap:  512,
+		Provider:      anthropic.Adapter{BaseURL: srv.URL, ProviderID: "anthropic"},
+		DefaultModel:  "claude-thinking",
+		CoalesceSize:  8,
+		EnableTools:   true,
+		ArtifactsDir:  t.TempDir(),
+		ToolOutputCap: 512,
 	}, store)
 	conv, err := svc.CreateConversation(ctx, "p1", "Thinking tools", "chat")
 	if err != nil {

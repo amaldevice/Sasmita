@@ -320,7 +320,7 @@ func (a Adapter) ProviderKind() string { return model.ProviderOpenAICompatible }
 type wireChunk struct {
 	Choices []struct {
 		Delta struct {
-			Content   string `json:"content"`
+			Content string `json:"content"`
 			// ReasoningContent (DeepSeek/Orvix) and Reasoning (OpenRouter)
 			// carry the same display-only reasoning stream.
 			ReasoningContent string `json:"reasoning_content"`
