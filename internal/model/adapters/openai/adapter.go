@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -318,6 +319,10 @@ func (a Adapter) Name() string {
 func (a Adapter) ProviderKind() string { return model.ProviderOpenAICompatible }
 
 type wireChunk struct {
+	// Error is a top-level provider failure delivered inside an HTTP 200 stream.
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
 	Choices []struct {
 		Delta struct {
 			Content   string `json:"content"`
@@ -392,6 +397,14 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		var chunk wireChunk
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			return fmt.Errorf("invalid SSE chunk: %w", err)
+		}
+		if chunk.Error != nil {
+			// HTTP 200 does not mean the turn succeeded: the provider reports
+			// failures as a top-level error object inside the stream.
+			if chunk.Error.Message != "" {
+				return fmt.Errorf("provider stream error: %s", chunk.Error.Message)
+			}
+			return errors.New("provider stream error")
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Delta.Content != "" {
