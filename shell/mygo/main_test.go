@@ -79,6 +79,32 @@ func TestShellBindsApprovalCommands(t *testing.T) {
 	}
 }
 
+func TestShellBindsArtifactCommands(t *testing.T) {
+	t.Setenv("SASMITA_HOME", t.TempDir())
+	t.Setenv("SASMITA_DB_PATH", t.TempDir()+"/sasmita.db")
+	t.Setenv("SASMITA_OPENAI_BASE_URL", "")
+	var shell shellService
+	if err := setup(&shell); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	ctx := context.Background()
+	created, err := shell.app.CreateArtifact(ctx, artifacts.CreateInput{
+		Source:     "<html><head><title>End to End</title></head><body>ok</body></html>",
+		SourceKind: artifacts.SourceHTML,
+	})
+	if err != nil {
+		t.Fatalf("CreateArtifact: %v", err)
+	}
+	list, err := shell.ListArtifacts(ctx)
+	if err != nil || len(list) != 1 || list[0].ID != created.ID || list[0].Title != "End to End" {
+		t.Fatalf("ListArtifacts = %+v (err %v)", list, err)
+	}
+	opened, err := shell.OpenArtifact(ctx, created.ID)
+	if err != nil || opened.Ref != created.Ref || len(opened.Versions) != 1 {
+		t.Fatalf("OpenArtifact = %+v (err %v)", opened, err)
+	}
+}
+
 // Startup protects existing data before applying pending migrations: the
 // archive records schema version 0 while the live handle reaches Latest.
 func TestSetupTakesAutomaticSnapshotBeforeMigrating(t *testing.T) {

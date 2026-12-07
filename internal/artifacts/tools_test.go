@@ -31,16 +31,24 @@ func TestSeam1ArtifactToolsReuseRegistryResultPath(t *testing.T) {
 	}
 
 	res, err := registry.Execute(ctx, model.ToolCall{
-		Name: "create_artifact",
-		Input: json.RawMessage(`{"source":"<p>cat cat</p>"}`),
+		Name:  "create_artifact",
+		Input: json.RawMessage(`{"source":"<html><head><title>LLM Pipeline</title></head><body><p>cat cat</p></body></html>"}`),
 	})
 	if err != nil || !strings.Contains(res.Output, "artifact://") || !strings.Contains(res.Output, "version 1") {
 		t.Fatalf("create result = %+v (err %v)", res, err)
 	}
 	id := strings.TrimPrefix(strings.Fields(res.Output)[0], "artifact://")
+	if res.ArtifactID != id || res.ArtifactRef != "artifact://"+id || res.Truncated {
+		t.Fatalf("create metadata = (id=%q, ref=%q, truncated=%v), want (id=%q, ref=%q, truncated=false)",
+			res.ArtifactID, res.ArtifactRef, res.Truncated, id, "artifact://"+id)
+	}
+	art, err := svc.Open(ctx, id)
+	if err != nil || art.DisplayTitle() != "LLM Pipeline" {
+		t.Fatalf("Open/DisplayTitle = %q (err %v), want %q", art.DisplayTitle(), err, "LLM Pipeline")
+	}
 
 	_, err = registry.Execute(ctx, model.ToolCall{
-		Name: "edit_artifact",
+		Name:  "edit_artifact",
 		Input: json.RawMessage(`{"id":"` + id + `","edits":[{"old":"cat","new":"dog"}]}`),
 	})
 	if err == nil || !strings.Contains(err.Error(), "matches 2 times") {
@@ -48,11 +56,14 @@ func TestSeam1ArtifactToolsReuseRegistryResultPath(t *testing.T) {
 	}
 
 	res, err = registry.Execute(ctx, model.ToolCall{
-		Name: "edit_artifact",
+		Name:  "edit_artifact",
 		Input: json.RawMessage(`{"id":"` + id + `","edits":[{"old":"<p>cat cat</p>","new":"<p>dog dog</p>"}]}`),
 	})
 	if err != nil || !strings.Contains(res.Output, "version 2") {
 		t.Fatalf("edit result = %+v (err %v)", res, err)
+	}
+	if res.ArtifactID != id || res.ArtifactRef != "artifact://"+id {
+		t.Fatalf("edit metadata = (%q, %q), want (%q, %q)", res.ArtifactID, res.ArtifactRef, id, "artifact://"+id)
 	}
 }
 

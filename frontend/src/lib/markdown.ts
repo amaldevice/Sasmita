@@ -11,7 +11,8 @@ export type Inline =
   | { type: 'em'; children: Inline[] }
   | { type: 'code'; value: string }
   | { type: 'link'; href: string; children: Inline[] }
-  | { type: 'cite'; n: number };
+  | { type: 'cite'; n: number }
+  | { type: 'artifact'; id: string; ref: string; label: string };
 
 export type Block =
   | { type: 'heading'; level: number; inline: Inline[] }
@@ -72,10 +73,26 @@ export function parseInline(src: string): Inline[] {
       const link = /^\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/.exec(rest);
       if (link) {
         flush();
+        const art = /^artifact:\/\/([A-Za-z0-9_-]{1,128})(?:[?#\/].*)?$/i.exec(link[2].trim());
+        if (art) {
+          out.push({ type: 'artifact', id: art[1], ref: `artifact://${art[1]}`, label: link[1] });
+          i += link[0].length;
+          continue;
+        }
         const href = safeHref(link[2]);
         if (href) out.push({ type: 'link', href, children: parseInline(link[1]) });
         else out.push({ type: 'text', value: link[0] });
         i += link[0].length;
+        continue;
+      }
+    }
+
+    if (src.startsWith('artifact://', i)) {
+      const m = /^artifact:\/\/([A-Za-z0-9_-]{1,128})(?:#v\d+|\/)?/.exec(src.slice(i));
+      if (m) {
+        flush();
+        out.push({ type: 'artifact', id: m[1], ref: `artifact://${m[1]}`, label: m[0] });
+        i += m[0].length;
         continue;
       }
     }

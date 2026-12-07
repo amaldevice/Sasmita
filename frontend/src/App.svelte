@@ -8,8 +8,17 @@
   import ArtifactFrame from './lib/ArtifactFrame.svelte';
   import ArtifactLibrary from './lib/ArtifactLibrary.svelte';
   import ArtifactLifecycle from './lib/ArtifactLifecycle.svelte';
+  import InlineArtifact from './lib/InlineArtifact.svelte';
+  import { MAX_LIVE } from './lib/artifactLifecycle';
   import { installArtifactNavigationGuard } from './lib/ArtifactNavigation';
-  import { createArtifactIPC, fixtureArtifactData, type ArtifactRecord } from './lib/artifacts';
+  import {
+    artifactIdFromRef,
+    createArtifactIPC,
+    extractArtifactIdsFromText,
+    fixtureArtifactData,
+    reportLiveArtifacts,
+    type ArtifactRecord,
+  } from './lib/artifacts';
   import Composer from './lib/Composer.svelte';
   import CursorField from './lib/CursorField.svelte';
   import DataSettings from './lib/DataSettings.svelte';
@@ -76,6 +85,7 @@
     Conversation,
     ConversationDetail,
     GenerationTask,
+    Message,
     Project,
     RunEvent,
     RunRecord,
@@ -215,6 +225,9 @@
   // Before sending, name the remote provider beside attached media (TAD §15).
   let egressLabel = $derived(egressProviderLabel(profiles.find((item) => item.id === providerId)));
   let artifacts = $state<ArtifactRecord[]>([]);
+  let artifactsByRun = $state<Record<string, string[]>>({});
+  let activatedArtifactId = $state('');
+  let inlineLiveIds = $state<Record<string, boolean>>({});
   const artifactIPC = createArtifactIPC();
   let modeId = $state('chat');
   let modelId = $state('');
@@ -238,10 +251,130 @@
   // The streamed answer outlives `run.streaming`: it stays until canonical
   // history from GetConversation replaces it, so settling never flashes empty.
   let streamedVisible = $derived(run.streaming || lifecycle.phase === 'reloading');
+
+  function upsertArtifact(record: ArtifactRecord): void {
+    const idx = artifacts.findIndex((item) => item.id === record.id);
+    if (idx === -1) artifacts = [record, ...artifacts];
+    else artifacts = artifacts.map((item, i) => (i === idx ? record : item));
+    if (panelArtifact?.id === record.id) dispatch({ type: 'OPEN_PANEL', artifact: record });
+  }
+
+  async function refreshArtifacts(): Promise<void> {
+    artifacts = await safe(() => artifactIPC.listArtifacts(), artifacts);
+    if (panelArtifact) {
+      const updated = artifacts.find((item) => item.id === panelArtifact.id);
+      if (updated) dispatch({ type: 'OPEN_PANEL', artifact: updated });
+    }
+  }
+
+  async function ensureArtifact(id: string, refresh = false): Promise<ArtifactRecord | null> {
+    if (!id) return null;
+    const existing = artifacts.find((item) => item.id === id) ?? null;
+    if (existing && !refresh) return existing;
+    const loaded = await safe(() => artifactIPC.openArtifact(id), null);
+    if (loaded) {
+      upsertArtifact(loaded);
+      return loaded;
+    }
+    await refreshArtifacts();
+    return artifacts.find((item) => item.id === id) ?? null;
+  }
+
+  function artifactsForMessage(message: Message): ArtifactRecord[] {
+    if (message.role !== 'assistant') return [];
+    const ids = [
+      ...(message.runId ? artifactsByRun[message.runId] ?? [] : []),
+      ...extractArtifactIdsFromText(message.text),
+    ];
+    const seen = new Set<string>();
+    const out: ArtifactRecord[] = [];
+    for (const id of ids) {
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const found = artifacts.find((artifact) => artifact.id === id);
+      if (found) out.push(found);
+    }
+    return out;
+  }
+
+  let shownArtifactIds = $derived.by(() => {
+    const ids = new Set<string>();
+    for (const message of threadMessages) {
+      for (const item of artifactsForMessage(message)) ids.add(item.id);
+    }
+    return ids;
+  });
+
   let spotArtifact = $derived.by(() => {
-    if (!run.artifactRef) return null;
-    const id = run.artifactRef.replace(/^artifact:\/\//, '').split(/[?#/]/)[0];
-    return artifacts.find((artifact) => artifact.id === id) ?? null;
+    const candidates = [
+      ...(run.artifactRef ? [artifactIdFromRef(run.artifactRef)] : []),
+      ...extractArtifactIdsFromText(run.answer),
+    ];
+    for (const id of candidates) {
+      if (!id || shownArtifactIds.has(id)) continue;
+      const found = artifacts.find((artifact) => artifact.id === id);
+      if (found) return found;
+    }
+    return null;
+  });
+
+  // Cap concurrent live iframes across inline cards + side panel (MAX_LIVE = 2)
+  // so long threads park older items instead of overloading the WebView thread.
+  let liveInlineIds = $derived.by(() => {
+    const panelBusy = panelArtifact && panelArtifact.status === 'ok' ? 1 : 0;
+    const budget = Math.max(0, MAX_LIVE - panelBusy);
+    const ordered: string[] = [];
+    for (const message of threadMessages) {
+      for (const item of artifactsForMessage(message)) {
+        if (item.status === 'ok' && item.id !== panelArtifact?.id && !ordered.includes(item.id)) {
+          ordered.push(item.id);
+        }
+      }
+    }
+    if (spotArtifact && spotArtifact.status === 'ok' && spotArtifact.id !== panelArtifact?.id && !ordered.includes(spotArtifact.id)) {
+      ordered.push(spotArtifact.id);
+    }
+    const winners = new Set<string>();
+    if (activatedArtifactId && ordered.includes(activatedArtifactId) && winners.size < budget) {
+      winners.add(activatedArtifactId);
+    }
+    for (let i = ordered.length - 1; i >= 0 && winners.size < budget; i--) {
+      winners.add(ordered[i]);
+    }
+    return winners;
+  });
+
+  function setInlineLive(id: string, live: boolean): void {
+    if (Boolean(inlineLiveIds[id]) === live) return;
+    const next = { ...inlineLiveIds };
+    if (live) next[id] = true;
+    else delete next[id];
+    inlineLiveIds = next;
+  }
+
+  $effect(() => {
+    if (view !== 'chat') return;
+    const live = new Set<string>();
+    for (const [id, active] of Object.entries(inlineLiveIds)) {
+      if (active) live.add(id);
+    }
+    if (panelArtifact?.status === 'ok') live.add(panelArtifact.id);
+    reportLiveArtifacts([...live]);
+  });
+
+  $effect(() => {
+    const ids = new Set<string>();
+    for (const message of threadMessages) {
+      for (const id of extractArtifactIdsFromText(message.text)) ids.add(id);
+    }
+    for (const id of extractArtifactIdsFromText(run.answer)) ids.add(id);
+    if (run.artifactRef) {
+      const id = artifactIdFromRef(run.artifactRef);
+      if (id) ids.add(id);
+    }
+    for (const id of ids) {
+      if (!artifacts.some((a) => a.id === id)) void ensureArtifact(id);
+    }
   });
 
   // A conversation without a project has no root_uri, so no folder action.
@@ -462,9 +595,7 @@
     dispatchLifecycle({ type: 'canonicalLoaded', conversationId });
     if (runId) {
       const snapshot = await safe(() => client.getRunSnapshot(runId), null);
-      for (const event of snapshot?.events ?? []) {
-        if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
-      }
+      for (const event of snapshot?.events ?? []) recordSnapshotEvent(event);
     }
     await refreshRuns(conversationId);
     void refreshBadges();
@@ -474,15 +605,23 @@
     dispatch({ type: 'OPEN_PANEL', artifact });
   }
 
+  async function openArtifactById(id: string) {
+    if (!id) return;
+    const target = await ensureArtifact(id);
+    if (target) openPanel(target);
+  }
+
+  async function openArtifactWindow(uri: string) {
+    if (!uri) return;
+    await safe(() => artifactIPC.openArtifactWindow(uri), undefined);
+  }
+
   // The only user-driven edge out of froze_view. Never called on load, frame
   // visibility changes or watchdog callbacks.
   async function recoverArtifact(id: string) {
     const recovered = await safe(() => artifactIPC.recoverArtifact(id).then(() => true), false);
     if (!recovered) return;
-    const refreshed = await safe(() => artifactIPC.listArtifacts(), artifacts);
-    artifacts = refreshed;
-    const updated = refreshed.find((item) => item.id === id);
-    if (updated && panelArtifact?.id === id) dispatch({ type: 'OPEN_PANEL', artifact: updated });
+    await refreshArtifacts();
   }
 
   function closePanel() {
@@ -540,14 +679,40 @@
   }
 
 
+  function recordArtifactOutput(runId: string, payload: unknown): void {
+    const step = payload as { name?: string; artifactRef?: string };
+    if (!step?.artifactRef) return;
+    const id = artifactIdFromRef(step.artifactRef);
+    if (!id) return;
+    const existing = artifactsByRun[runId] ?? [];
+    if (!existing.includes(id)) {
+      artifactsByRun = { ...artifactsByRun, [runId]: [...existing, id] };
+    }
+    const refresh =
+      step.name === 'create_artifact' ||
+      step.name === 'edit_artifact' ||
+      step.name === 'rewrite_artifact';
+    void ensureArtifact(id, refresh);
+  }
+
+  function recordSnapshotEvent(event: RunEvent): void {
+    if (event.type === 'tool.executed') {
+      recordWebSearchOutput(event.runId, event.payload);
+      recordArtifactOutput(event.runId, event.payload);
+      return;
+    }
+    if (event.type === 'tool.artifact' || event.type === 'artifact.rejected') {
+      recordArtifactOutput(event.runId, event.payload);
+    }
+  }
+
   async function hydrateSources(conversationId = selectedId): Promise<void> {
     if (!ipc || !detail || detail.conversation.id !== conversationId) return;
     for (const message of detail.messages) {
-      if (message.role !== 'assistant' || !message.runId || sourcesByRun[message.runId]) continue;
+      if (message.role !== 'assistant' || !message.runId) continue;
+      if (sourcesByRun[message.runId] && artifactsByRun[message.runId]) continue;
       const snapshot = await ipc.getRunSnapshot(message.runId);
-      for (const event of snapshot.events) {
-        if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
-      }
+      for (const event of snapshot.events) recordSnapshotEvent(event);
     }
   }
 
@@ -563,7 +728,7 @@
     if (sendFor(conversationId).phase === 'submitting' && owner.runId) {
       dispatchLifecycle({ type: 'streamStarted', conversationId, runId: owner.runId });
     }
-    if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
+    recordSnapshotEvent(event);
     recordUsageEvent(event);
     if (event.type === 'tool.approval_required' && owner.approval) {
       notifyOnApproval(owner.approval);
@@ -1244,6 +1409,7 @@
           {#each threadMessages as message (message.id)}
             {#if message.role === 'assistant'}
               {@const panel = sourcePanels[message.id] ?? { open: false, highlight: 0 }}
+              {@const messageArtifacts = artifactsForMessage(message)}
               <div class="answer-group" data-testid="answer-group" data-format={format}>
                 {#if message.blocks && message.blocks.length > 0}
                   <div class="visual-grid" data-testid="visual-grid" data-format={format}>
@@ -1252,6 +1418,20 @@
                     {/each}
                   </div>
                 {/if}
+                {#each messageArtifacts as item (item.id)}
+                  <InlineArtifact
+                    artifact={item}
+                    inPanel={panelArtifact?.id === item.id}
+                    slotsFull={item.status === 'ok' && panelArtifact?.id !== item.id && !liveInlineIds.has(item.id)}
+                    onOpenPanel={openPanel}
+                    onClosePanel={closePanel}
+                    onActivate={(id) => (activatedArtifactId = id)}
+                    onRecover={(id) => void recoverArtifact(id)}
+                    onOpenWindow={(uri) => void openArtifactWindow(uri)}
+                    onSuggestPrompt={(prompt) => void send(prompt)}
+                    onLiveChange={setInlineLive}
+                  />
+                {/each}
                 <article
                   class="message answer"
                   data-testid="assistant-answer"
@@ -1268,6 +1448,7 @@
                     text={message.text}
                     sources={sourcesByRun[message.runId ?? ''] ?? []}
                     onCite={(n) => citeSource(message.id, n)}
+                    onArtifact={(id) => void openArtifactById(id)}
                   />
                   <Sources
                     sources={sourcesByRun[message.runId ?? ''] ?? []}
@@ -1325,14 +1506,18 @@
           {/each}
 
           {#if spotArtifact}
-            <div class="inline-spot" data-testid="artifact-inline-spot">
-              <span class="spot-icon"><Icon name="grid" size={18} /></span>
-              <span class="spot-title">{spotArtifact.title}</span>
-              <button class="spot-open" data-testid="open-beside-chat" onclick={() => spotArtifact && openPanel(spotArtifact)}>
-                <Icon name="canvas" size={15} />
-                {i18n.t('openInSidePanel')}
-              </button>
-            </div>
+            <InlineArtifact
+              artifact={spotArtifact}
+              inPanel={panelArtifact?.id === spotArtifact.id}
+              slotsFull={spotArtifact.status === 'ok' && panelArtifact?.id !== spotArtifact.id && !liveInlineIds.has(spotArtifact.id)}
+              onOpenPanel={openPanel}
+              onClosePanel={closePanel}
+              onActivate={(id) => (activatedArtifactId = id)}
+              onRecover={(id) => void recoverArtifact(id)}
+              onOpenWindow={(uri) => void openArtifactWindow(uri)}
+              onSuggestPrompt={(prompt) => void send(prompt)}
+              onLiveChange={setInlineLive}
+            />
           {/if}
 
           {#if run.artifactRejection}
@@ -1376,6 +1561,7 @@
                       text={run.answer}
                       sources={run.sources}
                       onCite={(n) => citeSource(livePanelKey, n)}
+                      onArtifact={(id) => void openArtifactById(id)}
                     />
                     <Sources
                       sources={run.sources}
@@ -1729,7 +1915,7 @@
   .reading-column { width: 100%; max-width: 720px; margin: 0 auto; }
   .reading-column[data-view='baca'] { max-width: 1040px; }
 
-  .message { margin: 0 0 22px; animation: rise 360ms var(--ease-out) both; }
+  .message { position: relative; margin: 0 0 22px; animation: rise 360ms var(--ease-out) both; }
   .message p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; }
   .message.user { display: flex; flex-direction: column; align-items: flex-end; }
   .message.user p { max-width: 78%; padding: 10px 16px; border-radius: 18px; background: var(--raise); font-size: 15.5px; line-height: 1.55; }
@@ -1770,15 +1956,6 @@
     animation: shimmer 1.6s linear infinite;
   }
   .sk.vis { height: 132px; border-radius: var(--r-card); }
-
-  .inline-spot {
-    display: flex; align-items: center; gap: 12px; margin-bottom: 22px; padding: 10px 10px 10px 12px;
-    border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface);
-    animation: rise 360ms var(--ease-out) both;
-  }
-  .spot-icon { width: 38px; height: 38px; display: grid; place-items: center; flex: none; border-radius: 10px; background: var(--violet-wash); color: var(--accent); }
-  .spot-title { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .spot-open { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-color: var(--line-strong); border-radius: 999px; color: var(--text); font-size: 13px; }
 
   .artifact-rejection {
     display: flex; flex-direction: column; gap: 4px; margin-bottom: 18px; padding: 12px 14px;

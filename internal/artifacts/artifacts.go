@@ -7,6 +7,8 @@ package artifacts
 import (
 	"errors"
 	"fmt"
+	"html"
+	"regexp"
 	"strings"
 )
 
@@ -156,6 +158,43 @@ func (a Artifact) Latest() (Version, error) {
 		return Version{}, errors.New("artifact has no versions")
 	}
 	return a.Versions[len(a.Versions)-1], nil
+}
+
+var (
+	htmlTitleTagPattern = regexp.MustCompile(`(?is)<(?:title|h1)\b[^>]*>(.*?)</(?:title|h1)>`)
+	htmlTagPattern      = regexp.MustCompile(`<[^>]+>`)
+)
+
+// DisplayTitle returns a concise plain-text title derived from the latest HTML
+// <title>/<h1> heading or a short fallback based on sourceKind and id.
+func (a Artifact) DisplayTitle() string {
+	if latest, err := a.Latest(); err == nil && latest.Source != "" {
+		if m := htmlTitleTagPattern.FindStringSubmatch(latest.Source); len(m) > 1 {
+			clean := strings.TrimSpace(htmlTagPattern.ReplaceAllString(m[1], " "))
+			clean = html.UnescapeString(strings.Join(strings.Fields(clean), " "))
+			if clean != "" {
+				runes := []rune(clean)
+				if len(runes) > 72 {
+					return string(runes[:72]) + "…"
+				}
+				return clean
+			}
+		}
+	}
+	shortID := a.ID
+	if len(shortID) > 8 {
+		shortID = shortID[:8]
+	}
+	kind := strings.ToUpper(string(a.SourceKind))
+	if kind == "" {
+		kind = "Artifact"
+	} else {
+		kind += " artifact"
+	}
+	if shortID == "" {
+		return kind
+	}
+	return kind + " · " + shortID
 }
 
 var (

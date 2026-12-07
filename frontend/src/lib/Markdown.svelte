@@ -10,7 +10,13 @@
     text,
     sources = [],
     onCite,
-  }: { text: string; sources?: SearchSource[]; onCite?: (n: number) => void } = $props();
+    onArtifact,
+  }: {
+    text: string;
+    sources?: SearchSource[];
+    onCite?: (n: number) => void;
+    onArtifact?: (id: string) => void;
+  } = $props();
 
   const doc = $derived(parseMarkdown(text));
 
@@ -35,7 +41,14 @@
           aria-label={`${i18n.t('sourceLabel')} ${node.n}`}
           onclick={() => onCite?.(node.n)}
         >{node.n}</button>
-      {:else if node.type === 'cite'}[{node.n}]{/if}
+      {:else if node.type === 'cite'}[{node.n}]
+      {:else if node.type === 'artifact'}
+        <button
+          type="button"
+          class="art-chip"
+          data-testid={`artifact-chip-${node.id}`}
+          onclick={() => onArtifact?.(node.id)}
+        ><span class="chip-dot" aria-hidden="true"></span>{node.label}</button>{/if}
     {/each}
   {/snippet}
 
@@ -115,4 +128,13 @@
     font: 11px var(--mono); vertical-align: super; line-height: 1;
   }
   .cite:hover { background: var(--accent); color: var(--ground); }
+  .art-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px 1px 6px;
+    border-radius: 7px; border: 1px solid rgba(179, 155, 255, .45);
+    background: rgba(179, 155, 255, .1); color: var(--accent);
+    font: 0.86em var(--mono); vertical-align: baseline;
+    transition: background-color 120ms var(--ease-out);
+  }
+  .art-chip:hover { background: rgba(179, 155, 255, .22); }
+  .chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 </style>
