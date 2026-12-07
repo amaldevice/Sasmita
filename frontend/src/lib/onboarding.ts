@@ -12,6 +12,7 @@ export interface LocalEndpoint {
 export interface ExamplePrompt {
   id: string;
   prompt: string;
+  promptEn: string;
   titleId: string;
   titleEn: string;
   detailId: string;
@@ -53,6 +54,7 @@ const fallbackPrompts: ExamplePrompt[] = [
   {
     id: 'training-flow',
     prompt: 'Jelaskan alur training neural network dengan diagram',
+    promptEn: 'Explain the neural-network training flow with a diagram',
     titleId: 'Alur training neural network',
     titleEn: 'Neural-network training flow',
     detailId: 'Lihat langkahnya sebagai alur',
@@ -62,6 +64,7 @@ const fallbackPrompts: ExamplePrompt[] = [
   {
     id: 'sales-trend',
     prompt: 'Tunjukkan tren penjualan per bulan dari workbook ini',
+    promptEn: 'Show the monthly sales trend from this workbook',
     titleId: 'Tren penjualan bulanan',
     titleEn: 'Monthly sales trend',
     detailId: 'Ubah angka menjadi grafik',
@@ -71,6 +74,7 @@ const fallbackPrompts: ExamplePrompt[] = [
   {
     id: 'research-compare',
     prompt: 'Bandingkan dua pendekatan riset ini dalam tabel',
+    promptEn: 'Compare these two research approaches in a table',
     titleId: 'Bandingkan dua pendekatan',
     titleEn: 'Compare two approaches',
     detailId: 'Perbedaan yang mudah dibaca',
@@ -80,6 +84,7 @@ const fallbackPrompts: ExamplePrompt[] = [
   {
     id: 'decision-timeline',
     prompt: 'Ubah catatan rapat saya menjadi linimasa keputusan',
+    promptEn: 'Turn my meeting notes into a decision timeline',
     titleId: 'Linimasa keputusan rapat',
     titleEn: 'Meeting decision timeline',
     detailId: 'Urutan keputusan dari catatan',

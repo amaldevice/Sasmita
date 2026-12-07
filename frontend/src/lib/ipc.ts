@@ -11,7 +11,9 @@ import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
 import markdownReplay from '../fixtures/markdown-events.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
+import webSearchApprovalReplay from '../fixtures/websearch-approval-events.json';
 import { shellService } from '../mygo';
+import { i18n } from './i18n.svelte';
 import { isActiveStatus, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
@@ -1064,7 +1066,7 @@ export class FakeIPC implements IPC {
   async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
     if (!old || section.content.split(old).length - 1 !== 1) {
-      throw new Error('teks yang dipilih harus cocok tepat satu kali');
+      throw new Error(i18n.t('rewriteSelectionMismatch'));
     }
     this.appendSectionVersion(section, section.content.replace(old, next));
     this.save();
@@ -1192,7 +1194,9 @@ export class FakeIPC implements IPC {
     const blocks: UIBlock[] = [];
 
     const params = new URLSearchParams(location.search);
-    const stream = (params.get('websearch') === '1'
+    const stream = (params.get('websearch') === 'approval'
+      ? webSearchApprovalReplay
+      : params.get('websearch') === '1'
       ? webSearchReplay
       : params.get('markdown') === '1'
       ? markdownReplay

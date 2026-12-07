@@ -52,6 +52,9 @@ test('language switches every shell string and persists across reload', async ({
   await page.getByTestId('toggle-language').click();
   await expect(page.getByTestId('nav-search')).toHaveText('Search');
   await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', 'Ask anything…');
+  await expect(page.getByTestId('view-baca')).toHaveText('Read');
+  // The button names the active language, not the one a click would switch to.
+  await expect(page.getByTestId('toggle-language')).toHaveText('EN');
   await page.getByTestId('conversation-menu').click();
   await expect(page.getByTestId('rename-button')).toHaveText('Rename');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
