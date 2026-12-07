@@ -105,8 +105,8 @@
       <div class="actions">
         <button type="button" class="primary" data-testid="use-api" onclick={() => (step = 'api')}>{copy.useApi}</button>
         <button type="button" class="quiet" data-testid="onboarding-skip" onclick={onDone}>{copy.skipLabel}</button>
-        <button type="button" class="quiet" data-testid="onboarding-language" onclick={() => i18n.toggle()}>
-          {i18n.locale === 'id' ? 'EN' : 'ID'}
+        <button type="button" class="quiet" data-testid="onboarding-language" aria-label={`${i18n.t('language')}: ${i18n.locale === 'id' ? i18n.t('indonesian') : i18n.t('english')}`} onclick={() => i18n.toggle()}>
+          {i18n.locale === 'id' ? 'ID' : 'EN'}
         </button>
       </div>
     {:else}

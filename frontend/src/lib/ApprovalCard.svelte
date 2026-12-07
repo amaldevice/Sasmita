@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import { i18n } from './i18n.svelte';
+  import { policyAction, policyImpact } from './policyText';
   import type { Approval, ApprovalDecision } from './types';
 
   let {
@@ -20,7 +21,7 @@
 >
   <div class="head">
     <span class="signal" aria-hidden="true"><Icon name="shield" size={17} /></span>
-    <strong data-testid="approval-action">{approval.action}</strong>
+    <strong data-testid="approval-action">{policyAction(approval.action, i18n.locale)}</strong>
   </div>
   <dl>
     <dt>{i18n.t('tool')}</dt>
@@ -28,7 +29,7 @@
     <dt>{i18n.t('resource')}</dt>
     <dd data-testid="approval-resource">{approval.resource}</dd>
     <dt>{i18n.t('impact')}</dt>
-    <dd data-testid="approval-impact">{approval.impact}</dd>
+    <dd data-testid="approval-impact">{policyImpact(approval.impact, i18n.locale)}</dd>
   </dl>
   <div class="actions">
     {#if approval.toolId === 'websearch'}
@@ -37,7 +38,7 @@
         data-testid="approve-conversation"
         onclick={() => onresolve('allow_conversation')}
       >
-        {i18n.locale === 'id' ? 'Izinkan untuk percakapan ini' : 'Allow for this conversation'}
+        {i18n.t('allowConversation')}
       </button>
     {/if}
     <button class="primary" data-testid="approve-once" onclick={() => onresolve('allow_once')}>

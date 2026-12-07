@@ -907,8 +907,8 @@
           >
             <Icon name={theme.theme === 'dark' ? 'sun' : 'moon'} size={17} />
           </button>
-          <button class="icon-button lang" data-testid="toggle-language" aria-label={i18n.t('language')} title={i18n.t('language')} onclick={() => i18n.toggle()}>
-            {i18n.locale === 'id' ? 'EN' : 'ID'}
+          <button class="icon-button lang" data-testid="toggle-language" aria-label={`${i18n.t('language')}: ${i18n.locale === 'id' ? i18n.t('indonesian') : i18n.t('english')}`} title={i18n.t('language')} onclick={() => i18n.toggle()}>
+            {i18n.locale === 'id' ? 'ID' : 'EN'}
           </button>
           <div class="menu-wrap">
             <button
@@ -1146,8 +1146,8 @@
             <ApprovalCard {approval} onresolve={(decision) => void resolveApproval(approval, decision)} />
           {/if}
 
-          {#if run.error}
-            <p class="error" data-testid="run-error">{run.error}</p>
+          {#if run.error || run.status === 'cancelled'}
+            <p class="error" data-testid="run-error">{run.error || i18n.t('runCancelled')}</p>
           {/if}
         </div>
       </div>
@@ -1316,7 +1316,7 @@
         </div>
         {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
         <div class="setting-row">
-          <span>{i18n.locale === 'id' ? 'Pencarian web' : 'Web search'}</span>
+          <span>{i18n.t('webSearch')}</span>
           <button
             class="setting-button"
             data-testid="open-websearch"

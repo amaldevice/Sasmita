@@ -245,7 +245,7 @@ function reduceEvent(state: ChatRunState, event: RunEvent): ChatRunState {
     case 'run.failed':
       return settle(next, 'failed', payload.message ?? 'Run stopped');
     case 'run.cancelled':
-      return settle(next, 'cancelled', payload.message ?? 'Run dibatalkan');
+      return settle(next, 'cancelled', payload.message);
     default:
       return next;
   }

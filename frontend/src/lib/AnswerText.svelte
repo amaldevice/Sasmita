@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n } from './i18n.svelte';
   import type { SearchSource } from './types';
 
   let {
@@ -22,7 +23,7 @@
         type="button"
         class="cite"
         data-testid={`cite-${n}`}
-        aria-label={`Sumber ${n}`}
+        aria-label={`${i18n.t('sourceLabel')} ${n}`}
         onclick={() => onCite?.(n)}
       >{n}</button>
     {:else}{part}{/if}
