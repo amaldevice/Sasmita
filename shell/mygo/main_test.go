@@ -14,6 +14,7 @@ import (
 
 	"github.com/amaldevice/sasmita/internal/artifacts"
 	"github.com/amaldevice/sasmita/internal/backup"
+	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/model/adapters"
 	"github.com/amaldevice/sasmita/internal/model/adapters/openai"
@@ -56,6 +57,25 @@ func TestSetupSucceedsWithoutProviderEnv(t *testing.T) {
 	}
 	if shell.bindings == nil || shell.app == nil {
 		t.Fatal("setup did not initialise bindings and application services")
+	}
+}
+
+// The renderer calls these by name, so the shipped shell service itself must
+// expose them: the desktop Service implementing the interface is not enough.
+func TestShellBindsApprovalCommands(t *testing.T) {
+	t.Setenv("SASMITA_HOME", t.TempDir())
+	t.Setenv("SASMITA_DB_PATH", t.TempDir()+"/sasmita.db")
+	t.Setenv("SASMITA_OPENAI_BASE_URL", "")
+	var shell shellService
+	if err := setup(&shell); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	pending, err := shell.ListPendingApprovals(context.Background(), "c1")
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("ListPendingApprovals = %+v (err %v)", pending, err)
+	}
+	if err := shell.ResolveApproval(context.Background(), "missing", domain.ApprovalAllowOnce, ""); !errors.Is(err, domain.ErrApprovalNotFound) {
+		t.Fatalf("ResolveApproval(missing) = %v, want ErrApprovalNotFound", err)
 	}
 }
 

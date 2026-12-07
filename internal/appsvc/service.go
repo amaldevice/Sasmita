@@ -350,16 +350,24 @@ func (s *Service) ListRecentConversations(ctx context.Context, cursor string, li
 	return s.store.ListRecentConversations(ctx, cursor, limit)
 }
 
-// GetConversation returns the conversation together with its canonical history
-// so the UI can rebuild state after a restart.
+// GetConversation returns the conversation together with its chat thread read
+// model so the UI can rebuild state after a restart. Pure tool-pair turns stay
+// in canonical history for active context replay (ADR-0001) but are projected
+// out here: they carry no prose, media, or UI block to render.
 func (s *Service) GetConversation(ctx context.Context, id string) (*domain.ConversationDetail, error) {
 	conv, err := s.store.GetConversation(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	messages, err := s.store.ListMessages(ctx, id, 0)
+	canonical, err := s.store.ListMessages(ctx, id, 0)
 	if err != nil {
 		return nil, err
+	}
+	messages := make([]domain.Message, 0, len(canonical))
+	for _, m := range canonical {
+		if readableMessage(m) {
+			messages = append(messages, m)
+		}
 	}
 	// Attach each answer's usage from the run that produced it. This read path
 	// never returns a hit-rate warning: that belongs to Diagnostics only.
@@ -386,6 +394,23 @@ func (s *Service) GetConversation(ctx context.Context, id string) (*domain.Conve
 		m.Usage = &view
 	}
 	return &domain.ConversationDetail{Conversation: *conv, Messages: messages}, nil
+}
+
+// readableMessage reports whether a canonical message has anything the chat
+// thread can render. Tool-pair turns (assistant tool_use, user tool_result)
+// are replay-only records, so they are excluded from the read model.
+func readableMessage(m domain.Message) bool {
+	for _, part := range m.Content {
+		switch {
+		case part.Type == "text" && strings.TrimSpace(part.Text) != "":
+			return true
+		case part.Type == "ui_block" && len(part.Raw) > 0:
+			return true
+		case domain.IsMedia(part):
+			return true
+		}
+	}
+	return false
 }
 
 // ListRuns exposes run lifecycle state so the UI can offer Continue after an

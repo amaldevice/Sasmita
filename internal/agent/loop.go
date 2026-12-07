@@ -271,6 +271,12 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			if err != nil {
 				return err
 			}
+			if verdict.ApprovalID != "" {
+				// The user answered a card. Announce the settled wait from the
+				// run itself before the authorized tool runs, so the status
+				// transition and its run.started cannot overtake this loop.
+				emit(domain.AgentSignal{Kind: domain.AgentApprovalResolved})
+			}
 			if verdict.Denied {
 				reason := verdict.Reason
 				if reason == "" {
