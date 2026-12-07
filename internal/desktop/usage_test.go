@@ -86,6 +86,7 @@ func TestBindingsGetConversationCarriesAnswerUsage(t *testing.T) {
 	if err := store.AddUsage(t.Context(), "r1", domain.Usage{
 		ProviderID: "openai", ModelID: "gpt-test",
 		InputTokens: 100, OutputTokens: 20, CacheReadTokens: 25, UncachedTokens: 75,
+		TTFTMs: 400, GenerationMs: 900,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -109,5 +110,10 @@ func TestBindingsGetConversationCarriesAnswerUsage(t *testing.T) {
 	}
 	if usage.DurationMs != 1200 {
 		t.Fatalf("duration = %d ms, want 1200", usage.DurationMs)
+	}
+	// TTFT and the generation span survive the SQLite round trip, separate
+	// from the 1200 ms wall clock that includes the approval wait.
+	if usage.TTFTMs != 400 || usage.GenerationMs != 900 {
+		t.Fatalf("ttft/generation = %d/%d ms, want 400/900", usage.TTFTMs, usage.GenerationMs)
 	}
 }

@@ -58,6 +58,12 @@ type Result struct {
 	Reasoning string
 	Blocks    []json.RawMessage
 	Usage     *model.Usage
+	// TTFTMS is the first provider turn's request start to its first delta.
+	// GenerationMS sums every provider turn's streaming span; time spent in
+	// tool execution or waiting on an Approval sits between turns and is
+	// deliberately excluded (ticket #140).
+	TTFTMS       int64
+	GenerationMS int64
 }
 
 // CheckpointStore is the app-owned shape of ADK's Get/Set([]byte) store. The

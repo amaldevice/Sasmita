@@ -136,6 +136,11 @@ type Usage struct {
 	UncachedTokens   int64
 	Estimated        bool
 	CostEstimate     string
+	// TTFTMs is request start to the first streamed delta; GenerationMs is the
+	// summed provider streaming span. Neither counts Approval waits or tool
+	// execution (ticket #140).
+	TTFTMs       int64
+	GenerationMs int64
 }
 
 // StartRunRequest is the typed IPC command payload for StartRun.
