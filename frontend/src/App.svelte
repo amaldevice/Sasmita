@@ -608,6 +608,25 @@
     modelId = models[0]?.id ?? '';
   }
 
+  // Onboarding and Settings › Connections mutate profiles behind the shell's
+  // back. Re-read them and keep a valid selection so the next send uses the
+  // profile the user just created instead of a stale or deleted ID (#139).
+  async function refreshConnections() {
+    const connections = connectionIPC;
+    if (!connections) return;
+    profiles = await safe(() => connections.listProfiles(), profiles);
+    if (!profiles.some((profile) => profile.id === providerId)) {
+      providerId = profiles[0]?.id ?? '';
+      models = [];
+      modelId = '';
+    }
+    if (!providerId) return;
+    models = await safe(() => connections.listModels(providerId), []);
+    if (!models.some((item) => item.id === modelId)) {
+      modelId = models[0]?.id ?? '';
+    }
+  }
+
   async function send(text: string) {
     if (!ipc || !detail || run.streaming) return;
     if (!providerId) {
@@ -1384,7 +1403,7 @@
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'connections' })}
           >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+        {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} onChanged={() => void refreshConnections()} />{/if}
         <div class="setting-row">
           <span>{i18n.t('webSearch')}</span>
           <button
@@ -1487,7 +1506,7 @@
   {/if}
 
   {#if showOnboarding}
-    <Onboarding onDone={() => { completeOnboarding(); dispatch({ type: 'COMPLETE_ONBOARDING' }); }} />
+    <Onboarding onDone={() => { completeOnboarding(); dispatch({ type: 'COMPLETE_ONBOARDING' }); void refreshConnections(); }} />
   {/if}
 </div>
 

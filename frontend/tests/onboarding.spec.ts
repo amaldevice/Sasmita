@@ -66,6 +66,36 @@ test('a detected endpoint is offered and prefilled for the connection test', asy
   await expect(page.getByTestId('onboarding')).toHaveCount(0);
 });
 
+test('a profile added during onboarding fills the chat header without a restart', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('sasmita.connections.v1', JSON.stringify({ profiles: [], models: {} }));
+  });
+  await page.goto('/?fake=1&onboarding=1&detect=none');
+  await page.getByTestId('use-api').click();
+
+  await page.getByTestId('onboarding-kind').selectOption('openai-compatible');
+  await page.getByTestId('onboarding-name').fill('My API');
+  await page.getByTestId('onboarding-base-url').fill('https://api.example.test/v1');
+  await page.getByTestId('onboarding-api-key').fill('sk-onboarding-secret');
+  await page.getByTestId('onboarding-save-test').click();
+  await expect(page.getByTestId('onboarding-result')).toContainText('Connected');
+
+  await page.getByTestId('onboarding-continue').click();
+  await expect(page.getByTestId('onboarding')).toHaveCount(0);
+
+  // #139: the chat shell re-reads profiles on completion, so the new profile is
+  // selected and its models are loaded before the first send.
+  const provider = page.getByTestId('provider-select');
+  await expect(provider).toHaveValue(/^profile-/);
+  await expect(provider.locator('option:checked')).toHaveText('My API');
+  await expect(page.getByTestId('model-chip')).toContainText('model-default');
+
+  await page.getByTestId('composer-input').fill('Halo');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('user-message').locator('p')).toHaveText('Halo');
+  await expect(page.getByTestId('send-notice')).toHaveCount(0);
+});
+
 test('empty state has a heading, one sentence and 2x2 cards wired to the run path', async ({ page }) => {
   await page.goto('/?fake=1');
 
