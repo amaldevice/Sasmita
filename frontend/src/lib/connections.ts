@@ -175,12 +175,21 @@ export class FakeConnectionIPC implements ConnectionIPC {
   private state: StoredState;
 
   constructor() {
+    this.state = this.load();
+  }
+
+  // Every fake instance shares one store, like the Go provider table does.
+  // Re-reading before each call keeps a component that was mounted earlier
+  // (the chat shell) from holding a stale profile list after another panel
+  // (onboarding, Settings) mutates it (#139).
+  private load(): StoredState {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      this.state = raw ? (JSON.parse(raw) as StoredState) : baseline();
+      if (raw) return JSON.parse(raw) as StoredState;
     } catch {
-      this.state = baseline();
+      // Fall through to the baseline when the stored value is unreadable.
     }
+    return baseline();
   }
 
   private save(): void {
@@ -188,10 +197,12 @@ export class FakeConnectionIPC implements ConnectionIPC {
   }
 
   async listProfiles(): Promise<ProviderProfile[]> {
+    this.state = this.load();
     return structuredClone(this.state.profiles);
   }
 
   async addProfile(input: AddProfileInput): Promise<ProviderProfile> {
+    this.state = this.load();
     // The key is deliberately dropped: only Go stores it in the keychain.
     const profile: ProviderProfile = {
       id: `profile-${Date.now()}`,
@@ -204,16 +215,30 @@ export class FakeConnectionIPC implements ConnectionIPC {
       updatedAt: new Date().toISOString(),
     };
     this.state.profiles = [...this.state.profiles, profile];
+    // A saved provider lists at least one model, so the chat shell's model
+    // switcher is usable immediately after onboarding (#139).
+    this.state.models[profile.id] = [
+      {
+        id: 'model-default',
+        capabilities: {
+          tools: 'unknown', vision: 'unknown', audioInput: 'unknown',
+          videoInput: 'unknown', contextWindow: null,
+        },
+        limitedSupport: false,
+      },
+    ];
     this.save();
     return profile;
   }
 
   async deleteProfile(id: string): Promise<void> {
+    this.state = this.load();
     this.state.profiles = this.state.profiles.filter((p) => p.id !== id);
     this.save();
   }
 
   async listModels(profileId: string): Promise<ModelInfo[]> {
+    this.state = this.load();
     return structuredClone(this.state.models[profileId] ?? []);
   }
 

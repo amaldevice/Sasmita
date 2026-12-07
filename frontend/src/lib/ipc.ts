@@ -11,9 +11,12 @@ import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
 import markdownReplay from '../fixtures/markdown-events.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
+import webSearchApprovalReplay from '../fixtures/websearch-approval-events.json';
 import { shellService } from '../mygo';
+import { i18n } from './i18n.svelte';
 import { isActiveStatus, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
+import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
@@ -180,12 +183,6 @@ const approveSectionBinding = bind<[string, string], void>(
 );
 const regenerateSectionBinding = bind<[string, string], void>(
   'shellService.RegenerateSection', (taskID: string, sectionID: string) => [taskID, sectionID],
-);
-const rewriteSelectionBinding = bind<[string, string, string, string], void>(
-  'shellService.RewriteSelection', (taskID: string, sectionID: string, old: string, next: string) => [taskID, sectionID, old, next],
-);
-const continueSectionBinding = bind<[string, string, string], void>(
-  'shellService.ContinueSection', (taskID: string, sectionID: string, instruction: string) => [taskID, sectionID, instruction],
 );
 const exportReportBinding = bind<[string], ReportExport>(
   'shellService.ExportReport', (taskID: string) => [taskID],
@@ -358,11 +355,11 @@ export class MyGoIPC implements IPC {
   }
 
   async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
-    await rewriteSelectionBinding(taskId, sectionId, old, next);
+    await rewriteSelectionCommand(taskId, sectionId, old, next);
   }
 
   async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
-    await continueSectionBinding(taskId, sectionId, instruction);
+    await continueSectionCommand(taskId, sectionId, instruction);
   }
 
   exportReport(taskId: string): Promise<ReportExport> {
@@ -1075,7 +1072,7 @@ export class FakeIPC implements IPC {
   async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
     if (!old || section.content.split(old).length - 1 !== 1) {
-      throw new Error('teks yang dipilih harus cocok tepat satu kali');
+      throw new Error(i18n.t('rewriteSelectionMismatch'));
     }
     this.appendSectionVersion(section, section.content.replace(old, next));
     this.save();
@@ -1203,7 +1200,9 @@ export class FakeIPC implements IPC {
     const blocks: UIBlock[] = [];
 
     const params = new URLSearchParams(location.search);
-    const stream = (params.get('websearch') === '1'
+    const stream = (params.get('websearch') === 'approval'
+      ? webSearchApprovalReplay
+      : params.get('websearch') === '1'
       ? webSearchReplay
       : params.get('markdown') === '1'
       ? markdownReplay

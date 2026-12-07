@@ -42,6 +42,17 @@ func New(registry *tools.Registry, cfg DispatcherConfig) *Service {
 	return s
 }
 
+// RefreshIndex rebuilds the local index from the registry's currently enabled
+// tools. Only discovery grows: the frozen native definitions and every
+// conversation's promotion stage stay untouched, so an active conversation
+// keeps the tool list it was frozen with (ADR-0001, ADR-0003).
+func (s *Service) RefreshIndex() {
+	index := NewIndex(s.registry.EnabledSpecs())
+	s.mu.Lock()
+	s.index = index
+	s.mu.Unlock()
+}
+
 // Definitions returns the frozen base list plus tools promoted at a previous
 // compaction of this conversation. It is identical on every turn until then.
 func (s *Service) Definitions(conversationID string) []model.ToolDefinition {
@@ -144,7 +155,10 @@ func (s *Service) Promote(conversationID string) []string {
 // Find returns the ranked result as a compact, bounded tool-result string.
 // Mode-scoped tools stay hidden from Modes that do not own them.
 func (s *Service) Find(query, mode string) (string, error) {
-	hits := s.index.Search(query, 5)
+	s.mu.RLock()
+	index := s.index
+	s.mu.RUnlock()
+	hits := index.Search(query, 5)
 	if mode != modes.ModeAnalisData {
 		visible := hits[:0]
 		for _, hit := range hits {

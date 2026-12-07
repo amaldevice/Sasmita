@@ -5,6 +5,7 @@
   import { i18n } from './i18n.svelte';
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
+  import { canCancel, canMutate, canPause, canResume, type ReportPhase } from './reportPhase';
   import type { GenerationTask, SectionState } from './types';
 
   type OutlineDraft = { title: string; requirements: string };
@@ -19,7 +20,7 @@
 
   let {
     task = null,
-    busy = false,
+    phase = 'idle',
     error = '',
     notice = '',
     onCreate,
@@ -34,7 +35,9 @@
     onExport,
   }: {
     task: GenerationTask | null;
-    busy?: boolean;
+    /** Streaming runs and synchronous edits are distinct; Pause and Cancel stay
+     *  usable in both, document mutations only in `idle` (ticket #141). */
+    phase?: ReportPhase;
     error?: string;
     notice?: string;
     onCreate: (req: CreateRequest) => void;
@@ -177,7 +180,7 @@
             {#if item.requirements}<small>{item.requirements}</small>{/if}
           </div>
         {/each}
-        <button class="primary" data-testid="report-approve" disabled={busy} onclick={onApprove}>
+        <button class="primary" data-testid="report-approve" disabled={!canMutate(phase)} onclick={onApprove}>
           {i18n.t('reportApprove')}
         </button>
       </div>
@@ -202,12 +205,12 @@
             <div class="section-edit" data-testid="report-section-edit">
               <button
                 data-testid="report-section-approve"
-                disabled={busy || section.state === 'approved'}
+                disabled={!canMutate(phase) || section.state === 'approved'}
                 onclick={() => onApproveSection(section.id)}
               >{i18n.t('reportApproveSection')}</button>
               <button
                 data-testid="report-section-regenerate"
-                disabled={busy}
+                disabled={!canMutate(phase)}
                 onclick={() => onRegenerateSection(section.id)}
               >{i18n.t('reportRegenerate')}</button>
               <label>
@@ -228,7 +231,7 @@
               </label>
               <button
                 data-testid="report-rewrite"
-                disabled={busy || !rewriteOld[section.id]}
+                disabled={!canMutate(phase) || !rewriteOld[section.id]}
                 onclick={() => onRewriteSelection({
                   sectionId: section.id,
                   old: rewriteOld[section.id] ?? '',
@@ -245,7 +248,7 @@
               </label>
               <button
                 data-testid="report-continue"
-                disabled={busy}
+                disabled={!canMutate(phase)}
                 onclick={() => onContinueSection({
                   sectionId: section.id,
                   instruction: continueNote[section.id] ?? '',
@@ -258,16 +261,16 @@
     </div>
 
     <div class="controls">
-      <button data-testid="report-pause" disabled={task.status !== 'drafting'} onclick={onPause}>
+      <button data-testid="report-pause" disabled={!canPause(task.status)} onclick={onPause}>
         {i18n.t('reportPause')}
       </button>
-      <button data-testid="report-resume" disabled={task.status !== 'paused' && task.status !== 'drafting'} onclick={onResume}>
+      <button data-testid="report-resume" disabled={!canResume(task.status)} onclick={onResume}>
         {i18n.t('reportResume')}
       </button>
-      <button data-testid="report-cancel" disabled={task.status === 'cancelled' || task.status === 'completed'} onclick={onCancel}>
+      <button data-testid="report-cancel" disabled={!canCancel(task.status)} onclick={onCancel}>
         {i18n.t('reportCancel')}
       </button>
-      <button class="primary" data-testid="report-export" disabled={busy || !task.outlineApproved} onclick={onExport}>
+      <button class="primary" data-testid="report-export" disabled={!canMutate(phase) || !task.outlineApproved} onclick={onExport}>
         {i18n.t('reportExport')}
       </button>
     </div>

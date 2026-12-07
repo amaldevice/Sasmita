@@ -12,7 +12,7 @@
   } from './connections';
   import { i18n } from './i18n.svelte';
 
-  let { onClose }: { onClose: () => void } = $props();
+  let { onClose, onChanged }: { onClose: () => void; onChanged?: () => void } = $props();
 
   const ipc: ConnectionIPC = createConnectionIPC();
   let profiles = $state<ProviderProfile[]>([]);
@@ -82,6 +82,7 @@
       auth = '';
       headerText = '';
       select(created.id);
+      onChanged?.();
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     }
@@ -95,10 +96,11 @@
       models = [];
       result = null;
     }
+    onChanged?.();
   }
 </script>
 
-<section class="settings" data-testid="connections-panel" aria-label="Koneksi provider">
+<section class="settings" data-testid="connections-panel" aria-label={i18n.t('providerConnections')}>
   <header>
     <h2>{i18n.t('connections')}</h2>
     <button type="button" onclick={onClose} aria-label={i18n.t('closeConnections')}>{i18n.t('close')}</button>

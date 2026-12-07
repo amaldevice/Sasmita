@@ -28,6 +28,7 @@
   import Icon from './lib/Icon.svelte';
   import Onboarding from './lib/Onboarding.svelte';
   import Report from './lib/Report.svelte';
+  import { type ReportPhase } from './lib/reportPhase';
   import Sidebar from './lib/Sidebar.svelte';
   import Spark from './lib/Spark.svelte';
   import { i18n } from './lib/i18n.svelte';
@@ -98,7 +99,16 @@
   let generationTasks = $state<GenerationTask[]>([]);
   let reportError = $state('');
   let reportNotice = $state('');
-  let reportBusy = $state(false);
+  // Ticket #141: the report view has one phase, not a shared "busy" flag.
+  // `editing` is a synchronous section/task edit or export; `streaming` is a
+  // background run, which must keep Pause and Cancel usable.
+  let reportEditBusy = $state(false);
+  let reportRunActive = $state(false);
+  let reportPhase = $derived.by<ReportPhase>(() => {
+    if (reportEditBusy) return 'editing';
+    if (reportRunActive || activeReport?.status === 'drafting') return 'streaming';
+    return 'idle';
+  });
   let badges = $state<Record<string, SidebarBadge>>({});
   const seenRuns = new Set<string>();
   let badgesSeeded = false;
@@ -708,6 +718,25 @@
     modelId = models[0]?.id ?? '';
   }
 
+  // Onboarding and Settings › Connections mutate profiles behind the shell's
+  // back. Re-read them and keep a valid selection so the next send uses the
+  // profile the user just created instead of a stale or deleted ID (#139).
+  async function refreshConnections() {
+    const connections = connectionIPC;
+    if (!connections) return;
+    profiles = await safe(() => connections.listProfiles(), profiles);
+    if (!profiles.some((profile) => profile.id === providerId)) {
+      providerId = profiles[0]?.id ?? '';
+      models = [];
+      modelId = '';
+    }
+    if (!providerId) return;
+    models = await safe(() => connections.listModels(providerId), []);
+    if (!models.some((item) => item.id === modelId)) {
+      modelId = models[0]?.id ?? '';
+    }
+  }
+
   async function send(text: string) {
     if (!ipc || !detail || run.streaming || isSendBusy(lifecycle)) return;
     if (!providerId) {
@@ -829,14 +858,17 @@
   function draftReport(action: 'approve' | 'resume') {
     const task = activeReport;
     if (!ipc || !task) return;
-    reportBusy = true;
+    reportRunActive = true;
     reportError = '';
     const pending = action === 'approve'
       ? ipc.approveOutline(task.id, listenerFor(task.conversationId))
       : ipc.resumeGeneration(task.id, listenerFor(task.conversationId));
     void Promise.resolve(pending)
       .catch((cause) => { reportError = cause instanceof Error ? cause.message : String(cause); })
-      .finally(() => { reportBusy = false; void refreshReports(); });
+      .finally(() => {
+        reportRunActive = false;
+        void refreshReports();
+      });
   }
 
   async function pauseReport() {
@@ -867,7 +899,7 @@
   // from the canonical task after each one so the UI shows the newest version.
   async function reportEdit(action: () => Promise<void>) {
     if (!ipc) return;
-    reportBusy = true;
+    reportEditBusy = true;
     reportError = '';
     try {
       await action();
@@ -875,7 +907,7 @@
     } catch (cause) {
       reportError = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      reportBusy = false;
+      reportEditBusy = false;
     }
   }
 
@@ -1080,8 +1112,8 @@
           >
             <Icon name={theme.theme === 'dark' ? 'sun' : 'moon'} size={17} />
           </button>
-          <button class="icon-button lang" data-testid="toggle-language" aria-label={i18n.t('language')} title={i18n.t('language')} onclick={() => i18n.toggle()}>
-            {i18n.locale === 'id' ? 'EN' : 'ID'}
+          <button class="icon-button lang" data-testid="toggle-language" aria-label={`${i18n.t('language')}: ${i18n.locale === 'id' ? i18n.t('indonesian') : i18n.t('english')}`} title={i18n.t('language')} onclick={() => i18n.toggle()}>
+            {i18n.locale === 'id' ? 'ID' : 'EN'}
           </button>
           <div class="menu-wrap">
             <button
@@ -1426,7 +1458,7 @@
     {:else if view === 'report'}
       <Report
         task={activeReport}
-        busy={reportBusy}
+        phase={reportPhase}
         error={reportError}
         notice={reportNotice}
         onCreate={(req) => void createReport(req)}
@@ -1494,9 +1526,9 @@
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'connections' })}
           >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+        {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} onChanged={() => void refreshConnections()} />{/if}
         <div class="setting-row">
-          <span>{i18n.locale === 'id' ? 'Pencarian web' : 'Web search'}</span>
+          <span>{i18n.t('webSearch')}</span>
           <button
             class="setting-button"
             data-testid="open-websearch"
@@ -1597,7 +1629,7 @@
   {/if}
 
   {#if showOnboarding}
-    <Onboarding onDone={() => { completeOnboarding(); dispatch({ type: 'COMPLETE_ONBOARDING' }); }} />
+    <Onboarding onDone={() => { completeOnboarding(); dispatch({ type: 'COMPLETE_ONBOARDING' }); void refreshConnections(); }} />
   {/if}
 </div>
 
