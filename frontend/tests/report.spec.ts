@@ -122,6 +122,75 @@ test('editing a section appends versions and preserves the approved version', as
   expect(versions[3].content).toContain('Lanjutan');
 });
 
+/** Resume mirrors the backend ResumeGeneration rule: only a paused or failed
+ *  task can continue. A drafting task is already running, and completed or
+ *  cancelled work is terminal. */
+test('resume is offered only for paused and failed tasks', async ({ page }) => {
+  await page.goto('/?fake=1&reportstep=2000');
+  await page.getByTestId('nav-report').click();
+  await page.getByTestId('report-outline-title').nth(0).fill('Pendahuluan');
+  await page.getByTestId('report-create').click();
+  await expect(page.getByTestId('report-status')).toHaveText('awaiting_outline');
+  await expect(page.getByTestId('report-resume')).toBeDisabled();
+
+  await page.getByTestId('report-approve').click();
+  await expect(page.getByTestId('report-status')).toHaveText('drafting');
+  await expect(page.getByTestId('report-resume')).toBeDisabled();
+
+  await page.getByTestId('report-pause').click();
+  await expect(page.getByTestId('report-status')).toHaveText('paused');
+  await expect(page.getByTestId('report-resume')).toBeEnabled();
+
+  await page.getByTestId('report-resume').click();
+  await expect
+    .poll(() => page.getByTestId('report-status').textContent(), { timeout: 15_000 })
+    .toBe('completed');
+  await expect(page.getByTestId('report-resume')).toBeDisabled();
+
+  // A failed task is resumable in the Go service, so the button must offer it.
+  await page.evaluate(() => {
+    const key = 'sasmita.fake.v1';
+    const state = JSON.parse(localStorage.getItem(key) ?? '{}');
+    state.generations[0].status = 'failed';
+    localStorage.setItem(key, JSON.stringify(state));
+  });
+  await page.reload();
+  await page.getByTestId('nav-report').click();
+  await expect(page.getByTestId('report-status')).toHaveText('failed');
+  await expect(page.getByTestId('report-resume')).toBeEnabled();
+});
+
+/** While a run streams, Pause and Cancel stay usable; section edits and export
+ *  stay guarded so a synchronous edit cannot race the drafter (ticket #141). */
+test('pause and cancel stay usable while a run streams', async ({ page }) => {
+  await page.goto('/?fake=1&reportstep=2000');
+  await page.getByTestId('nav-report').click();
+  const titles = page.getByTestId('report-outline-title');
+  await titles.nth(0).fill('Pendahuluan');
+  await titles.nth(1).fill('Metode');
+  await page.getByTestId('report-add-outline').click();
+  await titles.nth(2).fill('Kesimpulan');
+  await page.getByTestId('report-create').click();
+  await page.getByTestId('report-approve').click();
+  await expect(page.getByTestId('report-status')).toHaveText('drafting');
+
+  // Section 1 is finished while the run still drafts section 2: its edit
+  // controls are visible but guarded.
+  await expect(page.getByTestId('report-section').nth(0)).toHaveAttribute('data-state', 'done');
+  await expect(page.getByTestId('report-pause')).toBeEnabled();
+  await expect(page.getByTestId('report-cancel')).toBeEnabled();
+  await expect(page.getByTestId('report-export')).toBeDisabled();
+  await expect(page.getByTestId('report-section-approve').first()).toBeDisabled();
+  await expect(page.getByTestId('report-section-regenerate').first()).toBeDisabled();
+  await expect(page.getByTestId('report-continue').first()).toBeDisabled();
+
+  await page.getByTestId('report-pause').click();
+  await expect(page.getByTestId('report-status')).toHaveText('paused');
+  // Nothing streams any more, so the document is editable again.
+  await expect(page.getByTestId('report-section-approve').first()).toBeEnabled();
+  await expect(page.getByTestId('report-export')).toBeEnabled();
+});
+
 /** Each export appends a version to one artifact; earlier exports survive. */
 test('export produces a versioned artifact without overwriting earlier exports', async ({ page }) => {
   await createFinishedReport(page);
