@@ -53,7 +53,7 @@
 
 <section class="artifact" data-testid="artifact-frame" data-status={artifact.status}>
   <header class="artifact-bar">
-    <span data-testid="artifact-status">{artifact.status === 'ok' ? 'berjalan' : 'dibekukan'}</span>
+    <span data-testid="artifact-status">{artifact.status === 'ok' ? i18n.t('artifactRunning') : i18n.t('artifactFrozen')}</span>
     <span class="num" data-testid="artifact-version">v{versionCount}</span>
     {#if artifact.status === 'froze_view'}
       <button class="recover" data-testid="artifact-recover" onclick={() => onRecover?.(artifact.id)}>

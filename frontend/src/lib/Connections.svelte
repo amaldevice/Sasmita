@@ -100,7 +100,7 @@
   }
 </script>
 
-<section class="settings" data-testid="connections-panel" aria-label="Koneksi provider">
+<section class="settings" data-testid="connections-panel" aria-label={i18n.t('providerConnections')}>
   <header>
     <h2>{i18n.t('connections')}</h2>
     <button type="button" onclick={onClose} aria-label={i18n.t('closeConnections')}>{i18n.t('close')}</button>

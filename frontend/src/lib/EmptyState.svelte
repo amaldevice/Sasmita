@@ -27,7 +27,7 @@
         class="card"
         data-testid="suggestion-card"
         style:animation-delay="{140 + i * 50}ms"
-        onclick={() => onsuggest(prompt.prompt)}
+        onclick={() => onsuggest(i18n.locale === 'id' ? prompt.prompt : prompt.promptEn)}
       >
         <span class="card-icon"><Icon name={icons[prompt.visualHint] ?? 'compose'} size={17} /></span>
         <span class="card-text">

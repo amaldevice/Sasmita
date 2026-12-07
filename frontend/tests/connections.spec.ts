@@ -114,7 +114,7 @@ test('adding or deleting a profile updates the chat header selection', async ({ 
 test('connection panel is fully localized in English', async ({ page }) => {
   await page.goto('/?fake=1');
   await page.getByTestId('toggle-language').click(); // chat header owns the switch
-  await expect(page.getByTestId('toggle-language')).toHaveText('ID');
+  await expect(page.getByTestId('toggle-language')).toHaveText('EN');
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('open-connections').click();
   await page.getByTestId('select-profile-profile-ok').click();
