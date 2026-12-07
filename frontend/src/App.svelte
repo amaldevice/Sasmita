@@ -1193,8 +1193,8 @@
             <ApprovalCard {approval} onresolve={(decision) => void resolveApproval(approval, decision)} />
           {/if}
 
-          {#if run.error || run.status === 'cancelled'}
-            <p class="error" data-testid="run-error">{run.error || i18n.t('runCancelled')}</p>
+          {#if run.error}
+            <p class="error" data-testid="run-error">{run.error}</p>
           {/if}
         </div>
       </div>
