@@ -668,3 +668,8 @@ class I18n {
 }
 
 export const i18n = new I18n();
+
+/** True when a title is still one of the localized default placeholders. */
+export function isPlaceholderTitle(title: string): boolean {
+  return title === strings.id.newTitle || title === strings.en.newTitle;
+}

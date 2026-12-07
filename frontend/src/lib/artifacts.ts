@@ -70,7 +70,7 @@ export const pendingArtifact: ArtifactRecord = {
   id: 'pending',
   ref: '',
   uri: '',
-  title: 'Sedang ditulis / Being written',
+  title: 'Sedang ditulis',
   sourceKind: 'jsx',
   runtimeVersion: 'artifact-runtime/1',
   status: 'ok',

@@ -176,6 +176,44 @@ test('opening an existing chat hydrates its pending approval card', async ({ pag
   await expect(page.getByTestId('approval-card')).toBeVisible();
 });
 
+async function seedFakeStore(page: Page, state: Record<string, unknown>): Promise<void> {
+  await page.addInitScript((payload) => {
+    localStorage.setItem('sasmita.fake.v1', JSON.stringify(payload));
+  }, state);
+}
+
+function makeConversation(id: string, title: string, stamp: string, projectId = 'p1') {
+  return { id, projectId, title, activeModeId: 'chat', createdAt: stamp, updatedAt: stamp };
+}
+
+test('stored messages missing text do not block rendering a hydrated approval card', async ({ page }) => {
+  const now = '2026-12-01T10:00:00.000Z';
+  const conv = makeConversation('conv-notext', 'Legacy message', now, '');
+  const card = {
+    approvalId: 'ap-notext', runId: 'run-notext', callId: 'c1', toolId: 'websearch',
+    status: 'pending', action: 'Mencari web', resource: 'sasmita',
+    impact: 'Query dikirim ke provider web search yang aktif; tidak ada berkas atau isi project yang dikirim.',
+    message: 'Allow?', argsHash: 'h', policyHash: 'p', arguments: '{"query":"sasmita"}',
+  };
+  await seedFakeStore(page, {
+    conversations: [conv],
+    details: {
+      'conv-notext': {
+        conversation: conv,
+        messages: [{ id: 'm1', conversationId: 'conv-notext', role: 'user', createdAt: now }],
+      },
+    },
+    snapshots: {
+      'run-notext': { runId: 'run-notext', conversationId: 'conv-notext', status: 'awaiting_approval', answer: '', events: [] },
+    },
+    runs: [{ runId: 'run-notext', conversationId: 'conv-notext', status: 'awaiting_approval', answer: '' }],
+    approvals: { 'ap-notext': { runId: 'run-notext', conversationId: 'conv-notext', decision: null, card } },
+  });
+  await page.goto('/?fake=1');
+  await expect(page.getByTestId('conversation-title')).toHaveText('Legacy message');
+  await expect(page.getByTestId('approval-card')).toBeVisible();
+});
+
 test('restore-run hydrates the run conversation, not the selected chat', async ({ page }) => {
   await seedTwoChats(page);
   await page.goto('/?fake=1');
@@ -192,4 +230,82 @@ test('restore-run hydrates the run conversation, not the selected chat', async (
 
   await page.getByTestId('recent-conversation').filter({ hasText: 'Approval chat' }).click();
   await expect(page.getByTestId('approval-card')).toBeVisible();
+});
+
+async function seedInterruptedChat(page: Page): Promise<void> {
+  const older = '2026-12-01T10:00:00.000Z';
+  const newer = '2026-12-01T11:00:00.000Z';
+  const interrupted = makeConversation('conv-int', 'Interrupted chat', newer);
+  const fresh = makeConversation('conv-fresh', 'Fresh chat', older);
+  await seedFakeStore(page, {
+    conversations: [interrupted, fresh],
+    details: {
+      'conv-int': {
+        conversation: interrupted,
+        messages: [{ id: 'm-user', conversationId: 'conv-int', role: 'user', text: 'What is a context note?', createdAt: newer }],
+      },
+      'conv-fresh': { conversation: fresh, messages: [] },
+    },
+    snapshots: {
+      'run-int': { runId: 'run-int', conversationId: 'conv-int', status: 'interrupted', answer: '', events: [] },
+    },
+    runs: [{ runId: 'run-int', conversationId: 'conv-int', status: 'interrupted', answer: '' }],
+    projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: older, updatedAt: older }],
+  });
+}
+
+test('native-new-chat resets conversation UI state and report tasks from the previous chat', async ({ page }) => {
+  const older = '2026-12-01T10:00:00.000Z';
+  const newer = '2026-12-01T11:00:00.000Z';
+  const withReport = makeConversation('conv-rep', 'Report chat', newer);
+  const fresh = makeConversation('conv-fresh', 'Fresh chat', older);
+  await seedFakeStore(page, {
+    conversations: [withReport, fresh],
+    details: {
+      'conv-rep': { conversation: withReport, messages: [] },
+      'conv-fresh': { conversation: fresh, messages: [] },
+    },
+    snapshots: {},
+    runs: [],
+    generations: [{
+      id: 'gen-1', conversationId: 'conv-rep', title: 'Old report', modelRef: 'gpt-test',
+      status: 'awaiting_outline', outlineApproved: false, budgetTokens: 32000, usedTokens: 0,
+      outline: [{ id: 'o1', title: 'Intro', requirements: '' }],
+      sections: [{ id: 's1', taskId: 'gen-1', outlineId: 'o1', position: 1, title: 'Intro', requirements: '', state: 'queued', content: '', version: 1 }],
+    }],
+    projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: older, updatedAt: older }],
+  });
+  await page.goto('/?fake=1');
+  await page.getByTestId('conversation-menu').click();
+  await page.getByTestId('rename-button').click();
+  await expect(page.getByTestId('rename-input')).toBeVisible();
+
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('sasmita:native-new-chat', { detail: 'conv-fresh' }));
+  });
+
+  await expect(page.getByTestId('conversation-title')).toHaveText('Fresh chat');
+  await page.getByTestId('nav-report').click();
+  await expect(page.getByTestId('report-task-title')).toHaveCount(0);
+});
+
+test('continueRun stays scoped to its original conversation across switches', async ({ page }) => {
+  await seedInterruptedChat(page);
+  await page.goto('/?fake=1&step=120');
+  await expect(page.getByTestId('interrupted-run')).toBeVisible();
+
+  await page.getByTestId('continue-run').click();
+  await page.getByTestId('recent-conversation').filter({ hasText: 'Fresh chat' }).click();
+
+  await expect(page.getByTestId('conversation-title')).toHaveText('Fresh chat');
+  await expect(page.getByTestId('streaming-answer')).toHaveCount(0);
+  await expect(page.getByTestId('assistant-answer')).toHaveCount(0);
+  await expect(page.getByTestId('interrupted-run')).toHaveCount(0);
+
+  await page.getByTestId('recent-conversation').filter({ hasText: 'Interrupted chat' }).click();
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(
+    'A context note is information that changed since the previous note.',
+    { timeout: 15_000 },
+  );
+  await expect(page.getByTestId('interrupted-run')).toHaveCount(0);
 });

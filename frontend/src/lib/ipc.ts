@@ -14,7 +14,7 @@ import reasoningReplay from '../fixtures/reasoning-events.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
 import webSearchApprovalReplay from '../fixtures/websearch-approval-events.json';
 import { shellService } from '../mygo';
-import { i18n } from './i18n.svelte';
+import { i18n, isPlaceholderTitle } from './i18n.svelte';
 import { isActiveStatus, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
@@ -873,8 +873,7 @@ export class FakeIPC implements IPC {
   private autoTitle(conversationId: string, text: string): void {
     const detail = this.state.details[conversationId];
     if (!detail) return;
-    const placeholders = ['New chat', 'Percakapan baru'];
-    if (!placeholders.includes(detail.conversation.title)) return;
+    if (!isPlaceholderTitle(detail.conversation.title)) return;
     const clean = text.replace(/\s+/g, ' ').trim();
     if (!clean) return;
     // Same rule as domain.DeriveConversationTitle: cut at 60 runes on a word

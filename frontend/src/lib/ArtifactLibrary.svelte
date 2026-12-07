@@ -54,7 +54,7 @@
   {#if pendingSource}
     <div class="detail pending" data-testid="artifact-streaming">
       <h3>{i18n.t('writingArtifact')}</h3>
-      <ArtifactFrame artifact={pendingArtifact} source={pendingSource} {data} {onSuggestPrompt} {onRecover} />
+      <ArtifactFrame artifact={{ ...pendingArtifact, title: i18n.t('writingArtifact') }} source={pendingSource} {data} {onSuggestPrompt} {onRecover} />
     </div>
   {/if}
 </section>

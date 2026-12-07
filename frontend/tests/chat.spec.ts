@@ -48,6 +48,19 @@ test('the first turn replaces the placeholder title in the header and sidebar', 
   await expect(page.getByTestId('recent-conversation').first()).toContainText(QUESTION);
 });
 
+test('the first turn replaces an earlier-locale placeholder title after switching language', async ({ page }) => {
+  await page.goto('/?fake=1');
+  await page.getByTestId('nav-new-chat').click();
+  await expect(page.getByTestId('conversation-title')).toHaveText('Percakapan baru');
+
+  await page.getByTestId('toggle-language').click();
+  await page.getByTestId('composer-input').fill(QUESTION);
+  await page.getByTestId('send-button').click();
+
+  await expect(page.getByTestId('conversation-title')).toHaveText(QUESTION);
+  await expect(page.getByTestId('recent-conversation').first()).toContainText(QUESTION);
+});
+
 test('Enter sends and Shift+Enter adds a line', async ({ page }) => {
   await page.goto('/?fake=1');
   const input = page.getByTestId('composer-input');
