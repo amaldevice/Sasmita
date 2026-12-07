@@ -1121,7 +1121,7 @@ export class FakeIPC implements IPC {
   /** Drafts each remaining section, committing it before moving to the next. */
   private async draftSections(task: GenerationTask, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
     const runId = this.newRunId();
-    const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
+    const snapshot: RunSnapshot = { runId, conversationId: task.conversationId, status: 'running', answer: '', events: [] };
     this.state.snapshots[runId] = snapshot;
     this.state.runs.push({ runId, conversationId: task.conversationId, status: 'running', answer: '' });
     task.currentRunId = runId;
@@ -1192,7 +1192,7 @@ export class FakeIPC implements IPC {
 
   private replay(runId: string, conversationId: string, onEvent: (event: RunEvent) => void): Promise<void> {
     const detail = this.state.details[conversationId];
-    const snapshot: RunSnapshot = { runId, status: 'running', answer: '', events: [] };
+    const snapshot: RunSnapshot = { runId, conversationId, status: 'running', answer: '', events: [] };
     this.state.snapshots[runId] = snapshot;
     const controller = { cancelled: false };
     this.controllers.set(runId, controller);

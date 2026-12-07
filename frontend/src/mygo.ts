@@ -396,6 +396,7 @@ export interface RunEvent {
 
 export interface RunSnapshotDTO {
   runId: string;
+  conversationId: string;
   status: string;
   answer: string;
   events: RunEvent[];

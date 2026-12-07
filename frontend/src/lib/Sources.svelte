@@ -5,9 +5,16 @@
   let {
     sources = [],
     unavailable = false,
-    open = $bindable(false),
-    highlight = $bindable(0),
-  }: { sources?: SearchSource[]; unavailable?: boolean; open?: boolean; highlight?: number } = $props();
+    open = false,
+    highlight = 0,
+    ontoggle,
+  }: {
+    sources?: SearchSource[];
+    unavailable?: boolean;
+    open?: boolean;
+    highlight?: number;
+    ontoggle?: () => void;
+  } = $props();
 
   function domainOf(url: string): string {
     try { return new URL(url).hostname; } catch { return ''; }
@@ -23,7 +30,7 @@
       class="toggle"
       data-testid="sources-toggle"
       aria-expanded={open}
-      onclick={() => (open = !open)}
+      onclick={() => ontoggle?.()}
     >{sources.length} {i18n.t('sources')} · {open ? i18n.t('hideSources') : i18n.t('showSources')}</button>
     {#if open}
       <ol class="list">

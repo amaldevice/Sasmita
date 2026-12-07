@@ -168,10 +168,11 @@ type UIDataDTO struct {
 }
 
 type RunSnapshotDTO struct {
-	RunID  string            `json:"runId"`
-	Status string            `json:"status"`
-	Answer string            `json:"answer"`
-	Events []domain.RunEvent `json:"events"`
+	RunID          string            `json:"runId"`
+	ConversationID string            `json:"conversationId"`
+	Status         string            `json:"status"`
+	Answer         string            `json:"answer"`
+	Events         []domain.RunEvent `json:"events"`
 }
 
 // RunDTO is the UI-facing lifecycle record used to show interrupted runs and
@@ -479,10 +480,11 @@ func (s *Service) GetRunSnapshot(ctx context.Context, runID string) (RunSnapshot
 		return RunSnapshotDTO{}, err
 	}
 	return RunSnapshotDTO{
-		RunID:  snapshot.Run.ID,
-		Status: string(snapshot.Run.Status),
-		Answer: snapshot.Answer,
-		Events: snapshot.Events,
+		RunID:          snapshot.Run.ID,
+		ConversationID: snapshot.Run.ConversationID,
+		Status:         string(snapshot.Run.Status),
+		Answer:         snapshot.Answer,
+		Events:         snapshot.Events,
 	}, nil
 }
 

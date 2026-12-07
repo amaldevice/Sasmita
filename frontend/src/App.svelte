@@ -37,13 +37,19 @@
   import { readingMode } from './lib/layouts';
   import { isActiveStatus } from './lib/runStatus';
   import {
-    initialSendState,
     isSendBusy,
-    reduceSend,
     rollbackOptimistic,
     type SendAction,
     type SendState,
   } from './lib/sendState';
+  import {
+    isBlankRun,
+    reduceScopedSend,
+    reduceSourcePanels,
+    sendStateFor,
+    type SendStates,
+    type SourcePanels,
+  } from './lib/conversationScope';
   import { initialShellState, reduceShell, type ShellAction, type ShellState } from './lib/shellState';
   import {
     completeOnboarding,
@@ -56,7 +62,7 @@
   import MCPServers from './lib/MCPServers.svelte';
   import ModeEditor from './lib/ModeEditor.svelte';
   import { notifyOnApproval } from './lib/notifications.svelte';
-  import { ChatRun } from './lib/run.svelte';
+  import { ChatRuns } from './lib/run.svelte';
   import { theme } from './lib/theme.svelte';
   import { recordUsageEvent } from './lib/usage';
   import { usageSettings } from './lib/usage-settings.svelte';
@@ -86,7 +92,10 @@
   let detail = $state<ConversationDetail | null>(null);
   let draft = $state('');
   let attachments = $state<Attachment[]>([]);
-  let run = $state(new ChatRun());
+  // Ticket #147: every conversation owns its ChatRun. Switching chats swaps the
+  // view; live events keep landing in the run they belong to.
+  const runStore = new ChatRuns();
+  let run = $derived(runStore.for(selectedId));
   let runs = $state<RunRecord[]>([]);
   let generationTasks = $state<GenerationTask[]>([]);
   let reportError = $state('');
@@ -123,13 +132,19 @@
     return shell;
   }
 
-  // Ticket #145: one explicit lifecycle per send attempt. The reducer is pure;
-  // this is its only mutable owner, exactly like `shell` and `ChatRun`.
-  let lifecycle = $state<SendState>(initialSendState());
+  // Ticket #145/#147: one explicit lifecycle per send attempt, keyed by the
+  // conversation it belongs to. The reducers are pure; these are their only
+  // mutable owners, exactly like `shell` and `ChatRuns`.
+  let lifecycles = $state<SendStates>({});
+  let lifecycle = $derived(sendStateFor(lifecycles, selectedId));
+
+  function sendFor(conversationId: string): SendState {
+    return sendStateFor(lifecycles, conversationId);
+  }
 
   function dispatchLifecycle(action: SendAction): SendState {
-    lifecycle = reduceSend(lifecycle, action);
-    return lifecycle;
+    lifecycles = reduceScopedSend(lifecycles, action);
+    return sendFor(action.conversationId);
   }
 
   let view = $derived(shell.view);
@@ -157,8 +172,17 @@
 
   let sourcesByRun = $state<Record<string, SearchSource[]>>({});
   let unavailableByRun = $state<Record<string, boolean>>({});
-  let sourcesOpen = $state(false);
-  let sourceHighlight = $state(0);
+  // Sources open/closed and citation highlight are per assistant answer, not one
+  // shared toggle for the whole thread (#147).
+  let sourcePanels = $state<SourcePanels>({});
+
+  function toggleSources(key: string): void {
+    sourcePanels = reduceSourcePanels(sourcePanels, { type: 'toggle', key });
+  }
+
+  function citeSource(key: string, n: number): void {
+    sourcePanels = reduceSourcePanels(sourcePanels, { type: 'cite', key, n });
+  }
   // Ticket #136: the thread follows streaming output while the reader stays at
   // the bottom; scrolling up pins the view so new text does not yank it away.
   const STICK_THRESHOLD_PX = 72;
@@ -259,16 +283,6 @@
     // Reconnect to a live run: rebuild its UI from the persisted snapshot and
     // reconcile the approval card with what is still pending. The native shell
     // asks through the event; startup asks from the persisted run record.
-    const restoreRun = async (id: string) => {
-      const snapshot = await safe(() => shell.getRunSnapshot(id), null);
-      if (!snapshot) return;
-      const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-      run.restore(snapshot, pending.find((item) => item.runId === id) ?? null);
-      const active = isActiveStatus(snapshot.status);
-      dispatchLifecycle({ type: 'restored', conversationId: selectedId, runId: id, active });
-      // A settled snapshot still needs its canonical history on screen.
-      if (!active) void reloadCanonical(selectedId, id);
-    };
     window.addEventListener('sasmita:restore-run', (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
       if (id) void restoreRun(id);
@@ -310,36 +324,61 @@
     // A reload mid-run must rebuild the live UI from the persisted snapshot,
     // not just show a card. Conversations without an active run still hydrate
     // a pending card so an approval left behind at shutdown stays actionable.
-    const activeRun = runs.find(
-      (record) => record.conversationId === selectedId && isActiveStatus(record.status),
-    );
-    if (activeRun) {
-      await restoreRun(activeRun.runId);
-    } else {
-      const pending = await safe(() => shell.listPendingApprovals(selectedId), []);
-      if (pending.length > 0) {
-        run.hydrateApproval(pending[0]);
-        dispatchLifecycle({
-          type: 'restored',
-          conversationId: selectedId,
-          runId: pending[0].runId,
-          active: true,
-        });
-      }
-    }
+    await hydrateConversation(first.id, runs);
     await refreshBadges();
-    await hydrateSources();
   });
 
-  async function refreshRuns() {
-    if (!ipc || !selectedId) return;
-    runs = await ipc.listRuns(selectedId);
+  async function refreshRuns(conversationId = selectedId): Promise<RunRecord[]> {
+    if (!ipc || !conversationId) return [];
+    const records = await ipc.listRuns(conversationId);
+    // Only the visible chat's list drives its interrupted banner.
+    if (conversationId === selectedId) runs = records;
+    return records;
   }
 
-  async function refreshReports() {
+  async function refreshReports(conversationId = selectedId) {
     const client = ipc;
-    if (!client || !selectedId) return;
-    generationTasks = await safe(() => client.listGenerationTasks(selectedId), []);
+    if (!client || !conversationId) return;
+    const tasks = await safe(() => client.listGenerationTasks(conversationId), []);
+    if (conversationId === selectedId) generationTasks = tasks;
+  }
+
+  // Reconnect to a live run: rebuild its UI from the persisted snapshot and
+  // reconcile the approval card with what is still pending.
+  async function restoreRun(id: string, conversationId?: string): Promise<void> {
+    if (!ipc) return;
+    const snapshot = await safe(() => ipc!.getRunSnapshot(id), null);
+    if (!snapshot) return;
+    // The snapshot names its own conversation; `selectedId` is only a fallback
+    // for an older payload, never the assumption (#147).
+    const owner = conversationId || snapshot.conversationId || selectedId;
+    if (!owner) return;
+    const pending = await safe(() => ipc!.listPendingApprovals(owner), []);
+    runStore.for(owner).restore(snapshot, pending.find((item) => item.runId === id) ?? null);
+    const active = isActiveStatus(snapshot.status);
+    dispatchLifecycle({ type: 'restored', conversationId: owner, runId: id, active });
+    // A settled snapshot still needs its canonical history on screen.
+    if (!active) void reloadCanonical(owner, id);
+  }
+
+  // Opening a chat shows what persistence already knows about it: its Source
+  // chips, a pending Approval card and an interrupted run. Live state from this
+  // session wins over the snapshot, so a background stream is never clobbered.
+  async function hydrateConversation(conversationId: string, records?: RunRecord[]): Promise<void> {
+    if (!ipc) return;
+    await hydrateSources(conversationId);
+    if (!isBlankRun(runStore.stateOf(conversationId))) return;
+    const known = records ?? (await safe(() => ipc!.listRuns(conversationId), []));
+    const activeRun = known.find((record) => isActiveStatus(record.status));
+    if (activeRun) {
+      await restoreRun(activeRun.runId, conversationId);
+      return;
+    }
+    const pending = await safe(() => ipc!.listPendingApprovals(conversationId), []);
+    if (pending.length > 0) {
+      runStore.for(conversationId).hydrateApproval(pending[0]);
+      dispatchLifecycle({ type: 'restored', conversationId, runId: pending[0].runId, active: true });
+    }
   }
 
   // Sidebar badges reflect work that happened in another conversation. The
@@ -391,12 +430,13 @@
     const client = ipc;
     if (!client) return;
     const snapshot = await safe(() => client.getRunSnapshot(approval.runId), null);
-    await refreshRuns();
+    // The run names its own conversation; the visible chat is only a fallback.
+    const conversationId = snapshot?.conversationId || selectedId;
+    await refreshRuns(conversationId);
     if (snapshot && !isActiveStatus(snapshot.status)) {
-      run.restore(snapshot, null);
+      runStore.for(conversationId).restore(snapshot, null);
       // The decision ended the run: reload its canonical history once.
-      const conversationId = lifecycle.conversationId || selectedId;
-      if (lifecycle.phase !== 'reloading') {
+      if (sendFor(conversationId).phase !== 'reloading') {
         dispatchLifecycle({ type: 'restored', conversationId, runId: approval.runId, active: false });
         void reloadCanonical(conversationId, approval.runId);
       }
@@ -407,9 +447,9 @@
   // to `reloading`, and only then is canonical history fetched. The streamed
   // answer keeps rendering until `canonicalLoaded` lands, so nothing flashes.
   function settleTurn(conversationId: string, runId: string): void {
-    const before = lifecycle.phase;
+    const before = sendFor(conversationId).phase;
     dispatchLifecycle({ type: 'terminal', conversationId });
-    if (before === 'reloading' || lifecycle.phase !== 'reloading') return;
+    if (before !== 'submitting' && before !== 'streaming') return;
     void reloadCanonical(conversationId, runId);
   }
 
@@ -427,7 +467,7 @@
         if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
       }
     }
-    await refreshRuns();
+    await refreshRuns(conversationId);
     void refreshBadges();
   }
 
@@ -477,9 +517,11 @@
     detail = await ipc.getConversation(id);
     stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
-    dispatchLifecycle({ type: 'reset', conversationId: id });
-    await refreshRuns();
-    await refreshReports();
+    // A conversation keeps its own lifecycle and run UI, so switching only
+    // projects what that chat already has; it never resets or hydrates over it.
+    await refreshRuns(id);
+    await refreshReports(id);
+    await hydrateConversation(id);
   }
 
   async function cancel() {
@@ -499,8 +541,8 @@
   }
 
 
-  async function hydrateSources(): Promise<void> {
-    if (!ipc || !detail) return;
+  async function hydrateSources(conversationId = selectedId): Promise<void> {
+    if (!ipc || !detail || detail.conversation.id !== conversationId) return;
     for (const message of detail.messages) {
       if (message.role !== 'assistant' || !message.runId || sourcesByRun[message.runId]) continue;
       const snapshot = await ipc.getRunSnapshot(message.runId);
@@ -510,31 +552,34 @@
     }
   }
 
-  // Live events feed both the chat run and the Diagnostics usage log. Restore
-  // replays go through run.restore instead, so history is never double-counted.
-  function applyEvent(event: RunEvent): void {
-    run.apply(event);
+  // Live events feed the ChatRun of the conversation they belong to, plus the
+  // Diagnostics usage log. Restore replays go through run.restore instead, so
+  // history is never double-counted. The owner is always explicit (#147): a
+  // background stream must never write into the chat the reader is viewing.
+  function applyEvent(conversationId: string, event: RunEvent): void {
+    const owner = runStore.for(conversationId);
+    owner.apply(event);
     // The first event adopts the run id (#134); mirror it so the settling edge
     // and Stop read the same id. A stale event cannot adopt over a new attempt.
-    if (lifecycle.phase === 'submitting' && run.runId) {
-      dispatchLifecycle({
-        type: 'streamStarted',
-        conversationId: lifecycle.conversationId,
-        runId: run.runId,
-      });
+    if (sendFor(conversationId).phase === 'submitting' && owner.runId) {
+      dispatchLifecycle({ type: 'streamStarted', conversationId, runId: owner.runId });
     }
     if (event.type === 'tool.executed') recordWebSearchOutput(event.runId, event.payload);
     recordUsageEvent(event);
-    if (event.type === 'tool.approval_required' && run.approval) {
-      notifyOnApproval(run.approval);
+    if (event.type === 'tool.approval_required' && owner.approval) {
+      notifyOnApproval(owner.approval);
       void refreshBadges();
     }
-    if (event.type.startsWith('generation.')) void refreshReports();
+    if (event.type.startsWith('generation.')) void refreshReports(conversationId);
     if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
       void refreshBadges();
-      void refreshReports();
-      settleTurn(lifecycle.conversationId, event.runId);
+      void refreshReports(conversationId);
+      settleTurn(conversationId, event.runId);
     }
+  }
+
+  function listenerFor(conversationId: string): (event: RunEvent) => void {
+    return (event) => applyEvent(conversationId, event);
   }
 
   async function continueRun() {
@@ -542,7 +587,7 @@
     const original = interrupted;
     run.begin();
     dispatchLifecycle({ type: 'submit', conversationId: selectedId, optimisticMessageId: '' });
-    const handle = await ipc.resumeRun(original.runId, applyEvent);
+    const handle = await ipc.resumeRun(original.runId, listenerFor(selectedId));
     if (!run.runId) run.setRunId(handle.runId);
     await refreshRuns();
   }
@@ -556,7 +601,10 @@
     detail = await ipc.getConversation(created.id);
     stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
-    dispatchLifecycle({ type: 'reset', conversationId: created.id });
+    // A brand-new chat owns no run history, so no interrupted banner or report
+    // card from the previous chat may linger.
+    runs = [];
+    generationTasks = [];
   }
 
   async function estimateSelection(kind: 'mode' | 'model', value: string) {
@@ -720,7 +768,10 @@
       createdAt: new Date().toISOString(),
     };
     detail.messages = [...detail.messages, userMessage];
-    run.begin();
+    // Every write names the conversation the attempt belongs to, so a switch
+    // while `startRun` is pending cannot land in another chat's run UI.
+    const owner = runStore.for(conversationId);
+    owner.begin();
     dispatchLifecycle({ type: 'submit', conversationId, optimisticMessageId });
     // The send is accepted from the composer's point of view as soon as the
     // run begins; a refused send puts the attachments back for a retry.
@@ -732,18 +783,20 @@
           conversationId, text, modelRef: refs, modeId, providerId,
           attachments: paths, mediaIds,
         },
-        applyEvent,
+        listenerFor(conversationId),
       );
       // The run id arrived with the stream's first event; this is only a
       // fallback for a stream that produced none.
-      if (!run.runId) run.setRunId(handle.runId);
+      if (!owner.runId) owner.setRunId(handle.runId);
     } catch (cause) {
       // A refused send rolls back only the optimistic turn this attempt made;
       // the attachments stay so a one-click switch can retry immediately.
-      detail.messages = rollbackOptimistic(detail.messages, optimisticMessageId);
-      attachments = pendingAttachments;
+      if (detail.conversation.id === conversationId) {
+        detail.messages = rollbackOptimistic(detail.messages, optimisticMessageId);
+        attachments = pendingAttachments;
+      }
       const message = cause instanceof Error ? cause.message : String(cause);
-      run.sendFailed(message);
+      owner.sendFailed(message);
       dispatchLifecycle({ type: 'refused', conversationId, message });
       handleSendError(cause);
     }
@@ -810,8 +863,8 @@
     reportRunActive = true;
     reportError = '';
     const pending = action === 'approve'
-      ? ipc.approveOutline(task.id, applyEvent)
-      : ipc.resumeGeneration(task.id, applyEvent);
+      ? ipc.approveOutline(task.id, listenerFor(task.conversationId))
+      : ipc.resumeGeneration(task.id, listenerFor(task.conversationId));
     void Promise.resolve(pending)
       .catch((cause) => { reportError = cause instanceof Error ? cause.message : String(cause); })
       .finally(() => {
@@ -973,6 +1026,12 @@
     generationTasks = generationTasks.filter((task) => task.conversationId !== target.id);
     searchResults = searchResults.filter((result) => result.conversationId !== target.id);
     delete badges[target.id];
+    // A deleted conversation takes its run UI and send lifecycle with it.
+    runStore.forget(target.id);
+    if (target.id in lifecycles) {
+      const { [target.id]: _gone, ...rest } = lifecycles;
+      lifecycles = rest;
+    }
     const recent = await safe(() => client.listRecentConversations('', 50), {
       items: [] as Conversation[], nextCursor: '',
     });
@@ -981,9 +1040,9 @@
       const next = conversations[0];
       selectedId = next?.id ?? '';
       detail = next ? await safe(() => client.getConversation(next.id), null) : null;
-      run = new ChatRun();
       await refreshRuns();
       await refreshReports();
+      if (next) await hydrateConversation(next.id);
     }
     await refreshBadges();
     await refreshSearch();
@@ -1156,6 +1215,7 @@
 
           {#each threadMessages as message (message.id)}
             {#if message.role === 'assistant'}
+              {@const panel = sourcePanels[message.id] ?? { open: false, highlight: 0 }}
               <div class="answer-group" data-testid="answer-group" data-format={format}>
                 {#if message.blocks && message.blocks.length > 0}
                   <div class="visual-grid" data-testid="visual-grid" data-format={format}>
@@ -1179,13 +1239,14 @@
                   <AnswerText
                     text={message.text}
                     sources={sourcesByRun[message.runId ?? ''] ?? []}
-                    onCite={(n) => { sourceHighlight = n; sourcesOpen = true; }}
+                    onCite={(n) => citeSource(message.id, n)}
                   />
                   <Sources
                     sources={sourcesByRun[message.runId ?? ''] ?? []}
                     unavailable={unavailableByRun[message.runId ?? ''] ?? false}
-                    bind:open={sourcesOpen}
-                    bind:highlight={sourceHighlight}
+                    open={panel.open}
+                    highlight={panel.highlight}
+                    ontoggle={() => toggleSources(message.id)}
                   />
                   <Usage
                     usage={message.usage ?? null}
@@ -1258,6 +1319,8 @@
             <Activity status={run.status} cancelling={run.cancelling} steps={run.steps} elapsedSeconds={run.elapsedSeconds} onCancel={() => void cancel()} />
           {/if}
           {#if streamedVisible}
+            {@const livePanelKey = `live:${selectedId}`}
+            {@const livePanel = sourcePanels[livePanelKey] ?? { open: false, highlight: 0 }}
             <div class="answer-group" data-testid="answer-group" data-format={format}>
               {#if run.visualPending}
                 <div class="visual-skeleton" data-testid="visual-skeleton" role="status" aria-label={i18n.t('buildingVisual')}>
@@ -1284,13 +1347,14 @@
                     <AnswerText
                       text={run.answer}
                       sources={run.sources}
-                      onCite={(n) => { sourceHighlight = n; sourcesOpen = true; }}
+                      onCite={(n) => citeSource(livePanelKey, n)}
                     />
                     <Sources
                       sources={run.sources}
                       unavailable={run.webSearchUnavailable}
-                      bind:open={sourcesOpen}
-                      bind:highlight={sourceHighlight}
+                      open={livePanel.open}
+                      highlight={livePanel.highlight}
+                      ontoggle={() => toggleSources(livePanelKey)}
                     />
                     <Usage usage={run.usage} alwaysShow={usageSettings.alwaysShow} />
                   {/if}
