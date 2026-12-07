@@ -33,6 +33,10 @@ const (
 	AgentToolFailed       AgentSignalKind = "tool_failed"
 	AgentToolDenied       AgentSignalKind = "tool_denied"
 	AgentApprovalRequired AgentSignalKind = "approval_required"
+	// AgentApprovalResolved marks the end of a wait the user answered. It is
+	// emitted by the resumed run before the authorized tool executes, so the
+	// awaiting_approval -> running transition has a single owner.
+	AgentApprovalResolved AgentSignalKind = "approval_resolved"
 	AgentToolPair         AgentSignalKind = "tool_pair"
 	AgentUIBlock          AgentSignalKind = "ui_block"
 )
