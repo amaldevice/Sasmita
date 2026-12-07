@@ -31,21 +31,26 @@ test('cancel stops the first run and settles without an error banner', async ({ 
   await expect(page.getByTestId('assistant-answer')).toHaveCount(0);
 });
 
-/** Stop in a later run must cancel that run, never the settled previous one. */
+/**
+ * Stop in a later run must cancel that run, never the settled previous one.
+ * The status pair is the discriminator: cancelling a stale id would flip the
+ * first run instead. A slow stream keeps the second run active with a wide
+ * margin so Stop cannot race its terminal event. A cancelled run may keep a
+ * partial answer in canonical history, so the message count is not asserted.
+ */
 test('cancel targets the current run, not the previous run id', async ({ page }) => {
-  await page.goto('/?fake=1&step=200');
+  await page.goto('/?fake=1&step=800');
   await page.getByTestId('composer-input').fill(QUESTION);
   await page.getByTestId('send-button').click();
   await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER);
 
   await page.getByTestId('composer-input').fill(QUESTION);
   await page.getByTestId('send-button').click();
-  await expect(page.getByTestId('streaming-answer')).toBeVisible();
+  // First streamed delta only: the run is mid-stream, not nearly settled.
+  await expect(page.getByTestId('streaming-answer')).toContainText('A context note is ');
   await page.getByTestId('cancel-run').click();
 
   await expect.poll(() => runStatuses(page)).toEqual(['completed', 'cancelled']);
-  // Only the first run produced an answer; the cancelled run leaves none.
-  await expect(page.getByTestId('assistant-answer')).toHaveCount(1);
   await expect(page.getByTestId('run-error')).toHaveCount(0);
 });
 
