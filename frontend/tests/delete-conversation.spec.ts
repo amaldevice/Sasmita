@@ -51,7 +51,9 @@ test('confirmation names the owned data; deleting updates sidebar and search (ID
   await page.getByTestId('delete-confirm-button').click();
 
   await expect(page.getByTestId('recent-conversation')).toHaveCount(1);
-  await expect(page.getByTestId('recent-conversation').first()).toHaveText('First chat');
+  // The remaining row keeps its project badge next to the title (#178).
+  await expect(page.getByTestId('recent-conversation').first()).toContainText('First chat');
+  await expect(page.getByTestId('recent-conversation').first().getByTestId('project-badge')).toHaveText('Work');
   expect(await storedConversations(page)).toEqual(['conv-1']);
 
   await searchFor(page, 'baru');

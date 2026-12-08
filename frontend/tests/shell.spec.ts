@@ -102,7 +102,9 @@ test('rename and move a conversation; no folder without a project', async ({ pag
   await page.getByTestId('rename-button').click();
   await page.getByTestId('rename-input').fill('Renamed chat');
   await page.getByTestId('rename-save').click();
-  await expect(page.getByTestId('recent-conversation').first()).toHaveText('Renamed chat');
+  // The recent-chat row carries the project badge alongside the title (#178).
+  await expect(page.getByTestId('recent-conversation').first()).toContainText('Renamed chat');
+  await expect(page.getByTestId('recent-conversation').first().getByTestId('project-badge')).toHaveText('Work');
   await expect(page.getByRole('heading', { name: 'Renamed chat' })).toBeVisible();
 
   await page.getByTestId('conversation-menu').click();

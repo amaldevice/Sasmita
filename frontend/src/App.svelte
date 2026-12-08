@@ -103,6 +103,7 @@
     GenerationTask,
     Message,
     Project,
+    ProjectDocument,
     RunEvent,
     RunRecord,
     SearchResult,
@@ -114,6 +115,22 @@
   let ipc = $state<IPC | null>(null);
   let conversations = $state<Conversation[]>([]);
   let projects = $state<Project[]>([]);
+  // Projects workspace (#178): list/detail selection plus the detail's docs.
+  // `selectedProjectId` null means the list; otherwise the detail loads its own
+  // project record and document metadata (never content) from IPC.
+  let selectedProjectId = $state<string | null>(null);
+  let projectDetail = $state<Project | null>(null);
+  let projectDocs = $state<ProjectDocument[]>([]);
+  let projectFilter = $state('all');
+  let projectError = $state('');
+  let docsError = $state('');
+  let instructionsDraft = $state('');
+  let createName = $state('');
+  let creatingProject = $state(false);
+  let renamingProjectId = $state<string | null>(null);
+  let renameProjectDraft = $state('');
+  let deleteProjectTarget = $state<Project | null>(null);
+  let dragOverDocs = $state(false);
   let selectedId = $state('');
   let detail = $state<ConversationDetail | null>(null);
   let draft = $state('');
@@ -669,6 +686,205 @@
     for (const id of known) seenRuns.add(id);
     badgesSeeded = true;
     badges = next;
+  }
+
+  // Projects workspace (#178). Counts come from the backend card fields;
+  // conversation membership is derived locally for the detail lists.
+  let selectedProject = $derived(
+    projects.find((p) => p.id === selectedProjectId) ?? projectDetail ?? null,
+  );
+  let projectConversations = $derived(
+    selectedProjectId ? conversations.filter((c) => c.projectId === selectedProjectId) : [],
+  );
+
+  function docStatusLabel(status: string): string {
+    if (status === 'indexed') return i18n.t('statusIndexed');
+    if (status === 'no_text_layer') return i18n.t('statusNoText');
+    if (status === 'skipped') return i18n.t('statusSkipped');
+    return i18n.t('statusError');
+  }
+
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${i18n.formatNumber(bytes)} B`;
+    if (bytes < 1024 * 1024) return `${i18n.formatNumber(Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  async function refreshProjects(): Promise<void> {
+    if (!ipc) return;
+    projects = await safe(() => ipc!.listProjects(), projects);
+  }
+
+  async function openProject(id: string): Promise<void> {
+    if (!ipc) return;
+    selectedProjectId = id;
+    projectError = '';
+    docsError = '';
+    projectDetail = await safe(() => ipc!.getProject(id), null);
+    if (projectDetail) instructionsDraft = projectDetail.instructions ?? '';
+    projectDocs = await safe(() => ipc!.listProjectDocuments(id), []);
+  }
+
+  function backToProjects(): void {
+    selectedProjectId = null;
+    projectDetail = null;
+    projectDocs = [];
+    projectError = '';
+    docsError = '';
+    renamingProjectId = null;
+    deleteProjectTarget = null;
+    void refreshProjects();
+  }
+
+  async function submitCreateProject(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!ipc || !createName.trim()) return;
+    creatingProject = true;
+    projectError = '';
+    try {
+      const created = await ipc.createProject(createName.trim());
+      createName = '';
+      await refreshProjects();
+      await openProject(created.id);
+    } catch {
+      projectError = i18n.t('projectSaveFailed');
+    } finally {
+      creatingProject = false;
+    }
+  }
+
+  function startRenameProject(project: Project): void {
+    renamingProjectId = project.id;
+    renameProjectDraft = project.name;
+  }
+
+  async function saveRenameProject(project: Project): Promise<void> {
+    if (!ipc || !renameProjectDraft.trim()) return;
+    projectError = '';
+    try {
+      const updated = await ipc.updateProject(
+        project.id, renameProjectDraft.trim(), project.rootUri ?? '', project.instructions ?? '',
+      );
+      projects = projects.map((p) => (p.id === updated.id ? updated : p));
+      if (projectDetail?.id === updated.id) {
+        projectDetail = updated;
+        instructionsDraft = updated.instructions ?? '';
+      }
+      renamingProjectId = null;
+    } catch {
+      projectError = i18n.t('projectSaveFailed');
+    }
+  }
+
+  function askDeleteProject(project: Project): void {
+    deleteProjectTarget = project;
+  }
+
+  async function confirmDeleteProject(): Promise<void> {
+    const client = ipc;
+    const target = deleteProjectTarget;
+    if (!client || !target) return;
+    try {
+      await client.deleteProject(target.id);
+    } catch {
+      projectError = i18n.t('deleteProjectFailed');
+      deleteProjectTarget = null;
+      return;
+    }
+    deleteProjectTarget = null;
+    // Deleting a project moves its chats to Tanpa proyek; reload both models.
+    const recent = await safe(() => client.listRecentConversations('', 50), {
+      items: [] as Conversation[], nextCursor: '',
+    });
+    conversations = recent.items;
+    await refreshProjects();
+    if (selectedProjectId === target.id) {
+      selectedProjectId = null;
+      projectDetail = null;
+      projectDocs = [];
+    }
+  }
+
+  async function saveInstructions(): Promise<void> {
+    const current = selectedProject;
+    if (!ipc || !current) return;
+    projectError = '';
+    try {
+      const updated = await ipc.updateProject(
+        current.id, current.name, current.rootUri ?? '', instructionsDraft,
+      );
+      projects = projects.map((p) => (p.id === updated.id ? updated : p));
+      projectDetail = updated;
+    } catch {
+      projectError = i18n.t('projectSaveFailed');
+    }
+  }
+
+  async function newChatInProject(): Promise<void> {
+    if (!ipc || !selectedProjectId) return;
+    const created = await safe(
+      () => ipc!.createConversation(selectedProjectId ?? '', i18n.t('newTitle'), 'chat'), null,
+    );
+    if (!created) return;
+    conversations = [created, ...conversations];
+    activateNewConversation(await ipc.getConversation(created.id));
+  }
+
+  async function moveConversationToProject(conversationId: string, projectId: string): Promise<void> {
+    if (!ipc) return;
+    projectError = '';
+    try {
+      const updated = await ipc.moveConversation(conversationId, projectId);
+      conversations = conversations.map((c) => (c.id === updated.id ? updated : c));
+      if (detail?.conversation.id === updated.id) {
+        detail = { ...detail, conversation: updated };
+      }
+      await refreshProjects();
+    } catch {
+      projectError = i18n.t('moveFailed');
+    }
+  }
+
+  async function importDocFiles(files: FileList | File[]): Promise<void> {
+    const current = selectedProjectId;
+    if (!ipc || !current || files.length === 0) return;
+    docsError = '';
+    let failed = false;
+    for (const file of Array.from(files)) {
+      // FakeIPC keys imports by file name; the desktop shell resolves the
+      // native picker path on its side for the same command.
+      try {
+        await ipc.importProjectDocument(current, file.name);
+      } catch {
+        failed = true;
+      }
+    }
+    projectDocs = await safe(() => ipc!.listProjectDocuments(current), projectDocs);
+    await refreshProjects();
+    if (failed) docsError = i18n.t('documentImportFailed');
+  }
+
+  async function reindexDoc(documentId: string): Promise<void> {
+    if (!ipc || !selectedProjectId) return;
+    docsError = '';
+    try {
+      const updated = await ipc.reindexProjectDocument(documentId);
+      projectDocs = projectDocs.map((d) => (d.id === updated.id ? updated : d));
+    } catch {
+      docsError = i18n.t('documentImportFailed');
+    }
+  }
+
+  async function deleteDoc(documentId: string): Promise<void> {
+    if (!ipc || !selectedProjectId) return;
+    docsError = '';
+    try {
+      await ipc.deleteProjectDocument(documentId);
+      projectDocs = projectDocs.filter((d) => d.id !== documentId);
+      await refreshProjects();
+    } catch {
+      docsError = i18n.t('documentDeleteFailed');
+    }
   }
 
   async function resolveApproval(approval: Approval, decision: ApprovalDecision) {
@@ -1496,12 +1712,15 @@
     {collapsed}
     {view}
     {conversations}
+    {projects}
+    {projectFilter}
     {selectedId}
     {badges}
     instant={view === 'baca'}
     onnewchat={() => void newChat()}
     onnavigate={(next) => dispatch({ type: 'NAVIGATE', view: next })}
     onselect={(id) => void select(id)}
+    onfilter={(next) => (projectFilter = next)}
     ontogglecollapse={() => dispatch({ type: 'TOGGLE_SIDEBAR' })}
   />
 
@@ -1908,15 +2127,204 @@
       </section>
     {:else if view === 'projects'}
       <section class="view" data-testid="projects-view">
-        <h1>{i18n.t('projects')}</h1>
-        {#each projects as project (project.id)}
-          <div class="project-row" data-testid="project-row">
-            <span class="project-name"><Icon name="folder" size={17} />{project.name}</span>
-            <span class="num">{i18n.formatNumber(conversations.filter((c) => c.projectId === project.id).length)}</span>
+        {#if !selectedProject}
+          <h1>{i18n.t('projects')}</h1>
+          <h2 class="subhead" data-testid="project-new-heading">{i18n.t('newProject')}</h2>
+          <form class="search-form" onsubmit={(e) => void submitCreateProject(e)}>
+            <input
+              data-testid="project-name-input"
+              bind:value={createName}
+              placeholder={i18n.t('projectNamePlaceholder')}
+              aria-label={i18n.t('projectName')}
+            />
+            <button type="submit" class="primary" data-testid="project-create" disabled={creatingProject || !createName.trim()}>
+              {i18n.t('createProject')}
+            </button>
+          </form>
+          {#if projectError}
+            <p class="notice" role="alert">{projectError}</p>
+          {/if}
+          <div class="project-list">
+            {#each projects as project (project.id)}
+              <article class="project-card" data-testid="project-row">
+                <button
+                  class="project-open"
+                  data-testid="project-open"
+                  onclick={() => void openProject(project.id)}
+                  aria-label={`${i18n.t('openProject')}: ${project.name}`}
+                >
+                  <span class="project-name"><Icon name="folder" size={17} />{project.name}</span>
+                </button>
+                <p class="project-meta">
+                  <span>{i18n.formatNumber(project.conversationCount)} {i18n.t('conversationsLabel')}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{i18n.formatNumber(project.documentCount)} {i18n.t('documentsLabel')}</span>
+                </p>
+                {#if project.instructions}
+                  <p class="project-instructions">{project.instructions}</p>
+                {/if}
+                {#if renamingProjectId === project.id}
+                  <form class="inline-edit" onsubmit={(e) => { e.preventDefault(); void saveRenameProject(project); }}>
+                    <input
+                      data-testid="project-rename-input"
+                      bind:value={renameProjectDraft}
+                      aria-label={i18n.t('projectName')}
+                    />
+                    <button type="submit" class="primary" data-testid="project-rename-save">{i18n.t('save')}</button>
+                    <button type="button" data-testid="project-rename-cancel" onclick={() => (renamingProjectId = null)}>{i18n.t('cancel')}</button>
+                  </form>
+                {:else}
+                  <div class="project-actions">
+                    <button data-testid="project-rename" onclick={() => startRenameProject(project)}>{i18n.t('renameProject')}</button>
+                    <button class="danger-text" data-testid="project-delete" onclick={() => askDeleteProject(project)}>{i18n.t('deleteProject')}</button>
+                  </div>
+                {/if}
+              </article>
+            {/each}
           </div>
-        {/each}
-        {#if projects.length === 0}
-          <p class="empty-note">{i18n.t('noProjects')}</p>
+          {#if projects.length === 0}
+            <p class="empty-note">{i18n.t('noProjects')}</p>
+          {/if}
+          {#if deleteProjectTarget && !selectedProjectId}
+            <div class="confirm-backdrop">
+              <div class="confirm" role="dialog" aria-modal="true" aria-label={i18n.t('deleteProject')} data-testid="delete-project-confirm">
+                <h2>{i18n.t('deleteProject')}</h2>
+                <p>{i18n.t('deleteProjectBody').replace('{name}', deleteProjectTarget.name).replace('{count}', i18n.formatNumber(deleteProjectTarget.conversationCount))}</p>
+                <div class="confirm-actions">
+                  <button data-testid="delete-project-cancel" onclick={() => (deleteProjectTarget = null)}>{i18n.t('cancel')}</button>
+                  <button class="danger" data-testid="delete-project-confirm-button" onclick={() => void confirmDeleteProject()}>{i18n.t('deleteProject')}</button>
+                </div>
+              </div>
+            </div>
+          {/if}
+        {:else}
+          <div data-testid="project-detail">
+            <button data-testid="project-back" onclick={backToProjects}>← {i18n.t('backToProjects')}</button>
+            <h1 data-testid="project-detail-name">{selectedProject.name}</h1>
+            {#if projectError}
+              <p class="notice" role="alert">{projectError}</p>
+            {/if}
+            {#if renamingProjectId === selectedProject.id}
+              <form class="inline-edit" onsubmit={(e) => { e.preventDefault(); void saveRenameProject(selectedProject); }}>
+                <input data-testid="project-rename-input" bind:value={renameProjectDraft} aria-label={i18n.t('projectName')} />
+                <button type="submit" class="primary" data-testid="project-rename-save">{i18n.t('save')}</button>
+                <button type="button" data-testid="project-rename-cancel" onclick={() => (renamingProjectId = null)}>{i18n.t('cancel')}</button>
+              </form>
+            {:else}
+              <div class="project-actions">
+                <button data-testid="project-rename" onclick={() => startRenameProject(selectedProject)}>{i18n.t('renameProject')}</button>
+                <button class="danger-text" data-testid="project-delete" onclick={() => askDeleteProject(selectedProject)}>{i18n.t('deleteProject')}</button>
+              </div>
+            {/if}
+
+            <h2>{i18n.t('projectConversations')}</h2>
+            <button class="primary" data-testid="new-chat-in-project" onclick={() => void newChatInProject()}>
+              {i18n.t('newChatInProject')}
+            </button>
+            <div class="project-chat-list">
+              {#each projectConversations as conversation (conversation.id)}
+                <button
+                  class="result"
+                  data-testid="project-conversation"
+                  onclick={() => { setReadingView('chat'); void select(conversation.id); }}
+                >
+                  <span class="result-title">{conversation.title}</span>
+                </button>
+              {/each}
+              {#if projectConversations.length === 0}
+                <p class="empty-note">{i18n.t('conversationsEmpty')}</p>
+              {/if}
+            </div>
+            {#if conversations.some((c) => c.projectId !== selectedProjectId)}
+              <details class="move-box">
+                <summary>{i18n.t('moveToProject')}</summary>
+                {#each conversations.filter((c) => c.projectId !== selectedProjectId) as conversation (conversation.id)}
+                  <div class="move-row">
+                    <span class="move-title">{conversation.title}</span>
+                    <button data-testid="move-to-project" onclick={() => void moveConversationToProject(conversation.id, selectedProjectId ?? '')}>
+                      {i18n.t('moveToProject')}
+                    </button>
+                  </div>
+                {/each}
+              </details>
+            {/if}
+
+            <h2>{i18n.t('projectDocuments')}</h2>
+            <div
+              class="dropzone"
+              data-testid="doc-dropzone"
+              role="region"
+              aria-label={i18n.t('projectDocuments')}
+              data-active={dragOverDocs ? 'true' : undefined}
+              ondragover={(e) => { e.preventDefault(); dragOverDocs = true; }}
+              ondragleave={() => (dragOverDocs = false)}
+              ondrop={(e) => { e.preventDefault(); dragOverDocs = false; if (e.dataTransfer?.files) void importDocFiles(e.dataTransfer.files); }}
+            >
+              <p>{i18n.t('dragDropHint')}</p>
+              <label class="primary file-label" data-testid="doc-choose">
+                {i18n.t('chooseFile')}
+                <input
+                  type="file"
+                  data-testid="doc-import-input"
+                  accept=".pdf,.docx,.pptx,.md,.markdown,.txt"
+                  multiple
+                  hidden
+                  onchange={(e) => { if (e.currentTarget.files) void importDocFiles(e.currentTarget.files); e.currentTarget.value = ''; }}
+                />
+              </label>
+            </div>
+            {#if docsError}
+              <p class="notice" role="alert">{docsError}</p>
+            {/if}
+            <div data-testid="project-docs">
+              {#each projectDocs as doc (doc.id)}
+                <article class="doc-card" data-testid="doc-row">
+                  <span class="doc-title">{doc.title}</span>
+                  <span class="doc-meta" data-testid="doc-meta">
+                    {doc.format.toUpperCase()} · {formatBytes(doc.sizeBytes)} · {i18n.formatNumber(doc.partCount)} · {docStatusLabel(doc.status)}
+                  </span>
+                  {#if doc.status === 'no_text_layer'}
+                    <p class="empty-note">{i18n.t('noTextTip')}</p>
+                  {/if}
+                  {#if doc.errorMessage}
+                    <p class="notice" role="alert">{doc.errorMessage}</p>
+                  {/if}
+                  <div class="project-actions">
+                    <button data-testid="doc-reindex" onclick={() => void reindexDoc(doc.id)}>{i18n.t('reindex')}</button>
+                    <button class="danger-text" data-testid="doc-delete" onclick={() => void deleteDoc(doc.id)}>{i18n.t('deleteDocument')}</button>
+                  </div>
+                </article>
+              {/each}
+              {#if projectDocs.length === 0}
+                <p class="empty-note">{i18n.t('docEmpty')}</p>
+              {/if}
+            </div>
+
+            <h2>{i18n.t('projectInstructions')}</h2>
+            <textarea
+              data-testid="project-instructions"
+              bind:value={instructionsDraft}
+              placeholder={i18n.t('instructionsPlaceholder')}
+              rows={4}
+              aria-label={i18n.t('projectInstructions')}
+            ></textarea>
+            <button class="primary" data-testid="project-instructions-save" onclick={() => void saveInstructions()}>
+              {i18n.t('save')}
+            </button>
+
+            {#if deleteProjectTarget}
+              <div class="confirm-backdrop">
+                <div class="confirm" role="dialog" aria-modal="true" aria-label={i18n.t('deleteProject')} data-testid="delete-project-confirm">
+                  <h2>{i18n.t('deleteProject')}</h2>
+                  <p>{i18n.t('deleteProjectBody').replace('{name}', deleteProjectTarget.name).replace('{count}', i18n.formatNumber(deleteProjectTarget.conversationCount))}</p>
+                  <div class="confirm-actions">
+                    <button data-testid="delete-project-cancel" onclick={() => (deleteProjectTarget = null)}>{i18n.t('cancel')}</button>
+                    <button class="danger" data-testid="delete-project-confirm-button" onclick={() => void confirmDeleteProject()}>{i18n.t('deleteProject')}</button>
+                  </div>
+                </div>
+              </div>
+            {/if}
+          </div>
         {/if}
       </section>
     {:else if view === 'artifacts'}
@@ -2264,6 +2672,7 @@
   .rejection-reason { font-size: 13.5px; color: var(--mute); overflow-wrap: anywhere; }
 
   .search-form { position: relative; display: flex; gap: 8px; margin-bottom: 16px; }
+  .subhead { margin: 12px 0 4px; font-size: 14px; font-weight: 600; }
   .search-form input { padding-left: 38px; }
   .search-icon { position: absolute; left: 12px; top: 10px; color: var(--faint); pointer-events: none; }
   .results { display: flex; flex-direction: column; gap: 2px; }
@@ -2272,10 +2681,29 @@
   .result-snippet { color: var(--mute); font-size: 13.5px; }
   .empty-note { color: var(--mute); }
   .compaction-note { margin: 8px 0 16px; color: var(--mute); font-size: 13.5px; }
-  .project-row, .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 60px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 60px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .project-list { display: grid; gap: 12px; margin: 12px 0 16px; }
+  .project-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+  .project-open { display: block; width: 100%; padding: 0; text-align: left; }
+  .project-meta { display: flex; gap: 8px; margin: 6px 0; color: var(--mute); font-size: 13px; }
+  .project-instructions { margin: 0 0 10px; color: var(--mute); font-size: 13.5px; line-height: 1.6; }
+  .project-actions { display: flex; gap: 8px; margin: 8px 0; }
+  .project-actions button { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-control); font-size: 13px; }
+  .danger-text { color: var(--attn); }
+  .project-chat-list { display: grid; gap: 2px; margin: 8px 0; }
+  .move-box { margin: 8px 0 16px; }
+  .move-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+  .move-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+  .move-row button { height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-control); font-size: 12.5px; }
+  .dropzone { margin: 8px 0 12px; padding: 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-card); text-align: center; }
+  .dropzone[data-active='true'] { border-color: var(--accent); background: var(--raise); }
+  .file-label { display: inline-block; height: 32px; line-height: 32px; padding: 0 14px; border-radius: var(--r-control); cursor: pointer; }
+  .doc-card { padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); }
+  .doc-title { font-weight: 600; }
+  .doc-meta { display: block; margin: 4px 0; color: var(--mute); font-size: 12.5px; }
+  textarea[data-testid='project-instructions'] { width: 100%; min-height: 96px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; }
   .project-name { display: inline-flex; align-items: center; gap: 10px; }
   .project-name :global(svg) { color: var(--mute); }
-  .project-row .num { color: var(--mute); font-size: 13px; }
   .switch { position: relative; width: 40px; height: 24px; flex: none; padding: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 160ms var(--ease-out); }
   .switch:hover:not(:disabled) { background: var(--line-strong); }
   .switch[aria-pressed='true'], .switch[aria-pressed='true']:hover:not(:disabled) { background: var(--violet); }

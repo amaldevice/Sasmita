@@ -4,12 +4,14 @@
   import Icon from './Icon.svelte';
   import Mark from './Mark.svelte';
   import { i18n, type StringKey } from './i18n.svelte';
-  import type { Conversation, ShellView, SidebarBadge } from './types';
+  import type { Conversation, Project, ShellView, SidebarBadge } from './types';
 
   let {
     collapsed = false,
     view = 'chat',
     conversations = [],
+    projects = [],
+    projectFilter = 'all',
     selectedId = '',
     badges = {},
     /** Baca switches to the rail instantly; no reading-view transition. */
@@ -17,19 +19,30 @@
     onnewchat,
     onnavigate,
     onselect,
+    onfilter,
     ontogglecollapse,
   }: {
     collapsed?: boolean;
     view?: ShellView;
     conversations: Conversation[];
+    projects?: Project[];
+    /** 'all' shows everything; 'none' shows only chats without a project. */
+    projectFilter?: string;
     selectedId: string;
     badges?: Record<string, SidebarBadge>;
     instant?: boolean;
     onnewchat: () => void;
     onnavigate: (view: ShellView) => void;
     onselect: (id: string) => void;
+    onfilter?: (filter: string) => void;
     ontogglecollapse: () => void;
   } = $props();
+
+  const projectNames = $derived(Object.fromEntries(projects.map((p) => [p.id, p.name])));
+
+  const visibleConversations = $derived(
+    projectFilter === 'none' ? conversations.filter((c) => !c.projectId) : conversations,
+  );
 
   const items: { view: ShellView; icon: string; key: StringKey; test: string }[] = [
     { view: 'chat', icon: 'compose', key: 'newChat', test: 'nav-new-chat' },
@@ -91,7 +104,21 @@
 
   <div class="history" aria-hidden={collapsed}>
     <div class="section-label">{i18n.t('recent')}</div>
-    {#each conversations as conversation (conversation.id)}
+    <div class="filter-row">
+      <button
+        class={['filter-chip', { active: projectFilter === 'all' }]}
+        data-testid="filter-all"
+        aria-pressed={projectFilter === 'all'}
+        onclick={() => onfilter?.('all')}
+      >{i18n.t('filterAll')}</button>
+      <button
+        class={['filter-chip', { active: projectFilter === 'none' }]}
+        data-testid="filter-no-project"
+        aria-pressed={projectFilter === 'none'}
+        onclick={() => onfilter?.('none')}
+      >{i18n.t('filterNoProject')}</button>
+    </div>
+    {#each visibleConversations as conversation (conversation.id)}
       <button
         class={['row', 'conversation', { active: conversation.id === selectedId && view === 'chat' }]}
         data-testid="recent-conversation"
@@ -101,6 +128,9 @@
         onclick={() => open(conversation.id)}
       >
         <span class="label-text">{conversation.title}</span>
+        {#if conversation.projectId && projectNames[conversation.projectId]}
+          <span class="project-badge" data-testid="project-badge">{projectNames[conversation.projectId]}</span>
+        {/if}
         {#if badges[conversation.id]}
           <span
             class={['badge', { finished: badges[conversation.id] === 'finished' }]}
@@ -176,6 +206,18 @@
   .history { flex: 1; min-height: 0; overflow: auto; transition: opacity 180ms var(--ease-out); }
   .collapsed .history { opacity: 0; pointer-events: none; overflow: hidden; }
   .section-label { padding: 12px 12px 4px; font-size: 12.5px; color: var(--side-faint); white-space: nowrap; }
+  .filter-row { display: flex; gap: 6px; padding: 0 12px 6px; }
+  .filter-chip {
+    height: 26px; padding: 0 10px; border: 1px solid var(--side-line);
+    border-radius: 999px; color: var(--side-mute); font-size: 12.5px; white-space: nowrap;
+  }
+  .filter-chip:hover:not(:disabled) { background: var(--side-hover); color: var(--side-ink); }
+  .filter-chip.active { background: var(--side-on); color: var(--side-ink); }
+  .project-badge {
+    flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 1px 7px; border: 1px solid var(--side-line); border-radius: 999px;
+    color: var(--side-mute); font-size: 11px;
+  }
   .conversation { height: 34px; padding-left: 12px; color: color-mix(in oklab, var(--side-ink) 86%, transparent); }
   .conversation .label-text { flex: 1; }
   .badge { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--gold); }

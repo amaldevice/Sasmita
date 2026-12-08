@@ -36,6 +36,7 @@ import type {
   GenerationTask,
   PasteMediaRequest,
   Project,
+  ProjectDocument,
   ReportExport,
   ReportSection,
   RestoreResult,
@@ -67,6 +68,22 @@ export interface IPC {
   deleteConversation(conversationId: string): Promise<void>;
   searchConversations(query: string, limit: number): Promise<SearchResult[]>;
   listProjects(): Promise<Project[]>;
+  /** Create a project workspace; the name is validated in Go. */
+  createProject(name: string): Promise<Project>;
+  /** One project including its instructions for the editor. */
+  getProject(projectId: string): Promise<Project>;
+  /** Rename a project and replace its instructions and root URI. */
+  updateProject(projectId: string, name: string, rootUri: string, instructions: string): Promise<Project>;
+  /** Remove a project; its chats move to Tanpa proyek. */
+  deleteProject(projectId: string): Promise<void>;
+  /** Copy a picked file into the managed docs directory and index it. */
+  importProjectDocument(projectId: string, srcPath: string): Promise<ProjectDocument>;
+  /** A project's reference documents as metadata. */
+  listProjectDocuments(projectId: string): Promise<ProjectDocument[]>;
+  /** Re-extract the stored file and replace its chunks. */
+  reindexProjectDocument(documentId: string): Promise<ProjectDocument>;
+  /** Drop the index rows and the managed file. */
+  deleteProjectDocument(documentId: string): Promise<void>;
   /** Native picker plus import; returns typed media/document descriptors. */
   pickAttachments(conversationId?: string): Promise<Attachment[]>;
   /**
@@ -289,6 +306,38 @@ export class MyGoIPC implements IPC {
     return shellService.listProjects();
   }
 
+  async createProject(name: string): Promise<Project> {
+    return shellService.createProject(name);
+  }
+
+  async getProject(projectId: string): Promise<Project> {
+    return shellService.getProject(projectId);
+  }
+
+  async updateProject(projectId: string, name: string, rootUri: string, instructions: string): Promise<Project> {
+    return shellService.updateProject(projectId, name, rootUri, instructions);
+  }
+
+  async deleteProject(projectId: string): Promise<void> {
+    await shellService.deleteProject(projectId);
+  }
+
+  async importProjectDocument(projectId: string, srcPath: string): Promise<ProjectDocument> {
+    return shellService.importProjectDocument(projectId, srcPath);
+  }
+
+  async listProjectDocuments(projectId: string): Promise<ProjectDocument[]> {
+    return shellService.listProjectDocuments(projectId);
+  }
+
+  async reindexProjectDocument(documentId: string): Promise<ProjectDocument> {
+    return shellService.reindexProjectDocument(documentId);
+  }
+
+  async deleteProjectDocument(documentId: string): Promise<void> {
+    await shellService.deleteProjectDocument(documentId);
+  }
+
   pickAttachments(conversationId = ''): Promise<Attachment[]> {
     return pickAttachmentsBinding(conversationId);
   }
@@ -438,6 +487,7 @@ interface StoredState {
   snapshots: Record<string, RunSnapshot>;
   runs: RunRecord[];
   projects: Project[];
+  documents: Record<string, ProjectDocument[]>;
   approvals: Record<string, StoredApproval>;
   attachmentsByRun: Record<string, string[]>;
   generations: GenerationTask[];
@@ -484,9 +534,10 @@ function seedState(): StoredState {
     snapshots: {},
     runs: [],
     projects: [
-      { id: 'p1', name: 'Work', rootUri: 'file:///work', createdAt: now, updatedAt: now },
-      { id: 'p2', name: 'Personal', rootUri: '', createdAt: now, updatedAt: now },
+      { id: 'p1', name: 'Work', rootUri: 'file:///work', instructions: 'Fokus Q3.', conversationCount: 1, documentCount: 0, createdAt: now, updatedAt: now },
+      { id: 'p2', name: 'Personal', rootUri: '', instructions: '', conversationCount: 0, documentCount: 0, createdAt: now, updatedAt: now },
     ],
+    documents: {},
     approvals: {},
     attachmentsByRun: {},
     generations: [],
@@ -579,6 +630,7 @@ export class FakeIPC implements IPC {
             snapshots: parsed.snapshots ?? {},
             runs: parsed.runs ?? [],
             projects: parsed.projects ?? seedState().projects,
+            documents: parsed.documents ?? {},
             approvals: parsed.approvals ?? {},
             attachmentsByRun: parsed.attachmentsByRun ?? {},
             generations: parsed.generations ?? [],
@@ -714,6 +766,122 @@ export class FakeIPC implements IPC {
 
   async listProjects(): Promise<Project[]> {
     return structuredClone(this.state.projects);
+  }
+
+  private fakeProject(id: string): Project {
+    const found = this.state.projects.find((p) => p.id === id);
+    if (!found) throw new Error('project not found');
+    return found;
+  }
+
+  private refreshProjectCounts(project: Project): void {
+    project.conversationCount = this.state.conversations.filter((c) => c.projectId === project.id).length;
+    project.documentCount = (this.state.documents[project.id] ?? []).length;
+    project.updatedAt = new Date().toISOString();
+  }
+
+  async createProject(name: string): Promise<Project> {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error('project name is required');
+    const now = new Date().toISOString();
+    const project: Project = {
+      id: `p${Date.now()}-${this.nextMedia++}`,
+      name: trimmed, rootUri: '', instructions: '',
+      conversationCount: 0, documentCount: 0,
+      createdAt: now, updatedAt: now,
+    };
+    this.state.projects.push(project);
+    this.save();
+    return structuredClone(project);
+  }
+
+  async getProject(projectId: string): Promise<Project> {
+    return structuredClone(this.fakeProject(projectId));
+  }
+
+  async updateProject(projectId: string, name: string, rootUri: string, instructions: string): Promise<Project> {
+    if (!name.trim()) throw new Error('project name is required');
+    const project = this.fakeProject(projectId);
+    project.name = name.trim();
+    project.rootUri = rootUri;
+    project.instructions = instructions;
+    this.refreshProjectCounts(project);
+    this.save();
+    return structuredClone(project);
+  }
+
+  async deleteProject(projectId: string): Promise<void> {
+    const index = this.state.projects.findIndex((p) => p.id === projectId);
+    if (index < 0) throw new Error('project not found');
+    this.state.projects.splice(index, 1);
+    delete this.state.documents[projectId];
+    for (const conversation of this.state.conversations) {
+      if (conversation.projectId === projectId) {
+        conversation.projectId = '';
+        const detail = this.state.details[conversation.id];
+        if (detail) detail.conversation.projectId = '';
+      }
+    }
+    this.save();
+  }
+
+  async importProjectDocument(projectId: string, srcPath: string): Promise<ProjectDocument> {
+    this.fakeProject(projectId);
+    const base = srcPath.split(/[\\/]/).filter(Boolean).pop() ?? srcPath;
+    if (!base || base === '.' || base.length > 200) throw new Error('invalid document name');
+    if (!/\.(pdf|docx|pptx|md|markdown|txt)$/i.test(base)) {
+      throw new Error('only PDF, DOCX, PPTX, Markdown and text documents are supported');
+    }
+    const existing = this.state.documents[projectId] ?? [];
+    if (existing.length >= 50) throw new Error('a project holds at most 50 documents');
+    if (existing.some((d) => d.relPath === base)) throw new Error('already imported; reindex instead');
+    const now = new Date().toISOString();
+    const doc: ProjectDocument = {
+      id: `doc-${Date.now()}-${this.nextMedia++}`,
+      projectId, relPath: base, format: (base.split('.').pop() ?? '').toLowerCase(),
+      title: base.replace(/\.[^.]+$/, ''), sizeBytes: base.length * 16,
+      status: /scan/i.test(base) ? 'no_text_layer' : 'indexed',
+      partCount: 2, indexedAt: now, updatedAt: now,
+    };
+    this.state.documents[projectId] = [...existing, doc];
+    this.refreshProjectCounts(this.fakeProject(projectId));
+    this.save();
+    return structuredClone(doc);
+  }
+
+  async listProjectDocuments(projectId: string): Promise<ProjectDocument[]> {
+    this.fakeProject(projectId);
+    return structuredClone(this.state.documents[projectId] ?? []);
+  }
+
+  async reindexProjectDocument(documentId: string): Promise<ProjectDocument> {
+    for (const projectId of Object.keys(this.state.documents)) {
+      const doc = this.state.documents[projectId].find((d) => d.id === documentId);
+      if (doc) {
+        doc.status = 'indexed';
+        doc.errorMessage = undefined;
+        const now = new Date().toISOString();
+        doc.indexedAt = now;
+        doc.updatedAt = now;
+        this.save();
+        return structuredClone(doc);
+      }
+    }
+    throw new Error('document not found');
+  }
+
+  async deleteProjectDocument(documentId: string): Promise<void> {
+    for (const projectId of Object.keys(this.state.documents)) {
+      const docs = this.state.documents[projectId];
+      const index = docs.findIndex((d) => d.id === documentId);
+      if (index >= 0) {
+        docs.splice(index, 1);
+        this.refreshProjectCounts(this.fakeProject(projectId));
+        this.save();
+        return;
+      }
+    }
+    throw new Error('document not found');
   }
 
   async pickAttachments(): Promise<Attachment[]> {
