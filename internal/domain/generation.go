@@ -97,10 +97,13 @@ type ReportSection struct {
 	UpdatedAt    time.Time    `json:"updatedAt"`
 }
 
-// GenerationTask owns the plan and the budget of one long-form job.
+// GenerationTask owns the plan and the budget of one long-form job. An empty
+// ConversationID means a standalone Report: it is not tied to a chat and
+// survives chat deletion. ProjectID is an optional Project link (empty = none).
 type GenerationTask struct {
 	ID                string           `json:"id"`
-	ConversationID    string           `json:"conversationId"`
+	ConversationID    string           `json:"conversationId,omitempty"`
+	ProjectID         string           `json:"projectId,omitempty"`
 	Title             string           `json:"title"`
 	Prompt            string           `json:"prompt,omitempty"`
 	ModelRef          string           `json:"modelRef"`
@@ -121,9 +124,11 @@ type GenerationTask struct {
 
 // StartGenerationRequest is the typed command that creates a task. A caller may
 // provide the outline (from a planning step); when it is empty the service asks
-// the model for one.
+// the model for one. An empty ConversationID creates a standalone Report;
+// ProjectID optionally links it to a Project.
 type StartGenerationRequest struct {
 	ConversationID string
+	ProjectID      string
 	Title          string
 	Prompt         string
 	Outline        []OutlineItem

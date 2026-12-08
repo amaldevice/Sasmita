@@ -54,16 +54,18 @@ func (s *Service) editableSection(
 
 // draftSectionText asks the model for a section turn. The active context stays
 // bounded: the outline, a continuity summary, selected references and the
-// current section's requirements, never an earlier section's paragraphs.
+// current section's requirements, never an earlier section's paragraphs. The
+// returned Usage is provider-reported (nil when the provider sent none) so
+// callers can fold edit tokens into the task budget.
 func (s *Service) draftSectionText(
 	ctx context.Context, task *domain.GenerationTask, section *domain.ReportSection, directive string,
-) (string, error) {
+) (string, *model.Usage, error) {
 	provider, _, err := s.providerForRun(ctx, task.ProviderID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if provider == nil {
-		return "", ErrProviderUnavailable
+		return "", nil, ErrProviderUnavailable
 	}
 	history := generationHistory(task, section)
 	if text := strings.TrimSpace(directive); text != "" {
@@ -71,18 +73,22 @@ func (s *Service) draftSectionText(
 	}
 	request := (ctxlayout.Builder{}).Build(task.ConversationID, task.ModelRef, task.CurrentRunID, history)
 	var body strings.Builder
+	var usage *model.Usage
 	if err := provider.Stream(ctx, request, func(ev model.StreamEvent) {
-		if ev.Kind == model.EventTextDelta {
+		switch ev.Kind {
+		case model.EventTextDelta:
 			body.WriteString(ev.Text)
+		case model.EventUsage:
+			usage = ev.Usage
 		}
 	}); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	text := strings.TrimSpace(body.String())
 	if text == "" {
-		return "", errors.New("model returned an empty section")
+		return "", nil, errors.New("model returned an empty section")
 	}
-	return text, nil
+	return text, usage, nil
 }
 
 // saveSectionVersion writes content as a new immutable artifact version. The
@@ -164,7 +170,7 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 	}
 	directive := fmt.Sprintf("REGENERATE SECTION %d: %s\nWrite a fresh version that still meets the requirements.",
 		section.Position, section.Title)
-	content, err := s.draftSectionText(ctx, task, section, directive)
+	content, editUsage, err := s.draftSectionText(ctx, task, section, directive)
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +182,9 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 	section.Version = version
 	section.State = domain.SectionDone
 	section.UpdatedAt = s.cfg.Now()
+	if editUsage != nil {
+		task.UsedTokens += editUsage.InputTokens + editUsage.OutputTokens
+	}
 	if err := s.persistEditedSection(ctx, task, section); err != nil {
 		return nil, err
 	}
@@ -243,7 +252,7 @@ func (s *Service) ContinueSection(
 	if text := strings.TrimSpace(instruction); text != "" {
 		directive += "\nWriter instruction: " + text
 	}
-	continuation, err := s.draftSectionText(ctx, task, section, directive)
+	continuation, editUsage, err := s.draftSectionText(ctx, task, section, directive)
 	if err != nil {
 		return nil, err
 	}
@@ -256,6 +265,9 @@ func (s *Service) ContinueSection(
 	section.Version = version
 	section.State = domain.SectionDone
 	section.UpdatedAt = s.cfg.Now()
+	if editUsage != nil {
+		task.UsedTokens += editUsage.InputTokens + editUsage.OutputTokens
+	}
 	if err := s.persistEditedSection(ctx, task, section); err != nil {
 		return nil, err
 	}
