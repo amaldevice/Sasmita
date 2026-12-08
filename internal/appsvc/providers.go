@@ -153,9 +153,9 @@ func (s *ProviderService) UpdateProviderProfile(ctx context.Context, req domain.
 			if req.ACPModel != "" {
 				acpModel = req.ACPModel
 			}
-		} else if p.Kind != domain.ProviderACP {
-			// Switching to acp without naming an adapter or command is rejected.
 		}
+		// Switching to acp without naming an adapter or command falls through
+		// to validateACPFields below, which rejects empty adapter and command.
 		if err := validateACPFields(kind, acpAdapter, acpCommand); err != nil {
 			return nil, err
 		}
