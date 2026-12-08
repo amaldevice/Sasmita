@@ -48,3 +48,12 @@ func (r *NoteRegistry) ProjectDelta(conversationID string, lines []string) strin
 func (r *NoteRegistry) Observe(conversationID string, now time.Time, note string) string {
 	return r.builderFor(conversationID).Observe(now, note)
 }
+
+// ResetSkills forgets one conversation's emitted skill lines so the next
+// turn re-emits them. Called after compaction drops the carrying turns.
+func (r *NoteRegistry) ResetSkills(conversationID string) {
+	b := r.builderFor(conversationID)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.resetSkills()
+}

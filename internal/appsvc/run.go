@@ -193,7 +193,8 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	if modeID == "" {
 		modeID = defaultMode
 	}
-	if _, err := s.selectMode(ctx, modeID); err != nil {
+	mode, err := s.selectMode(ctx, modeID)
+	if err != nil {
 		return nil, err
 	}
 	now := s.cfg.Now()
@@ -239,6 +240,9 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 		// Project brief rides the same delta path: instructions plus the
 		// reference-document list, refreshed only when they change.
 		in.Project = s.projectNoteLines(ctx, conv.ProjectID)
+		// Skills ride alongside: the light catalog plus active
+		// <skill_content> blocks (user "/" picks union mode skills).
+		in.Skills = s.skillNoteLines(ctx, conv.ProjectID, mode.SkillIDs, req.SkillIDs)
 		if note := strings.TrimSpace(s.notes.Next(req.ConversationID, now, in)); note != "" {
 			notes = append(notes, note)
 		}

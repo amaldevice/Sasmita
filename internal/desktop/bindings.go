@@ -169,6 +169,7 @@ type StartRunRequestDTO struct {
 	ProviderID     string   `json:"providerId,omitempty"`
 	Attachments    []string `json:"attachments,omitempty"`
 	MediaIDs       []string `json:"mediaIds,omitempty"`
+	SkillIDs       []string `json:"skillIds,omitempty"`
 }
 
 // RunHandleDTO is a Go-side binding handle. A shell adapter drains Events into
@@ -588,6 +589,7 @@ func (s *Service) StartRun(ctx context.Context, req StartRunRequestDTO) (RunHand
 		ProviderID:     req.ProviderID,
 		Attachments:    req.Attachments,
 		MediaIDs:       req.MediaIDs,
+		SkillIDs:       req.SkillIDs,
 	})
 	if err != nil {
 		return RunHandleDTO{}, err

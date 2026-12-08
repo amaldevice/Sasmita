@@ -162,6 +162,10 @@ type StartRunRequest struct {
 	Attachments    []string `json:"attachments,omitempty"`
 	// MediaIDs are opaque IDs of imported images; no bytes cross this boundary.
 	MediaIDs []string `json:"mediaIds,omitempty"`
+	// SkillIDs names explicitly activated skills for this turn (the "/"
+	// picker and fresh chips). Unioned with the mode's SkillIDs at run
+	// start; unknown names are ignored.
+	SkillIDs []string `json:"skillIds,omitempty"`
 }
 
 var (

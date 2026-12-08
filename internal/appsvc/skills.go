@@ -243,3 +243,75 @@ func (s *Service) skillRoots(ctx context.Context) (skills.Roots, error) {
 	sort.Slice(roots.Projects, func(i, j int) bool { return roots.Projects[i].Root < roots.Projects[j].Root })
 	return roots, nil
 }
+
+// skillNoteLines builds progressive-disclosure lines for the context-note
+// tail (ticket #179): a light catalog plus one <skill_content> block per
+// active skill. The catalog excludes disable-model-invocation and internal
+// skills; activation is explicit (request SkillIDs union mode SkillIDs) and
+// visible packs are limited to the user's trees plus this conversation's
+// project, so one project's packs never leak into another's context.
+func (s *Service) skillNoteLines(ctx context.Context, projectID string, modeSkillIDs, reqSkillIDs []string) []string {
+	report, err := s.ListSkills(ctx)
+	if err != nil {
+		return nil
+	}
+	var root string
+	if strings.TrimSpace(projectID) != "" {
+		if p, err := s.store.GetProject(ctx, projectID); err == nil {
+			root = projectRoot(p.RootURI)
+		}
+	}
+	var catalog []string
+	for name, e := range report.Skills {
+		if !s.skillVisible(e, root) || e.DisableModelInvocation || e.Internal {
+			continue
+		}
+		catalog = append(catalog, name+" — "+truncateNote(e.Description, 200))
+	}
+	var lines []string
+	if len(catalog) > 0 {
+		sort.Strings(catalog)
+		lines = append(lines, "available_skills: "+strings.Join(catalog, "; "))
+	}
+	wanted := map[string]bool{}
+	for _, id := range append(append([]string(nil), modeSkillIDs...), reqSkillIDs...) {
+		if n := strings.TrimSpace(id); n != "" {
+			wanted[n] = true
+		}
+	}
+	active := make([]string, 0, len(wanted))
+	for n := range wanted {
+		active = append(active, n)
+	}
+	sort.Strings(active)
+	for _, n := range active {
+		e, ok := report.Skills[n]
+		if !ok || !s.skillVisible(e, root) {
+			continue
+		}
+		block := "<skill_content name=\"" + e.Name + "\">\n" + e.Body + "\n</skill_content>"
+		if res := skills.ListResources(e.Dir); len(res) > 0 {
+			block += "\nskill_resources: " + strings.Join(res, ", ")
+		}
+		lines = append(lines, block)
+	}
+	return lines
+}
+
+// skillVisible limits a skill entry to the user's own trees plus the given
+// project root. Project entries carry absolute skill dirs under their root;
+// anything else fails closed.
+func (s *Service) skillVisible(e skills.Entry, root string) bool {
+	switch e.Source {
+	case skills.SourceUserSasmita, skills.SourceUserAgents:
+		return true
+	}
+	if strings.TrimSpace(root) == "" {
+		return false
+	}
+	rel, err := filepath.Rel(root, e.Dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}

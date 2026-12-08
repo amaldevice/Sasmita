@@ -112,6 +112,10 @@ func (s *Service) compact(ctx context.Context, conversationID, modelRef, runID, 
 	if s.discovery != nil {
 		s.discovery.Promote(conversationID)
 	}
+	// The compacted-away turns carried the skill catalog and active
+	// <skill_content> blocks. Forget the emitted lines so the next turn
+	// re-emits them instead of silently losing the active skills (#179).
+	s.notes.ResetSkills(conversationID)
 	return &record, nil
 }
 
