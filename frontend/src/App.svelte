@@ -56,6 +56,8 @@
     type ReportUIStates,
   } from './lib/reportScope';
   import Sidebar from './lib/Sidebar.svelte';
+  import SkillsDrawer from './lib/SkillsDrawer.svelte';
+  import { toggleSelected } from './lib/skills';
   import Spark from './lib/Spark.svelte';
   import { i18n, isPlaceholderTitle } from './lib/i18n.svelte';
   import { createIPC, type IPC } from './lib/ipc';
@@ -109,6 +111,9 @@
     SearchResult,
     SearchSource,
     SidebarBadge,
+    SkillDetail,
+    SkillList,
+    SkillSettings,
   } from './lib/types';
   import UIBlock from './lib/uiblocks/UIBlock.svelte';
 
@@ -135,6 +140,12 @@
   let detail = $state<ConversationDetail | null>(null);
   let draft = $state('');
   let attachments = $state<Attachment[]>([]);
+  // Custom skills (#180): catalog for the "/" popover, active chips owned
+  // here (reset after the message is sent), and the drawer state.
+  let skillsReport = $state<SkillList>({ skills: [] });
+  let skillSettings = $state<SkillSettings | null>(null);
+  let selectedSkills = $state<string[]>([]);
+  let skillsOpen = $state(false);
   // Ticket #147: every conversation owns its ChatRun. Switching chats swaps the
   // view; live events keep landing in the run they belong to.
   const runStore = new ChatRuns();
@@ -580,6 +591,7 @@
     detail = await safe(() => shell.getConversation(first.id), null);
     await refreshRuns();
     await refreshReports();
+    await refreshSkills();
     // A reload mid-run must rebuild the live UI from the persisted snapshot,
     // not just show a card. Conversations without an active run still hydrate
     // a pending card so an approval left behind at shutdown stays actionable.
@@ -713,6 +725,18 @@
   async function refreshProjects(): Promise<void> {
     if (!ipc) return;
     projects = await safe(() => ipc!.listProjects(), projects);
+  }
+
+  // Custom skills (#180): catalog for the "/" popover plus the source switch
+  // and trust set for the drawer. Failures keep the previous values so the
+  // composer stays usable without a skill catalog.
+  async function refreshSkills(): Promise<void> {
+    if (!ipc) return;
+    skillsReport = await safe(() => ipc!.listSkills(), skillsReport);
+    skillSettings = await safe(() => ipc!.getSkillSettings(), skillSettings);
+    // A saved pack may have disappeared; drop chips that no longer resolve.
+    const visible = new Set(skillsReport.skills.map((s) => s.name));
+    selectedSkills = selectedSkills.filter((name) => visible.has(name));
   }
 
   async function openProject(id: string): Promise<void> {
@@ -1336,12 +1360,14 @@
     // The send is accepted from the composer's point of view as soon as the
     // run begins; a refused send puts the attachments back for a retry.
     const pendingAttachments = attachments;
+    const pendingSkills = selectedSkills;
     attachments = [];
+    selectedSkills = [];
     try {
       const handle = await ipc.startRun(
         {
           conversationId, text, modelRef: refs, modeId, providerId,
-          attachments: paths, mediaIds,
+          attachments: paths, mediaIds, skillIds: pendingSkills,
         },
         listenerFor(conversationId),
       );
@@ -1354,6 +1380,7 @@
       if (detail.conversation.id === conversationId) {
         detail.messages = rollbackOptimistic(detail.messages, optimisticMessageId);
         attachments = pendingAttachments;
+        selectedSkills = pendingSkills;
       }
       const message = cause instanceof Error ? cause.message : String(cause);
       owner.sendFailed(message);
@@ -1406,6 +1433,58 @@
     dispatch({ type: 'CLOSE_MENU' });
     const result = await ipc.exportConversation(selectedId);
     if (result.path) exportPath = result.markdownPath;
+  }
+
+  // Built-in slash commands from the "/" popover run shell actions directly,
+  // never the model (#180). /new keeps the current workspace project.
+  async function runBuiltin(id: 'compact' | 'export' | 'new'): Promise<void> {
+    if (id === 'compact') {
+      await compactNow();
+    } else if (id === 'export') {
+      await exportConversation();
+    } else {
+      await newChat();
+    }
+  }
+
+  function toggleSkill(name: string): void {
+    selectedSkills = toggleSelected(selectedSkills, name);
+  }
+
+  async function loadSkillDetail(name: string): Promise<SkillDetail> {
+    if (!ipc) throw new Error('no ipc');
+    return ipc.getSkill(name);
+  }
+
+  async function saveSkillContent(name: string, content: string): Promise<void> {
+    if (!ipc) return;
+    await ipc.saveSkill(name, content);
+    await refreshSkills();
+  }
+
+  async function deleteSkillPack(name: string): Promise<void> {
+    if (!ipc) return;
+    await ipc.deleteSkill(name);
+    selectedSkills = selectedSkills.filter((s) => s !== name);
+    await refreshSkills();
+  }
+
+  async function setGlobalAgents(include: boolean): Promise<void> {
+    if (!ipc) return;
+    await ipc.setSkillsIncludeGlobalAgents(include);
+    await refreshSkills();
+  }
+
+  async function trustSkillRoot(root: string): Promise<void> {
+    if (!ipc) return;
+    await ipc.trustSkillRoot(root);
+    await refreshSkills();
+  }
+
+  async function untrustSkillRoot(root: string): Promise<void> {
+    if (!ipc) return;
+    await ipc.untrustSkillRoot(root);
+    await refreshSkills();
   }
 
   type ReportCreateRequest = {
@@ -2086,6 +2165,14 @@
             {/if}
           </div>
         {/if}
+        <div class="composer-toolbar">
+          <button
+            type="button"
+            class="skills-button"
+            data-testid="skills-manage"
+            onclick={() => (skillsOpen = true)}
+          >{i18n.t('skillsManage')}</button>
+        </div>
         <Composer
           bind:value={draft}
           onsubmit={send}
@@ -2103,6 +2190,10 @@
           ondropfiles={(files) => void attachDroppedFiles(files)}
           working={run.streaming}
           oncancel={() => void cancel()}
+          skills={skillsReport.skills}
+          {selectedSkills}
+          onskilltoggle={toggleSkill}
+          onbuiltin={(id) => void runBuiltin(id)}
         />
       </div>
     {:else if view === 'search'}
@@ -2553,6 +2644,23 @@
       onCopy={(text) => copyDiagnostics(text)}
     />
   {/if}
+  {#if skillsOpen}
+    <SkillsDrawer
+      open={skillsOpen}
+      report={skillsReport}
+      settings={skillSettings}
+      modeToolIds={modes.find((m) => m.id === modeId)?.toolsetIds ?? []}
+      activeSkills={selectedSkills}
+      onclose={() => (skillsOpen = false)}
+      onskilltoggle={toggleSkill}
+      onloaddetail={loadSkillDetail}
+      onsave={saveSkillContent}
+      ondelete={(name) => void deleteSkillPack(name)}
+      ontoggleglobal={(include) => void setGlobalAgents(include)}
+      ontrust={(root) => void trustSkillRoot(root)}
+      onuntrust={(root) => void untrustSkillRoot(root)}
+    />
+  {/if}
 </div>
 
 <style>
@@ -2642,6 +2750,12 @@
   }
   .dock { flex: none; width: min(720px, 100% - 48px); margin: 0 auto; padding-bottom: 18px; }
   .dock[data-view='baca'] { width: min(1040px, 100% - 48px); }
+  .composer-toolbar { display: flex; justify-content: flex-end; padding: 0 4px 8px; }
+  .skills-button {
+    font-size: 13px; color: var(--mute); border: 1px solid var(--line);
+    border-radius: 999px; padding: 4px 12px;
+  }
+  .skills-button:hover:not(:disabled) { color: var(--text); background: var(--raise); }
   .notice { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
   .send-refusal { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--r-card); background: var(--surface); font-size: 13.5px; }
   .send-refusal p { margin: 0 0 8px; }

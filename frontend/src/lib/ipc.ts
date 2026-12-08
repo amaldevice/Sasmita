@@ -1,4 +1,5 @@
 import { bind, Channel, isMyGo } from 'mygo-runtime';
+import { parseSkillMd } from './skills';
 import approvalReplay from '../fixtures/approval-events.json';
 import artifactReviseReplay from '../fixtures/artifact-revise.json';
 import queryReplay from '../fixtures/query-table-events.json';
@@ -44,6 +45,9 @@ import type {
   RunEvent,
   StartGenerationRequest,
   SearchResult,
+  SkillDetail,
+  SkillList,
+  SkillSettings,
   RunHandle,
   RunRecord,
   RunSnapshot,
@@ -76,6 +80,22 @@ export interface IPC {
   updateProject(projectId: string, name: string, rootUri: string, instructions: string): Promise<Project>;
   /** Remove a project; its chats move to Tanpa proyek. */
   deleteProject(projectId: string): Promise<void>;
+  /** Visible skill catalog for the "/" picker and chips (#180). */
+  listSkills(): Promise<SkillList>;
+  /** One full skill pack including the SKILL.md body. */
+  getSkill(name: string): Promise<SkillDetail>;
+  /** Create or replace ~/.sasmita/skills/<name>/SKILL.md. */
+  saveSkill(name: string, content: string): Promise<SkillDetail>;
+  /** Remove a user-level skill pack. */
+  deleteSkill(name: string): Promise<void>;
+  /** Source toggle and trust set. */
+  getSkillSettings(): Promise<SkillSettings>;
+  /** Flip scanning of the shared ~/.agents/skills tree. */
+  setSkillsIncludeGlobalAgents(include: boolean): Promise<void>;
+  /** Approve one absolute project folder for scanning. */
+  trustSkillRoot(root: string): Promise<void>;
+  /** Drop a folder from the trust set. */
+  untrustSkillRoot(root: string): Promise<void>;
   /** Copy a picked file into the managed docs directory and index it. */
   importProjectDocument(projectId: string, srcPath: string): Promise<ProjectDocument>;
   /** A project's reference documents as metadata. */
@@ -338,6 +358,44 @@ export class MyGoIPC implements IPC {
     await shellService.deleteProjectDocument(documentId);
   }
 
+  async listSkills(): Promise<SkillList> {
+    const report = await shellService.listSkills();
+    return {
+      skills: report.skills,
+      needsTrust: report.needsTrust ?? [],
+      warnings: report.warnings ?? [],
+    };
+  }
+
+  async getSkill(name: string): Promise<SkillDetail> {
+    return shellService.getSkill(name);
+  }
+
+  async saveSkill(name: string, content: string): Promise<SkillDetail> {
+    return shellService.saveSkill(name, content);
+  }
+
+  async deleteSkill(name: string): Promise<void> {
+    await shellService.deleteSkill(name);
+  }
+
+  async getSkillSettings(): Promise<SkillSettings> {
+    const settings = await shellService.getSkillSettings();
+    return { includeGlobalAgents: settings.includeGlobalAgents, trustedRoots: settings.trustedRoots ?? [] };
+  }
+
+  async setSkillsIncludeGlobalAgents(include: boolean): Promise<void> {
+    await shellService.setSkillsIncludeGlobalAgents(include);
+  }
+
+  async trustSkillRoot(root: string): Promise<void> {
+    await shellService.trustSkillRoot(root);
+  }
+
+  async untrustSkillRoot(root: string): Promise<void> {
+    await shellService.untrustSkillRoot(root);
+  }
+
   pickAttachments(conversationId = ''): Promise<Attachment[]> {
     return pickAttachmentsBinding(conversationId);
   }
@@ -496,6 +554,9 @@ interface StoredState {
   mediaIdsByRun: Record<string, string[]>;
   mediaById: Record<string, Attachment>;
   data: StoredData;
+  skills: SkillDetail[];
+  skillSettings: SkillSettings;
+  skillNeedsTrust: string[];
 }
 
 // The fake build reports a schema version; no migration SQL runs in seam 2.
@@ -555,6 +616,31 @@ function seedState(): StoredState {
       lastBackup: null,
       lastRestore: null,
     },
+    skills: [
+      {
+        name: 'code-review', description: 'Audit perubahan kode terhadap standar repo dan potensi bug.',
+        source: 'user-sasmita', body: '# Code Review\n\nPeriksa diff dan blast radius.',
+        dir: '~/.sasmita/skills/code-review',
+        allowedTools: ['read_project_file', 'search'],
+        disableModelInvocation: false, internal: false,
+      },
+      {
+        name: 'tdd', description: 'Panduan test-driven development sebelum mengubah kode produksi.',
+        source: 'user-sasmita', body: '# TDD\n\nTulis test yang gagal lebih dulu.',
+        dir: '~/.sasmita/skills/tdd',
+        allowedTools: ['read_project_file', 'shell'],
+        disableModelInvocation: false, internal: false,
+      },
+      {
+        name: 'statechart', description: 'Verifikasi state machine (hanya dipanggil manual lewat /statechart).',
+        source: 'user-sasmita', body: '# Statechart\n\nModelkan transisi state.',
+        dir: '~/.sasmita/skills/statechart',
+        allowedTools: ['read_project_file'],
+        disableModelInvocation: true, internal: false,
+      },
+    ],
+    skillSettings: { includeGlobalAgents: false, trustedRoots: [] },
+    skillNeedsTrust: ['/external/acme'],
   };
 }
 
@@ -639,6 +725,9 @@ export class FakeIPC implements IPC {
             mediaIdsByRun: parsed.mediaIdsByRun ?? {},
             mediaById: parsed.mediaById ?? {},
             data: parsed.data ?? seedState().data,
+            skills: parsed.skills ?? seedState().skills,
+            skillSettings: parsed.skillSettings ?? seedState().skillSettings,
+            skillNeedsTrust: parsed.skillNeedsTrust ?? seedState().skillNeedsTrust,
           }
         : seedState();
     } catch {
@@ -884,6 +973,94 @@ export class FakeIPC implements IPC {
     throw new Error('document not found');
   }
 
+  async listSkills(): Promise<SkillList> {
+    const skills = [...this.state.skills].sort((a, b) => a.name.localeCompare(b.name));
+    return structuredClone({
+      skills: skills.map(({ body: _body, dir: _dir, allowedTools: _t, tags: _g, version: _v, author: _a, ...summary }) => summary),
+      needsTrust: [...this.state.skillNeedsTrust],
+      warnings: [],
+    });
+  }
+
+  async getSkill(name: string): Promise<SkillDetail> {
+    const found = this.state.skills.find((s) => s.name === name);
+    if (!found) throw new Error(`skill ${name} not found`);
+    return structuredClone(found);
+  }
+
+  async saveSkill(name: string, content: string): Promise<SkillDetail> {
+    const trimmed = name.trim();
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(trimmed) || trimmed.length > 64) {
+      throw new Error('skill name must be kebab-case, max 64 characters');
+    }
+    const parsed = parseSkillMd(content);
+    if (!parsed.ok) throw new Error(`invalid SKILL.md: ${parsed.error}`);
+    if (parsed.skill.name !== trimmed) throw new Error('frontmatter name must match the skill name');
+    const detail: SkillDetail = {
+      name: trimmed,
+      description: parsed.skill.description,
+      source: 'user-sasmita',
+      body: parsed.skill.body,
+      dir: `~/.sasmita/skills/${trimmed}`,
+      allowedTools: parsed.skill.allowedTools,
+      tags: parsed.skill.tags,
+      version: parsed.skill.version,
+      disableModelInvocation: parsed.skill.disableModelInvocation,
+      internal: false,
+    };
+    const index = this.state.skills.findIndex((s) => s.name === trimmed);
+    if (index >= 0) this.state.skills[index] = detail;
+    else this.state.skills.push(detail);
+    this.save();
+    return structuredClone(detail);
+  }
+
+  async deleteSkill(name: string): Promise<void> {
+    const index = this.state.skills.findIndex((s) => s.name === name);
+    if (index < 0) throw new Error(`skill ${name} not found`);
+    this.state.skills.splice(index, 1);
+    this.save();
+  }
+
+  async getSkillSettings(): Promise<SkillSettings> {
+    return structuredClone(this.state.skillSettings);
+  }
+
+  async setSkillsIncludeGlobalAgents(include: boolean): Promise<void> {
+    this.state.skillSettings.includeGlobalAgents = include;
+    this.save();
+  }
+
+  async trustSkillRoot(root: string): Promise<void> {
+    const cleaned = root.trim();
+    if (!cleaned) throw new Error('skill root is required');
+    this.state.skillNeedsTrust = this.state.skillNeedsTrust.filter((r) => r !== cleaned);
+    if (!this.state.skillSettings.trustedRoots?.includes(cleaned)) {
+      this.state.skillSettings.trustedRoots = [...(this.state.skillSettings.trustedRoots ?? []), cleaned];
+    }
+    // A trusted external folder contributes its pack, mirroring the Go scan.
+    if (cleaned === '/external/acme' && !this.state.skills.some((s) => s.name === 'acme-review')) {
+      this.state.skills.push({
+        name: 'acme-review', description: 'Audit eksternal dari folder tepercaya.',
+        source: 'project-sasmita', body: '# Acme Review\n\nPeriksa dari folder tepercaya.',
+        dir: '/external/acme/.sasmita/skills/acme-review',
+        allowedTools: ['read_project_file'],
+        disableModelInvocation: false, internal: false,
+      });
+    }
+    this.save();
+  }
+
+  async untrustSkillRoot(root: string): Promise<void> {
+    const cleaned = root.trim();
+    this.state.skillSettings.trustedRoots = (this.state.skillSettings.trustedRoots ?? []).filter((r) => r !== cleaned);
+    if (cleaned === '/external/acme') {
+      this.state.skills = this.state.skills.filter((s) => s.name !== 'acme-review');
+      if (!this.state.skillNeedsTrust.includes(cleaned)) this.state.skillNeedsTrust.push(cleaned);
+    }
+    this.save();
+  }
+
   async pickAttachments(): Promise<Attachment[]> {
     const params = new URLSearchParams(location.search);
     // Seam 2 mirrors the Go import refusals without carrying any video bytes.
@@ -1075,6 +1252,13 @@ export class FakeIPC implements IPC {
     const detail = this.state.details[req.conversationId];
     if (!detail) throw new Error(`conversation ${req.conversationId} not found`);
 
+    // Test seam: the Playwright suite reads the last skillIds through this
+    // key to prove the chips travelled with the run (#180).
+    try {
+      localStorage.setItem('sasmita.fake.lastSkills', JSON.stringify(req.skillIds ?? []));
+    } catch {
+      // Storage failures must never break a run.
+    }
     const mediaIds = [...(req.mediaIds ?? [])];
     const media = mediaIds.map((id) => this.state.mediaById[id]).filter((a): a is Attachment => !!a);
     fakeSendGate(req, media); // before any run or message is stored
