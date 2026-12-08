@@ -372,13 +372,35 @@ export interface PasteMediaRequestDTO {
 
 /**
  * ProjectDTO exposes only the fields the shell needs. An empty RootURI means
- * the project has no folder (and neither do its conversations).
+ * the project has no folder (and neither do its conversations). Counts feed
+ * the workspace cards (#178) without extra round trips.
  */
 export interface ProjectDTO {
   id: string;
   name: string;
   rootUri: string;
+  instructions: string;
+  conversationCount: number;
+  documentCount: number;
   createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * ProjectDocumentDTO is one reference document of a project: metadata only,
+ * never content. Status is indexed, no_text_layer, skipped or error.
+ */
+export interface ProjectDocumentDTO {
+  id: string;
+  projectId: string;
+  relPath: string;
+  format: string;
+  title: string;
+  sizeBytes: number;
+  status: string;
+  errorMessage?: string;
+  partCount: number;
+  indexedAt: string;
   updatedAt: string;
 }
 
@@ -648,9 +670,12 @@ export const shellService = {
   compactConversation: bind<[string], CompactionDTO>("shellService.CompactConversation", (conversationID: string) => [conversationID]),
   continueSection: bind<[ContinueSectionRequestDTO], ReportSectionDTO>("shellService.ContinueSection", (req: ContinueSectionRequestDTO) => [req]),
   createConversation: bind<[string, string, string], ConversationDTO>("shellService.CreateConversation", (projectID: string, title: string, modeID: string) => [projectID, title, modeID]),
+  createProject: bind<[string], ProjectDTO>("shellService.CreateProject", (name: string) => [name]),
   createUserMode: bind<[ModeInputDTO], ModeDTO>("shellService.CreateUserMode", (req: ModeInputDTO) => [req]),
   deleteConversation: bind<[string], void>("shellService.DeleteConversation", (conversationID: string) => [conversationID]),
   deleteGenerationTask: bind<[string], void>("shellService.DeleteGenerationTask", (taskID: string) => [taskID]),
+  deleteProject: bind<[string], void>("shellService.DeleteProject", (projectID: string) => [projectID]),
+  deleteProjectDocument: bind<[string], void>("shellService.DeleteProjectDocument", (documentID: string) => [documentID]),
   deleteProviderProfile: bind<[string], void>("shellService.DeleteProviderProfile", (id: string) => [id]),
   deleteUserMode: bind<[string], void>("shellService.DeleteUserMode", (id: string) => [id]),
   detectLocalEndpoints: bind<[], LocalEndpoint[]>("shellService.DetectLocalEndpoints", () => []),
@@ -673,6 +698,7 @@ export const shellService = {
   /** GetDataUsage reports the bytes held by canonical history, artifacts and media. */
   getDataUsage: bind<[], DataUsageDTO>("shellService.GetDataUsage", () => []),
   getGenerationTask: bind<[string], GenerationTaskDTO>("shellService.GetGenerationTask", (taskID: string) => [taskID]),
+  getProject: bind<[string], ProjectDTO>("shellService.GetProject", (projectID: string) => [projectID]),
   getRunSnapshot: bind<[string], RunSnapshotDTO>("shellService.GetRunSnapshot", (runID: string) => [runID]),
   /**
    * UI blocks fetch large datasets through this bounded, read-only API instead
@@ -681,6 +707,7 @@ export const shellService = {
   getUIData: bind<[string, number], UIDataDTO>("shellService.GetUIData", (ref: string, limit: number) => [ref, limit]),
   /** Diagnostics usage report. Hit-rate warnings live only in this command. */
   getUsageReport: bind<[], UsageReportDTO>("shellService.GetUsageReport", () => []),
+  importProjectDocument: bind<[string, string], ProjectDocumentDTO>("shellService.ImportProjectDocument", (projectID: string, srcPath: string) => [projectID, srcPath]),
   listAllGenerationTasks: bind<[], GenerationTaskDTO[]>("shellService.ListAllGenerationTasks", () => []),
   /** ListArtifacts returns persisted Tier 2 artifacts for chat cards and the library. */
   listArtifacts: bind<[], ArtifactDTO[]>("shellService.ListArtifacts", () => []),
@@ -710,6 +737,7 @@ export const shellService = {
    * shellService.ListPendingApprovals.
    */
   listPendingApprovals: bind<[string], ApprovalDTO[]>("shellService.ListPendingApprovals", (conversationID: string) => [conversationID]),
+  listProjectDocuments: bind<[string], ProjectDocumentDTO[]>("shellService.ListProjectDocuments", (projectID: string) => [projectID]),
   listProjects: bind<[], ProjectDTO[]>("shellService.ListProjects", () => []),
   listProviderProfiles: bind<[], ProviderProfileDTO[]>("shellService.ListProviderProfiles", () => []),
   listRecentConversations: bind<[string, number], ConversationPageDTO>("shellService.ListRecentConversations", (cursor: string, limit: number) => [cursor, limit]),
@@ -740,6 +768,7 @@ export const shellService = {
    */
   recoverArtifact: bind<[string], void>("shellService.RecoverArtifact", (id: string) => [id]),
   regenerateSection: bind<[string, string], ReportSectionDTO>("shellService.RegenerateSection", (taskID: string, sectionID: string) => [taskID, sectionID]),
+  reindexProjectDocument: bind<[string], ProjectDocumentDTO>("shellService.ReindexProjectDocument", (documentID: string) => [documentID]),
   removeMCPServer: bind<[string], void>("shellService.RemoveMCPServer", (id: string) => [id]),
   renameConversation: bind<[string, string], ConversationDTO>("shellService.RenameConversation", (conversationID: string, title: string) => [conversationID, title]),
   /**
@@ -771,6 +800,7 @@ export const shellService = {
   testConnection: bind<[string], ConnectionResultDTO>("shellService.TestConnection", (profileID: string) => [profileID]),
   testMCPServer: bind<[string], MCPTestResultDTO>("shellService.TestMCPServer", (id: string) => [id]),
   testWebSearchProvider: bind<[string], ConnectionResultDTO>("shellService.TestWebSearchProvider", (id: string) => [id]),
+  updateProject: bind<[string, string, string, string], ProjectDTO>("shellService.UpdateProject", (projectID: string, name: string, rootURI: string, instructions: string) => [projectID, name, rootURI, instructions]),
   updateProviderProfile: bind<[UpdateProviderProfileRequestDTO], ProviderProfileDTO>("shellService.UpdateProviderProfile", (req: UpdateProviderProfileRequestDTO) => [req]),
   updateUserMode: bind<[string, ModeInputDTO], ModeDTO>("shellService.UpdateUserMode", (id: string, req: ModeInputDTO) => [id, req]),
   updateWebSearchProvider: bind<[string, UpdateWebSearchProviderRequestDTO], WebSearchProviderDTO>("shellService.UpdateWebSearchProvider", (id: string, req: UpdateWebSearchProviderRequestDTO) => [id, req]),

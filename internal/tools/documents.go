@@ -387,6 +387,58 @@ func documentHasAnchor(anchors []string, want string) bool {
 
 var markdownHeadingPattern = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*$`)
 
+// IndexChunk is one retrievable part of a document for the project knowledge
+// index. PartIndex is the 1-based position in the slice and aligns 1:1 with
+// read_document(path, part): both go through the same extractors with the same
+// rune budget.
+type IndexChunk struct {
+	Anchor  string
+	Heading string
+	Content string
+}
+
+// indexMaxRunes matches the read_document default so indexed chunk boundaries
+// stay 1:1 with what the model can replay part by part.
+const indexMaxRunes = 2048
+
+// ErrNoTextLayer reports a document with no extractable text (for example a
+// scanned PDF). Indexers record it as a no_text_layer status; OCR stays out
+// of scope (ADR parsing libraries).
+var ErrNoTextLayer = errNoTextLayer
+
+// ProjectDocMaxFileBytes is the v1 per-file cap shared by the extractors and
+// the project document importer.
+const ProjectDocMaxFileBytes = projectDocMaxFileBytes
+
+// ExtractIndexChunks parses path with the same extractors read_document uses,
+// so indexed anchors and part indexes replay through the tool unchanged.
+// Callers enforce the v1 file and count caps; the extractors enforce their
+// own zip-bomb and binary guards.
+func ExtractIndexChunks(path string) ([]IndexChunk, error) {
+	var parts []documentPart
+	var err error
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".pdf":
+		parts, err = extractPDFParts(path, indexMaxRunes)
+	case ".docx":
+		parts, err = extractDOCXParts(path, indexMaxRunes)
+	case ".pptx":
+		parts, err = extractPPTXParts(path, indexMaxRunes)
+	case ".md", ".markdown", ".txt":
+		parts, err = extractTextParts(path, indexMaxRunes)
+	default:
+		return nil, fmt.Errorf("unsupported document format: %s", filepath.Ext(path))
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]IndexChunk, 0, len(parts))
+	for _, part := range parts {
+		out = append(out, IndexChunk{Anchor: part.Anchor, Heading: part.Heading, Content: part.Text})
+	}
+	return out, nil
+}
+
 // extractTextParts chunks Markdown and plain text with the same bounded
 // packer DOCX uses, so part_index/anchor stay 1:1 with the chunk index.
 // Markdown headings track the section anchor ("Intro › Goals").

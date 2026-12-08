@@ -69,6 +69,9 @@ type Config struct {
 	Approvals *runtime.ApprovalCoordinator
 	// Artifacts opts the service into Tier 2 artifact commands and tools (#28).
 	Artifacts *artifacts.Service
+	// ProjectDocsDir is the managed base for per-project reference files
+	// (<AppData>/projects). Document import fails closed when empty (#177).
+	ProjectDocsDir string
 	// ContextNote supplies dynamic information for the tail note on the new
 	// user turn. It must never be placed in the static system instruction.
 	ContextNote func() string

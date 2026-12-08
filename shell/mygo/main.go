@@ -158,6 +158,38 @@ func (s *shellService) ListProjects(ctx context.Context) ([]desktop.ProjectDTO, 
 	return s.bindings.ListProjects(ctx)
 }
 
+func (s *shellService) CreateProject(ctx context.Context, name string) (desktop.ProjectDTO, error) {
+	return s.bindings.CreateProject(ctx, name)
+}
+
+func (s *shellService) GetProject(ctx context.Context, projectID string) (desktop.ProjectDTO, error) {
+	return s.bindings.GetProject(ctx, projectID)
+}
+
+func (s *shellService) UpdateProject(ctx context.Context, projectID, name, rootURI, instructions string) (desktop.ProjectDTO, error) {
+	return s.bindings.UpdateProject(ctx, projectID, name, rootURI, instructions)
+}
+
+func (s *shellService) DeleteProject(ctx context.Context, projectID string) error {
+	return s.bindings.DeleteProject(ctx, projectID)
+}
+
+func (s *shellService) ImportProjectDocument(ctx context.Context, projectID, srcPath string) (desktop.ProjectDocumentDTO, error) {
+	return s.bindings.ImportProjectDocument(ctx, projectID, srcPath)
+}
+
+func (s *shellService) ListProjectDocuments(ctx context.Context, projectID string) ([]desktop.ProjectDocumentDTO, error) {
+	return s.bindings.ListProjectDocuments(ctx, projectID)
+}
+
+func (s *shellService) ReindexProjectDocument(ctx context.Context, documentID string) (desktop.ProjectDocumentDTO, error) {
+	return s.bindings.ReindexProjectDocument(ctx, documentID)
+}
+
+func (s *shellService) DeleteProjectDocument(ctx context.Context, documentID string) error {
+	return s.bindings.DeleteProjectDocument(ctx, documentID)
+}
+
 // Approval commands are bound by name: the inline card's decision buttons call
 // shellService.ResolveApproval, and startup hydration calls
 // shellService.ListPendingApprovals.
@@ -327,6 +359,13 @@ func setup(shell *shellService) error {
 	}
 	artifactsDir := filepath.Join(os.TempDir(), "sasmita-artifacts")
 	appCfg := appConfig(adapter, modelRef, artifactsDir, artifactService)
+	// Project reference files live beside the DB, one docs/ tree per project
+	// (<AppData>/projects/<id>/docs/); import fails closed without it (#177).
+	projectsDir := filepath.Join(filepath.Dir(layout.DB), "projects")
+	if err := os.MkdirAll(projectsDir, 0o700); err != nil {
+		return err
+	}
+	appCfg.ProjectDocsDir = projectsDir
 	appCfg.Media = mediaStore
 	appCfg.MCPTools = mcpManager
 	webSearch := appsvc.NewWebSearchService(store, keyStore)

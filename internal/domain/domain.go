@@ -11,13 +11,15 @@ import (
 	"github.com/amaldevice/sasmita/internal/usage"
 )
 
-// Project is the workspace root that conversations belong to.
+// Project is the workspace root that conversations belong to. Instructions
+// carries the optional project brief the model receives as context (ADR-0010).
 type Project struct {
-	ID        string
-	Name      string
-	RootURI   string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID           string
+	Name         string
+	RootURI      string
+	Instructions string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Conversation owns the canonical history: an append-only sequence of messages
