@@ -157,7 +157,7 @@ func TestSeam1LongFormEditingKeepsEveryVersion(t *testing.T) {
 		1: "Original body.",
 		2: "Fresh regenerated body.",
 		3: "Revised regenerated body.",
-		4: "Revised regenerated body. plus continued tail.",
+		4: "Revised regenerated body.\n\nplus continued tail.",
 	}
 	for number, content := range want {
 		version, err := artifacts.NewStore(artifactsDir).VersionSource(originalArtifactID, number)
