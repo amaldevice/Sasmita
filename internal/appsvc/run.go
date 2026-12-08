@@ -231,14 +231,30 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	}
 	// Dynamic information is a tail context note on the new user turn, never
 	// part of the static system instruction (ADR-0001). It carries only deltas
-	// since the previous note (GLOSSARY "context note").
-	var note string
+	// since the previous note (GLOSSARY "context note"). The project brief
+	// rides its own part so legacy note assertions stay byte-identical.
+	var notes []string
 	if s.cfg.NoteSource != nil {
-		note = s.notes.Next(req.ConversationID, now, s.cfg.NoteSource())
-	} else if s.cfg.ContextNote != nil {
-		note = s.notes.Observe(req.ConversationID, now, s.cfg.ContextNote())
+		in := s.cfg.NoteSource()
+		// Project brief rides the same delta path: instructions plus the
+		// reference-document list, refreshed only when they change.
+		in.Project = s.projectNoteLines(ctx, conv.ProjectID)
+		if note := strings.TrimSpace(s.notes.Next(req.ConversationID, now, in)); note != "" {
+			notes = append(notes, note)
+		}
+	} else {
+		if s.cfg.ContextNote != nil {
+			if note := strings.TrimSpace(s.notes.Observe(req.ConversationID, now, s.cfg.ContextNote())); note != "" {
+				notes = append(notes, note)
+			}
+		}
+		// The brief joins the note dateless: a project conversation without
+		// other dynamic info keeps the golden wire prefix stable.
+		if proj := s.notes.ProjectDelta(req.ConversationID, s.projectNoteLines(ctx, conv.ProjectID)); proj != "" {
+			notes = append(notes, proj)
+		}
 	}
-	if note = strings.TrimSpace(note); note != "" {
+	for _, note := range notes {
 		content = append(content, domain.ContentPart{Type: "context_note", Text: note})
 	}
 	userMessage := &domain.Message{
@@ -501,6 +517,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	}
 	scope := tools.Scope{
 		Roots: roots, Attached: attached, RunID: run.ID, Mode: run.ModeID,
+		ProjectID: conv.ProjectID,
 	}
 	agentCtx := tools.WithScope(ctx, scope)
 	checkpointID := run.ID

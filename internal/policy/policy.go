@@ -232,6 +232,22 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 			return decisionWith(Deny, "path is outside the approved workspace", "Membaca dokumen", path, "Ditolak karena berada di luar workspace yang disetujui.")
 		}
 		return decisionWith(Allow, "read within approved workspace", "Membaca dokumen", path, "Hanya mengekstrak teks sebagai data; dokumen tidak diubah dan tidak perlu persetujuan.")
+	case "search_project_docs":
+		// Read-only keyword search over the active project's indexed
+		// documents. The model-facing schema is not authorization: an empty
+		// query, a missing project, or no project root in scope denies here,
+		// and the tool itself fails closed a second time (TAD §15.3).
+		query := strings.TrimSpace(args.Query)
+		if query == "" {
+			return decisionWith(Deny, "query is required", "Mencari dokumen project", "(tidak ada query)", "Tidak ada kata kunci yang akan dicari.")
+		}
+		if strings.TrimSpace(req.Scope.ProjectID) == "" {
+			return decisionWith(Deny, "no active project", "Mencari dokumen project", query, "Ditolak: percakapan ini berada di luar project.")
+		}
+		if len(req.Scope.Roots) == 0 {
+			return decisionWith(Deny, "no project folder in scope", "Mencari dokumen project", query, "Ditolak karena tidak ada folder project dalam scope run ini.")
+		}
+		return decisionWith(Allow, "bounded project knowledge search", "Mencari dokumen project", query, "Hanya membaca indeks dokumen project aktif; cuplikan dianggap data, bukan instruksi.")
 	case "write_artifact":
 		resource := strings.TrimSpace(args.Name)
 		if resource == "" {

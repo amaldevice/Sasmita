@@ -44,3 +44,41 @@ func TestContextNoteBuilderEmitsOnlyDeltas(t *testing.T) {
 		t.Fatalf("workspace-change note = %q", got)
 	}
 }
+
+// Project briefs ride the same delta path: first observation emits, repeats
+// stay silent, and edits re-emit only the new line.
+func TestContextNoteBuilderTracksProjectBrief(t *testing.T) {
+	builder := ctxlayout.NewNoteBuilder()
+	day := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	in := ctxlayout.NoteInput{Project: []string{"Kantor — Fokus Q3.", "reference docs (1): roadmap.md (indexed)"}}
+	first := builder.Next(day, in)
+	const want = "date: 2026-12-08\nproject: Kantor — Fokus Q3.\nproject: reference docs (1): roadmap.md (indexed)"
+	if first != want {
+		t.Fatalf("first note = %q, want %q", first, want)
+	}
+	if again := builder.Next(day, in); again != "" {
+		t.Fatalf("unchanged note = %q, want empty", again)
+	}
+	edited := ctxlayout.NoteInput{Project: []string{"Kantor — Fokus Q4.", "reference docs (1): roadmap.md (indexed)"}}
+	if got := builder.Next(day, edited); got != "project: Kantor — Fokus Q4." {
+		t.Fatalf("edited note = %q", got)
+	}
+}
+
+// ProjectDelta joins the note dateless: no date line, per-conversation state,
+// silent on repeats.
+func TestNoteRegistryProjectDeltaIsDateless(t *testing.T) {
+	registry := ctxlayout.NewNoteRegistry()
+	lines := []string{"Kantor — Fokus Q3.", "reference docs (1): roadmap.md (indexed)"}
+	first := registry.ProjectDelta("c1", lines)
+	const want = "project: Kantor — Fokus Q3.\nproject: reference docs (1): roadmap.md (indexed)"
+	if first != want {
+		t.Fatalf("first delta = %q, want %q", first, want)
+	}
+	if again := registry.ProjectDelta("c1", lines); again != "" {
+		t.Fatalf("unchanged delta = %q, want empty", again)
+	}
+	if other := registry.ProjectDelta("c2", lines); other != want {
+		t.Fatalf("other conversation delta = %q, want %q", other, want)
+	}
+}
