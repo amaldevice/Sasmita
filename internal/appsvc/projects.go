@@ -89,6 +89,74 @@ func (s *Service) GetProjectDocument(ctx context.Context, id string) (repositori
 	return s.store.GetProjectDocument(ctx, id)
 }
 
+// projectDocSearchAdapter bridges the repository index to the tool seam: the
+// hit shapes differ, so *repositories.Store cannot satisfy the interface
+// directly and no tool talks to SQL.
+type projectDocSearchAdapter struct {
+	store *repositories.Store
+}
+
+func (a projectDocSearchAdapter) SearchProjectDocs(ctx context.Context, projectID, query, pathPrefix string, limit int) ([]tools.ProjectDocHit, error) {
+	hits, err := a.store.SearchProjectDocs(ctx, projectID, query, pathPrefix, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tools.ProjectDocHit, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, tools.ProjectDocHit{
+			RelPath: h.RelPath, Format: h.Format, Title: h.Title,
+			PartIndex: h.PartIndex, Anchor: h.Anchor, IndexedAt: h.IndexedAt,
+			Snippet: h.Snippet, Score: h.Score,
+		})
+	}
+	return out, nil
+}
+
+// projectNoteLines builds the project brief for the context-note tail:
+// instructions plus the reference-document list, both bounded so the note
+// stays metadata-light. Empty outside a project.
+func (s *Service) projectNoteLines(ctx context.Context, projectID string) []string {
+	if strings.TrimSpace(projectID) == "" {
+		return nil
+	}
+	project, err := s.store.GetProject(ctx, projectID)
+	if err != nil {
+		return nil
+	}
+	var lines []string
+	brief := project.Name
+	if instructions := strings.TrimSpace(project.Instructions); instructions != "" {
+		brief += " — " + truncateNote(instructions, 300)
+	}
+	lines = append(lines, brief)
+	docs, err := s.store.ListProjectDocuments(ctx, projectID)
+	if err != nil || len(docs) == 0 {
+		return lines
+	}
+	titles := make([]string, 0, len(docs))
+	for _, d := range docs {
+		name := strings.TrimSpace(d.RelPath)
+		if name == "" {
+			name = d.Title
+		}
+		titles = append(titles, name+" ("+d.Status+")")
+	}
+	const maxListedDocs = 10
+	summary := strings.Join(titles[:min(len(titles), maxListedDocs)], ", ")
+	if len(titles) > maxListedDocs {
+		summary += fmt.Sprintf(", +%d more", len(titles)-maxListedDocs)
+	}
+	lines = append(lines, fmt.Sprintf("reference docs (%d): %s", len(docs), summary))
+	return lines
+}
+
+func truncateNote(s string, max int) string {
+	if runes := []rune(s); len(runes) > max {
+		return string(runes[:max]) + "…"
+	}
+	return s
+}
+
 // ProjectConversationCount feeds the workspace cards (#178).
 func (s *Service) ProjectConversationCount(ctx context.Context, projectID string) (int, error) {
 	return s.store.CountProjectConversations(ctx, projectID)

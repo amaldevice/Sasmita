@@ -35,10 +35,13 @@ type documentResult struct {
 	Anchors []string `json:"anchors,omitempty"`
 	Text    string   `json:"text,omitempty"`
 	Message string   `json:"message,omitempty"`
-	Part    int      `json:"part,omitempty"`
-	Parts   int      `json:"parts,omitempty"`
-	HasMore bool     `json:"has_more"`
-	Source  string   `json:"source,omitempty"`
+	// Provenance marks the payload as file data so the context builder wraps
+	// it in the untrusted-data boundary in active context (TAD §20).
+	Provenance string `json:"provenance,omitempty"`
+	Part       int    `json:"part,omitempty"`
+	Parts      int    `json:"parts,omitempty"`
+	HasMore    bool   `json:"has_more"`
+	Source     string `json:"source,omitempty"`
 }
 
 // documentPart is one page (PDF), slide (PPTX) or bounded chunk (DOCX/MD/TXT)
@@ -147,6 +150,9 @@ func (d documentTool) Execute(ctx context.Context, args json.RawMessage) (string
 }
 
 func marshalDocumentResult(result documentResult) (string, error) {
+	if result.Provenance == "" {
+		result.Provenance = UntrustedDocumentDataProvenance
+	}
 	encoded, err := model.MarshalDeterministic(result)
 	if err != nil {
 		return "", err

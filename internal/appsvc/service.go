@@ -247,6 +247,7 @@ func New(store *repositories.Store, cfg Config) *Service {
 				AttachedFiles: cfg.AttachedFiles, OutputCap: cfg.ToolOutputCap,
 				Search: store, NewID: cfg.NewID, Artifacts: cfg.Artifacts,
 				WebSearch: cfg.WebSearch, WebSearchUsage: cfg.WebSearchUsage,
+				ProjectDocs: projectDocSearchAdapter{store: store},
 			})
 			// Tier 1 GenUI reuses #22's registry and tool engine. The host store
 			// keeps validated specs out of the prompt and out of tool results.
