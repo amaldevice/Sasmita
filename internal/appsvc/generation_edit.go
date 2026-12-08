@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"regexp"
 	"strings"
 
 	"github.com/amaldevice/sasmita/internal/artifacts"
@@ -180,7 +181,22 @@ func (s *Service) persistEditedSection(
 	fresh.UsedTokens += usedDelta
 	fresh.ContinuitySummary = continuitySummary(fresh)
 	fresh.UpdatedAt = s.cfg.Now()
-	return s.store.UpdateGenerationTask(ctx, fresh)
+	if err := s.store.UpdateGenerationTask(ctx, fresh); err != nil {
+		return err
+	}
+	return nil
+}
+
+// recordEditUsage files provider-reported edit tokens into usage_records so a
+// Regenerate/Continue stays visible in Diagnostics like drafting does
+// (spec #175 pt.2, R-10). Edits run outside a generation run, so they are
+// attributed to the task's last run; without one there is nothing to attach
+// the row to and the tokens already landed in UsedTokens above.
+func (s *Service) recordEditUsage(ctx context.Context, task *domain.GenerationTask, editUsage *model.Usage) {
+	if editUsage == nil || task.CurrentRunID == "" {
+		return
+	}
+	s.persistUsage(ctx, &domain.Run{ID: task.CurrentRunID}, editUsage, 0, 0)
 }
 
 // ApproveSection records the writer's approval of the current version. It
@@ -228,6 +244,7 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 	if err := s.persistEditedSection(ctx, task.ID, section, usedDelta); err != nil {
 		return nil, err
 	}
+	s.recordEditUsage(ctx, task, editUsage)
 	return section, nil
 }
 
@@ -312,6 +329,7 @@ func (s *Service) ContinueSection(
 	if err := s.persistEditedSection(ctx, task.ID, section, usedDelta); err != nil {
 		return nil, err
 	}
+	s.recordEditUsage(ctx, task, editUsage)
 	return section, nil
 }
 
@@ -398,6 +416,7 @@ func exportMarkerID(ids []string) string {
 	}
 	return ""
 }
+
 // renderReport is a plain, escaped HTML document. Each section body is split
 // on blank lines so every paragraph becomes its own block; a body without
 // blank lines still renders as a single block. It records each section's
@@ -416,15 +435,171 @@ func renderReport(task *domain.GenerationTask, exportNumber int) string {
 		}
 		fmt.Fprintf(&out, "<section data-version=\"%d\"><h2>%d. %s</h2>",
 			section.Version, section.Position, html.EscapeString(section.Title))
-		for _, paragraph := range splitParagraphs(section.Content) {
-			out.WriteString("<p>")
-			out.WriteString(html.EscapeString(paragraph))
-			out.WriteString("</p>")
-		}
+		out.WriteString(renderMarkdown(section.Content))
 		out.WriteString("</section>")
 	}
 	out.WriteString("</body></html>")
 	return out.String()
+}
+
+// renderMarkdown converts a model-written section body to safe HTML. Only a
+// small block subset is supported (headings, lists, fenced code, paragraphs)
+// with inline code/emphasis/links; everything unrecognized stays an escaped
+// paragraph, so we render structure without ever injecting raw HTML (R-13).
+func renderMarkdown(content string) string {
+	var out strings.Builder
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	flushList := func(kind string) {
+		if kind != "" {
+			out.WriteString("</" + kind + ">")
+		}
+	}
+	listKind := ""
+	inFence := false
+	var fence strings.Builder
+	para := func(text string) {
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			out.WriteString("<p>")
+			out.WriteString(renderInline(trimmed))
+			out.WriteString("</p>")
+		}
+	}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			if inFence {
+				out.WriteString("<pre><code>")
+				out.WriteString(html.EscapeString(fence.String()))
+				out.WriteString("</code></pre>")
+				fence.Reset()
+				inFence = false
+			} else {
+				inFence = true
+			}
+			continue
+		}
+		if inFence {
+			fence.WriteString(line)
+			fence.WriteString("\n")
+			continue
+		}
+		if trimmed == "" {
+			flushList(listKind)
+			listKind = ""
+			continue
+		}
+		if level, text, ok := parseHeading(trimmed); ok {
+			flushList(listKind)
+			listKind = ""
+			fmt.Fprintf(&out, "<h%d>", level)
+			out.WriteString(renderInline(text))
+			fmt.Fprintf(&out, "</h%d>", level)
+			continue
+		}
+		if text, ok := parseListItem(trimmed, "-*+"); ok {
+			if listKind != "ul" {
+				flushList(listKind)
+				out.WriteString("<ul>")
+				listKind = "ul"
+			}
+			out.WriteString("<li>")
+			out.WriteString(renderInline(text))
+			out.WriteString("</li>")
+			continue
+		}
+		if text, ok := parseListItem(trimmed, "123456789"); ok {
+			if listKind != "ol" {
+				flushList(listKind)
+				out.WriteString("<ol>")
+				listKind = "ol"
+			}
+			out.WriteString("<li>")
+			out.WriteString(renderInline(text))
+			out.WriteString("</li>")
+			continue
+		}
+		flushList(listKind)
+		listKind = ""
+		para(line)
+	}
+	flushList(listKind)
+	if inFence {
+		out.WriteString("<pre><code>")
+		out.WriteString(html.EscapeString(fence.String()))
+		out.WriteString("</code></pre>")
+	}
+	return out.String()
+}
+
+// parseHeading accepts "# " through "###### " prefixes.
+func parseHeading(line string) (int, string, bool) {
+	level := 0
+	for level < len(line) && line[level] == '#' && level < 6 {
+		level++
+	}
+	if level == 0 || level >= len(line) || line[level] != ' ' {
+		return 0, "", false
+	}
+	if text := strings.TrimSpace(line[level+1:]); text != "" {
+		return level, text, true
+	}
+	return 0, "", false
+}
+
+// parseListItem accepts unordered markers ("-*+") or an ordered "N. " prefix,
+// controlled by which marker set is passed: digit-led lines only match when
+// the caller passes the ordered set.
+func parseListItem(line, markers string) (string, bool) {
+	if line == "" {
+		return "", false
+	}
+	ordered := strings.ContainsAny(markers, "0123456789")
+	if !ordered {
+		if strings.ContainsRune(markers, rune(line[0])) {
+			if len(line) > 1 && line[1] == ' ' {
+				if text := strings.TrimSpace(line[2:]); text != "" {
+					return text, true
+				}
+			}
+		}
+		return "", false
+	}
+	i := 0
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	if i > 0 && i+1 < len(line) && line[i] == '.' && line[i+1] == ' ' {
+		if text := strings.TrimSpace(line[i+2:]); text != "" {
+			return text, true
+		}
+	}
+	return "", false
+}
+
+var (
+	inlineCodePattern  = regexp.MustCompile("`([^`\\n]+)`")
+	inlineBoldPattern  = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	inlineItalicPatter = regexp.MustCompile(`\*([^*]+)\*`)
+	inlineLinkPattern  = regexp.MustCompile(`\[([^\]]+)\]\(([^()\s]*(?:\([^()]*\)[^()\s]*)*)\)`)
+)
+
+// renderInline escapes raw HTML first, then applies inline code, emphasis and
+// http(s) links. Links with any other scheme render as plain text.
+func renderInline(text string) string {
+	escaped := html.EscapeString(text)
+	escaped = inlineCodePattern.ReplaceAllString(escaped, "<code>$1</code>")
+	escaped = inlineBoldPattern.ReplaceAllString(escaped, "<strong>$1</strong>")
+	escaped = inlineItalicPatter.ReplaceAllString(escaped, "<em>$1</em>")
+	return inlineLinkPattern.ReplaceAllStringFunc(escaped, func(match string) string {
+		parts := inlineLinkPattern.FindStringSubmatch(match)
+		if len(parts) != 3 {
+			return match
+		}
+		if !strings.HasPrefix(parts[2], "http://") && !strings.HasPrefix(parts[2], "https://") {
+			return parts[1]
+		}
+		return `<a href="` + parts[2] + `">` + parts[1] + `</a>`
+	})
 }
 
 // splitParagraphs cuts a section body on blank lines. A body without blank

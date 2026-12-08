@@ -58,7 +58,25 @@ func (s *Service) ListArtifacts(ctx context.Context) ([]artifacts.Artifact, erro
 	if err != nil {
 		return nil, err
 	}
-	return svc.List(ctx)
+	items, err := svc.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Report section bodies are internals, not library items: drop the
+	// version artifacts owned by generation_sections. Export artifacts stay
+	// listed (they live in the task row, never in sections). A filter-query
+	// failure degrades to the old unfiltered list (R-13).
+	hidden, err := s.store.GenerationSectionArtifactIDs(ctx)
+	if err != nil || len(hidden) == 0 {
+		return items, nil
+	}
+	out := items[:0]
+	for _, a := range items {
+		if !hidden[a.ID] {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) OpenArtifact(ctx context.Context, id string) (*artifacts.Artifact, error) {
