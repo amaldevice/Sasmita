@@ -41,9 +41,51 @@ type StreamRequest struct {
 	PromptCacheKey string
 	ConversationID string
 	RunID          string
+	// WorkDir scopes external agent execution to an existing directory. Empty
+	// means the adapter falls back to an isolated temporary scratch directory
+	// (never the process working directory or an attached file path).
+	WorkDir string
 	// Media resolves image parts of canonical history to stored bytes. It is
 	// carried with the request so adapters stay the only wire encoder.
 	Media MediaSource
+	// ApprovalBroker bridges synchronous external-agent permission requests
+	// (Omniflow-ACP session/request_permission over acp-stdio) to Sasmita's
+	// approval coordinator. It is provider-neutral: the adapter maps the
+	// verdict to its wire decision. Nil denies every request (fail closed).
+	ApprovalBroker ApprovalBroker
+}
+
+// ToolApprovalRequest is one external-agent tool step asking for permission.
+// ToolID carries the "acp:" prefix (e.g. "acp:shell") so policy and the
+// approval card route it without consulting Sasmita's built-in tool registry.
+type ToolApprovalRequest struct {
+	CallID    string
+	ToolID    string
+	Arguments json.RawMessage
+}
+
+// ApprovalVerdict is the broker's neutral answer to a permission request.
+// Only an explicit allow proceeds, and only once; anything else denies.
+type ApprovalVerdict struct {
+	Allowed bool
+	Reason  string
+}
+
+// ApprovalAllowOnce grants the single tool call on the card. ApprovalDeny
+// refuses it. There is no always/grant verdict: ACP tools never receive a
+// Project grant in v1.
+func ApprovalAllowOnce() ApprovalVerdict { return ApprovalVerdict{Allowed: true} }
+func ApprovalDeny(reason string) ApprovalVerdict {
+	return ApprovalVerdict{Reason: reason}
+}
+
+// ApprovalBroker answers synchronous external-agent permission requests. The
+// implementation captures Sasmita's run context at construction and passes
+// that run context (never the transport's context.Background()) to the
+// approval coordinator, so cancelling a run unblocks the transport readLoop
+// instead of deadlocking it.
+type ApprovalBroker interface {
+	RequestApproval(ctx context.Context, req ToolApprovalRequest) ApprovalVerdict
 }
 
 type StreamEventKind uint8
@@ -56,6 +98,10 @@ const (
 	// EventReasoningDelta is a thinking/reasoning chunk that is display-only.
 	// It is never part of the final answer and never replayed as text.
 	EventReasoningDelta
+	// EventToolObserved is an external-agent (ACP) tool step the user must see
+	// on the timeline. The agent loop surfaces it as an executed signal
+	// without running Sasmita's built-in tool dispatcher.
+	EventToolObserved
 )
 
 // StreamEvent is a normalized provider event. Errors are returned from Stream.

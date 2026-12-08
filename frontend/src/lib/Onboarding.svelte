@@ -70,6 +70,9 @@
         apiKey,
         auth: '',
         headers: {},
+        acpAdapter: '',
+        acpCommand: '',
+        acpModel: '',
       });
       result = await connections.testConnection(profile.id);
     } catch (cause) {

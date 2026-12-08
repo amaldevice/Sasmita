@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/amaldevice/sasmita/internal/model"
+	"github.com/amaldevice/sasmita/internal/model/adapters/acp"
 	"github.com/amaldevice/sasmita/internal/model/adapters/anthropic"
 	"github.com/amaldevice/sasmita/internal/model/adapters/openai"
 )
@@ -23,6 +24,12 @@ type Config struct {
 	Auth string
 	// Headers are extra, non-secret request headers.
 	Headers map[string]string
+	// ACPAdapter names a registered Omniflow-ACP adapter; ACPCommand is an
+	// explicit executable (binary plus optional args) wrapped as a generic
+	// acp-stdio adapter. ACPModel is the optional profile model.
+	ACPAdapter string
+	ACPCommand string
+	ACPModel   string
 }
 
 // New builds the adapter for a profile kind.
@@ -32,7 +39,13 @@ func New(cfg Config) (model.ModelProvider, error) {
 		return openai.Adapter{BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, ProviderID: cfg.ProviderID, Auth: cfg.Auth, Headers: cfg.Headers}, nil
 	case model.ProviderAnthropicCompatible:
 		return anthropic.Adapter{BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, ProviderID: cfg.ProviderID, Auth: cfg.Auth, Headers: cfg.Headers}, nil
+	case model.ProviderACP:
+		return newACP(cfg)
 	default:
 		return nil, ErrUnknownProvider
 	}
+}
+
+func newACP(cfg Config) (model.ModelProvider, error) {
+	return acp.New(cfg.ACPAdapter, cfg.ACPCommand, cfg.ACPModel)
 }

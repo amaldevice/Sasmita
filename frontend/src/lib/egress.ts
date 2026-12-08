@@ -13,8 +13,9 @@ export function isLoopbackBaseURL(baseUrl: string): boolean {
   }
 }
 
-/** The provider named beside media for a remote profile; '' for a local one. */
+/** The provider named beside media for a remote profile; '' for a local one.
+ *  ACP profiles are always local (subscription agent, no base URL). */
 export function egressProviderLabel(profile: ProviderProfile | undefined): string {
-  if (!profile || isLoopbackBaseURL(profile.baseUrl)) return '';
+  if (!profile || profile.kind === 'acp' || isLoopbackBaseURL(profile.baseUrl)) return '';
   return profile.displayName.trim() || profile.kind;
 }

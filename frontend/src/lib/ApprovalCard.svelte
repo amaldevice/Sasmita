@@ -44,7 +44,7 @@
     <button class="primary" data-testid="approve-once" onclick={() => onresolve('allow_once')}>
       {i18n.t('allowOnce')}
     </button>
-    {#if approval.toolId !== 'websearch' || approval.projectId}
+    {#if (approval.toolId !== 'websearch' || approval.projectId) && !approval.toolId.startsWith('acp:')}
       <button class="secondary" data-testid="approve-always" onclick={() => onresolve('always')}>
         {i18n.t('allowAlways')}
       </button>

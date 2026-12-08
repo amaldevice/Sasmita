@@ -43,7 +43,7 @@ Fields:
 | Field | Meaning |
 |---|---|
 | `name` | Display name; defaults to the provider ID. |
-| `kind` | `openai-compatible` (default) or `anthropic-compatible`. |
+| `kind` | `openai-compatible` (default), `anthropic-compatible`, or `acp` (external agent; uses `acpAdapter`/`acpCommand`/`acpModel` instead of `baseUrl`). |
 | `baseUrl` | Endpoint root. A URL that already contains a version segment (`/v1`, `/v4`, `/v1beta/openai`) is used as is; a bare host or prefix gets `/v1`. So `https://api.openai.com`, `https://openrouter.ai/api/v1`, `https://generativelanguage.googleapis.com/v1beta/openai` and `https://api.z.ai/api/paas/v4` all resolve to their `/chat/completions` and `/models` routes. |
 | `secretRef` | Credential-store account name (Keychain on macOS). Only this reference is stored in SQLite. |
 | `apiKeyEnv` | Optional environment variable whose value is copied into the OS credential store at startup. Useful when launching from a terminal. |
@@ -82,10 +82,22 @@ A local server (Ollama, llama.cpp, LM Studio) needs no key. Leave the key empty 
     "ollama": {
       "baseUrl": "http://localhost:11434/v1",
       "models": [{ "id": "qwen3:8b" }]
+    },
+    "codex": {
+      "kind": "acp",
+      "acpAdapter": "codex-acp",
+      "acpModel": "gpt-5"
+    },
+    "opencode-custom": {
+      "kind": "acp",
+      "acpCommand": "my-agent --acp",
+      "acpModel": "my-model"
     }
   }
 }
 ```
+
+An `acp` profile names an external agent instead of an HTTP endpoint: `acpAdapter` picks a registered Omniflow-ACP adapter (for example `codex-acp`, an `acp-stdio` transport with interactive approvals, images, and usage) or `acpCommand` wraps a custom executable as a generic `acp-stdio` adapter; `acpModel` is the optional default model. `baseUrl` must be empty and no API key is stored — the CLI keeps its own local login/subscription and executes its own tools under the user's explicit per-call approval (Allow once / Deny). `cli`-transport adapters (for example `codex`, `claude`, `opencode`) run headless: no approval interception, no images, no usage. See [Using Sasmita](using-sasmita.md) for the v1 constraints.
 
 Azure works through its v1 API path (`/openai/v1`); the older deployment paths with an `api-version` query are not supported.
 

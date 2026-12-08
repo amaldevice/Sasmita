@@ -110,6 +110,21 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 		return Decision{Outcome: outcome, Reason: reason, Action: action, Resource: resource, Impact: impact}
 	}
 
+	// External ACP agents are untrusted executors: their tools never run through
+	// Sasmita's built-in registry, so they are evaluated before the Mode tool
+	// set — a custom user Mode with an explicit tool set must not blanket-deny
+	// them against Sasmita's built-in tool ID list. Only the "acp" capability
+	// profile passes (else deny); the outcome is always Approval, and a
+	// project-local "always allow" grant never auto-allows them in v1.
+	if req.Source == "acp" {
+		if strings.TrimSpace(string(req.PermissionProfile)) != "acp" {
+			return decisionWith(Deny, "acp tool has an unrecognized capability profile", "Menjalankan tool ACP", req.ToolID,
+				"Ditolak: profil kemampuan tool ACP tidak dikenal.")
+		}
+		return decisionWith(Approval, "external agent tool requires per-call approval", "Menjalankan tool ACP", req.ToolID,
+			"Tool dijalankan oleh agen eksternal di workspace lokal; berikan persetujuan hanya jika itu yang diinginkan.")
+	}
+
 	// A user Mode names its tools explicitly. Deny anything outside that set
 	// before the normal matrix, so even a tool the matrix would allow cannot
 	// run. An empty explicit set therefore denies every call (fail closed).

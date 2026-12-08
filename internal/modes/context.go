@@ -57,10 +57,15 @@ type MediaAcceptance func(kind string) bool
 // thinking/signature blocks are not valid on an OpenAI-compatible wire request;
 // they are never rewritten into text (which would leak reasoning). Neutral
 // tool_use/tool_result blocks are replayable by both adapters and stay in the
-// derived active context.
+// derived active context. An ACP agent receives a plain-text transcript, so
+// every stored wire payload is foreign: all Raw blocks are dropped while text
+// and accepted media parts stay intact.
 func isForeignBlock(raw json.RawMessage, target domain.ProviderKind) bool {
 	if target == "" {
 		return false
+	}
+	if target == domain.ProviderACP {
+		return true
 	}
 	var probe struct {
 		Type      string `json:"type"`

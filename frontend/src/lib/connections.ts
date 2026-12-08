@@ -1,6 +1,6 @@
 import { bind } from 'mygo-runtime';
 
-export type ProviderKind = 'openai-compatible' | 'anthropic-compatible';
+export type ProviderKind = 'openai-compatible' | 'anthropic-compatible' | 'acp';
 /** Header that carries the key; '' is the kind's default (mirrors domain.AuthScheme). */
 export type AuthScheme = '' | 'bearer' | 'x-api-key' | 'api-key';
 export type CapabilityState = 'unknown' | 'supported' | 'unsupported';
@@ -13,6 +13,9 @@ export interface ProviderProfile {
   auth: AuthScheme;
   /** Extra, non-secret request headers. Go refuses credential headers. */
   headers: Record<string, string> | null;
+  acpAdapter: string;
+  acpCommand: string;
+  acpModel: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -60,6 +63,46 @@ export interface AddProfileInput {
   apiKey: string;
   auth: AuthScheme;
   headers: Record<string, string>;
+  acpAdapter: string;
+  acpCommand: string;
+  acpModel: string;
+}
+
+/** Known Omniflow-ACP adapters (v0.2.0) with their transport for the Settings UI. */
+export interface ACPSuggestion {
+  name: string;
+  transport: 'cli' | 'acp-stdio';
+}
+
+export const KNOWN_ACP_ADAPTERS: ACPSuggestion[] = [
+  { name: 'agy-acp', transport: 'acp-stdio' },
+  { name: 'cline', transport: 'acp-stdio' },
+  { name: 'codex-acp', transport: 'acp-stdio' },
+  { name: 'commandcode-acp', transport: 'acp-stdio' },
+  { name: 'cursor', transport: 'acp-stdio' },
+  { name: 'dsh-acp', transport: 'acp-stdio' },
+  { name: 'gemini', transport: 'acp-stdio' },
+  { name: 'goose', transport: 'acp-stdio' },
+  { name: 'grok-acp', transport: 'acp-stdio' },
+  { name: 'kimi', transport: 'acp-stdio' },
+  { name: 'opencode-acp', transport: 'acp-stdio' },
+  { name: 'qwen', transport: 'acp-stdio' },
+  { name: 'agy', transport: 'cli' },
+  { name: 'claude', transport: 'cli' },
+  { name: 'codex', transport: 'cli' },
+  { name: 'commandcode', transport: 'cli' },
+  { name: 'dsh', transport: 'cli' },
+  { name: 'grok', transport: 'cli' },
+  { name: 'omp', transport: 'cli' },
+  { name: 'opencode', transport: 'cli' },
+  { name: 'pi', transport: 'cli' },
+];
+
+export function acpTransportOf(name: string): 'cli' | 'acp-stdio' | 'unknown' {
+  const key = name.trim().toLowerCase();
+  if (!key) return 'unknown';
+  const found = KNOWN_ACP_ADAPTERS.find((item) => item.name === key);
+  return found ? found.transport : 'unknown';
 }
 
 /**
@@ -138,6 +181,9 @@ function baseline(): StoredState {
     baseUrl,
     auth: '',
     headers: null,
+    acpAdapter: '',
+    acpCommand: '',
+    acpModel: '',
     createdAt: now,
     updatedAt: now,
   });
@@ -211,15 +257,21 @@ export class FakeConnectionIPC implements ConnectionIPC {
       baseUrl: input.baseUrl,
       auth: input.auth,
       headers: Object.keys(input.headers).length ? input.headers : null,
+      acpAdapter: input.acpAdapter ?? '',
+      acpCommand: input.acpCommand ?? '',
+      acpModel: input.acpModel ?? '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
     this.state.profiles = [...this.state.profiles, profile];
     // A saved provider lists at least one model, so the chat shell's model
-    // switcher is usable immediately after onboarding (#139).
+    // switcher is usable immediately after onboarding (#139). ACP profiles fall
+    // back to the configured model or a safe "default" sentinel, never gpt-test.
+    const fallbackModel =
+      input.kind === 'acp' ? input.acpModel.trim() || 'default' : 'model-default';
     this.state.models[profile.id] = [
       {
-        id: 'model-default',
+        id: fallbackModel,
         capabilities: {
           tools: 'unknown', vision: 'unknown', audioInput: 'unknown',
           videoInput: 'unknown', contextWindow: null,

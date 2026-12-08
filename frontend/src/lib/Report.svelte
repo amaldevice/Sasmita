@@ -107,6 +107,9 @@
   // another section's in-progress selection.
   let rewriteOld = $state<Record<string, string>>({});
   let rewriteNew = $state<Record<string, string>>({});
+
+  const selectedProfile = $derived(profiles.find((p) => p.id === providerId));
+  const reportUnsupported = $derived(selectedProfile?.kind === 'acp');
   let continueNote = $state<Record<string, string>>({});
 
   let title = $state('');
@@ -299,9 +302,12 @@
         <span>{i18n.t('reportBudget')}</span>
         <input data-testid="report-budget-input" type="number" min="1" bind:value={budget} aria-label={i18n.t('reportBudget')} />
       </label>
-      <button type="submit" class="primary" data-testid="report-create" disabled={creating}>
+      <button type="submit" class="primary" data-testid="report-create" disabled={creating || reportUnsupported}>
         {i18n.t('reportCreate')}
       </button>
+      {#if reportUnsupported}
+        <p class="hint" data-testid="report-acp-warning" role="status">{i18n.t('reportUnsupportedProvider')}</p>
+      {/if}
     </form>
   {:else}
     <div class="report-head">

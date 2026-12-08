@@ -13,6 +13,7 @@ npm packages installed by `npm ci`.
 | `github.com/xuri/excelize/v2` | v2.11.1 | BSD-3-Clause (pure Go; XLSX sheets for `query_table`) |
 | `gopkg.in/yaml.v3` | v3.0.1 | MIT (pure Go; `SKILL.md` frontmatter) |
 | `golang.org/x/image` | v0.46.0 | BSD-3-Clause (Go Authors, pure Go; WebP decode, image scaling) |
+| `github.com/Omniflow-id/Omniflow-ACP` | v0.2.0 | MIT (ACP agent adapters; no transitive Go dependencies) |
 | `github.com/egoist/mygo` (CLI) | v0.10.0 | MIT |
 | `mygo-runtime` | ^0.10.0 | MIT |
 | `svelte` | ^5.40.0 | MIT |

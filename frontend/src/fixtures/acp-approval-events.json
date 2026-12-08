@@ -1,0 +1,81 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-11-26T11:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-11-26T11:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "tool.proposed",
+    "timestamp": "2026-11-26T11:00:01.000Z",
+    "payload": {
+      "version": 1,
+      "callId": "acp-1",
+      "name": "acp:shell",
+      "risk": "unknown",
+      "input": { "command": "ls" },
+      "egress": "local",
+      "executed": true,
+      "status": "executed"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "tool.approval_required",
+    "timestamp": "2026-11-26T11:00:01.100Z",
+    "payload": {
+      "version": 1,
+      "approvalId": "apr-acp-1",
+      "callId": "acp-1",
+      "toolId": "acp:shell",
+      "status": "awaiting_approval",
+      "action": "Menjalankan tool ACP",
+      "resource": "acp:shell",
+      "impact": "Tool dijalankan oleh agen eksternal di workspace lokal; berikan persetujuan hanya jika itu yang diinginkan.",
+      "message": "Menjalankan tool ACP — Tool dijalankan oleh agen eksternal.",
+      "arguments": "{\"command\":\"ls\"}",
+      "argsHash": "fixture-args-hash",
+      "policyHash": "fixture-policy-hash"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "tool.executed",
+    "timestamp": "2026-11-26T11:00:02.000Z",
+    "payload": {
+      "version": 1,
+      "callId": "acp-1",
+      "name": "acp:shell",
+      "risk": "unknown",
+      "egress": "local",
+      "executed": true,
+      "status": "executed"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 6,
+    "type": "model.text_delta",
+    "timestamp": "2026-11-26T11:00:02.500Z",
+    "payload": { "version": 1, "text": "Selesai." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 7,
+    "type": "run.completed",
+    "timestamp": "2026-11-26T11:00:03.000Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]
