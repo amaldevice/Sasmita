@@ -251,6 +251,23 @@ func TestSeam1ACPImagesWithoutMediaFailClosed(t *testing.T) {
 	}
 }
 
+// Seam 1: when no scratch directory can be created, Stream fails closed
+// instead of running the agent in an unknown directory.
+func TestSeam1ACPScratchFailureFailsClosed(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", blocker)
+	a := acpwrap.NewWithInner(&recordingCLIStub{}, "")
+	err := a.Stream(context.Background(), model.StreamRequest{
+		Messages: []model.Message{{Role: "user", Content: "hi"}},
+	}, func(model.StreamEvent) {})
+	if err == nil {
+		t.Fatal("expected an error when no scratch directory can be created")
+	}
+}
+
 // Seam 1: an acp run carrying media records no egress event (local
 // subscription agent, no base URL) in the stream or in storage.
 func TestSeam1ACPRunWithMediaOmitsEgress(t *testing.T) {

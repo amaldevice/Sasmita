@@ -76,7 +76,7 @@ func acpStreamFixture(t *testing.T, newAdapter appsvc.AdapterFactory) (*reposito
 	secrets := &memorySecrets{values: map[string]string{}}
 	providers := appsvc.NewProviderService(store, appsvc.ProviderServiceConfig{Secrets: secrets, Now: func() time.Time { return now }, NewAdapter: newAdapter})
 	svc := appsvc.New(store, appsvc.Config{
-		Provider: openai.Adapter{BaseURL: "http://unused.test", ProviderID: "default"},
+		Provider:     openai.Adapter{BaseURL: "http://unused.test", ProviderID: "default"},
 		DefaultModel: "m", NewID: newIDGenerator(),
 	})
 	svc.SetProviderResolver(providers.AdapterFor)
@@ -260,7 +260,32 @@ func TestSeam1ACPCancelSettlesCancelled(t *testing.T) {
 	}
 }
 
-// Seam 1: long-form Reports reject ACP profiles in v1.
+// Seam 1: approval-bound paths also reject ACP: seeding an ACP-backed task in
+// awaiting-outline status and approving it must fail, because ApproveOutline
+// funnels through the guarded beginGenerationRun.
+func TestSeam1ACPApproveOutlineRejected(t *testing.T) {
+	ctx := context.Background()
+	store, providers, svc, _ := acpStreamFixture(t, mockACPFactory(t))
+	profile, err := providers.AddProviderProfile(ctx, domain.AddProviderProfileRequest{
+		Kind: domain.ProviderACP, DisplayName: "ACP mock", ACPAdapter: "mock",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	task := &domain.GenerationTask{
+		ID: "gen-acp-1", Title: "R", Prompt: "write", ModelRef: "mock-fast",
+		ProviderID: profile.ID, ModeID: "chat", Status: domain.GenerationAwaitingOutline,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.CreateGenerationTaskTx(ctx, task, now); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.ApproveOutline(ctx, task.ID)
+	if err == nil || !strings.Contains(err.Error(), "unsupported_provider_for_reports") {
+		t.Fatalf("ApproveOutline err = %v, want unsupported_provider_for_reports", err)
+	}
+}
 func TestSeam1ACPReportsRejected(t *testing.T) {
 	ctx := context.Background()
 	_, providers, svc, _ := acpStreamFixture(t, mockACPFactory(t))

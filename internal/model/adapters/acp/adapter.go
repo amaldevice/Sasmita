@@ -138,7 +138,10 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 	if a.Inner == nil {
 		return ErrACPAdapterUnknown
 	}
-	workDir, cleanup := resolveWorkDir(req.WorkDir)
+	workDir, cleanup, err := resolveWorkDir(req.WorkDir)
+	if err != nil {
+		return err
+	}
 	defer cleanup()
 	systemPrompt, prompt := serializeTranscript(req.Messages)
 	caps := a.Inner.Capabilities()
@@ -274,19 +277,21 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 
 // resolveWorkDir returns an existing directory for ACP execution: req.WorkDir
 // when it is a valid directory, else an isolated empty temporary directory.
-// It never falls back to os.Getwd() or a file attachment path.
-func resolveWorkDir(reqWorkDir string) (string, func()) {
+// It never falls back to os.Getwd() or a file attachment path. When no
+// scratch directory can be created it fails closed with an error instead of
+// running the agent in an unknown directory.
+func resolveWorkDir(reqWorkDir string) (string, func(), error) {
 	noop := func() {}
 	if dir := strings.TrimSpace(reqWorkDir); dir != "" {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			return dir, noop
+			return dir, noop, nil
 		}
 	}
 	tmp, err := os.MkdirTemp("", "sasmita-acp-*")
 	if err != nil {
-		return "", noop
+		return "", noop, fmt.Errorf("acp scratch directory: %w", err)
 	}
-	return tmp, func() { _ = os.RemoveAll(tmp) }
+	return tmp, func() { _ = os.RemoveAll(tmp) }, nil
 }
 
 // serializeTranscript splits system messages into SystemPrompt and renders the
