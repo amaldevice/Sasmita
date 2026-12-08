@@ -53,12 +53,13 @@ func (h *GenerationHandle) Abort() {
 // StartGeneration creates a task with queued sections. The outline is supplied
 // by the caller (a planning step) or produced by one provider turn. No drafting
 // happens until ApproveOutline, so the user can correct the structure first.
+// An empty ConversationID creates a standalone Report with no chat and no
+// hidden/system conversation; ProjectID optionally links it to a Project.
 func (s *Service) StartGeneration(ctx context.Context, req domain.StartGenerationRequest) (*GenerationHandle, error) {
-	if strings.TrimSpace(req.ConversationID) == "" {
-		return nil, domain.ErrInvalidArgument
-	}
-	if _, err := s.store.GetConversation(ctx, req.ConversationID); err != nil {
-		return nil, err
+	if req.ConversationID != "" {
+		if _, err := s.store.GetConversation(ctx, req.ConversationID); err != nil {
+			return nil, err
+		}
 	}
 	provider, _, err := s.providerForRun(ctx, req.ProviderID)
 	if err != nil {
@@ -96,7 +97,7 @@ func (s *Service) StartGeneration(ctx context.Context, req domain.StartGeneratio
 		})
 	}
 	task := &domain.GenerationTask{
-		ID: taskID, ConversationID: req.ConversationID, Title: req.Title,
+		ID: taskID, ConversationID: req.ConversationID, ProjectID: req.ProjectID, Title: req.Title,
 		Prompt: req.Prompt, ModelRef: modelRef, ProviderID: req.ProviderID,
 		Status: domain.GenerationAwaitingOutline, Outline: outline, Sections: sections,
 		BudgetTokens: s.generationBudget(ctx, req.BudgetTokens, provider, modelRef),
@@ -255,6 +256,18 @@ func (s *Service) GetGenerationTask(ctx context.Context, taskID string) (*domain
 
 func (s *Service) ListGenerationTasks(ctx context.Context, conversationID string) ([]domain.GenerationTask, error) {
 	return s.store.ListGenerationTasks(ctx, conversationID)
+}
+
+// ListAllGenerationTasks returns every Report across conversations, standalone
+// rows included, newest first. It backs the standalone Report history list.
+func (s *Service) ListAllGenerationTasks(ctx context.Context) ([]domain.GenerationTask, error) {
+	return s.store.ListAllGenerationTasks(ctx)
+}
+
+// DeleteGenerationTask removes one Report and its sections. A linked
+// conversation is untouched: deleting a Report never deletes a chat.
+func (s *Service) DeleteGenerationTask(ctx context.Context, taskID string) error {
+	return s.store.DeleteGenerationTask(ctx, taskID)
 }
 
 // beginGenerationRun starts a drafting attempt from a state the caller has
@@ -523,6 +536,9 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		task.Sections[index] = *section
 		if usage != nil {
 			task.UsedTokens += usage.InputTokens + usage.OutputTokens
+			// Record provider-reported Report tokens in usage_records against
+			// this run, like chat turns do via persistUsage.
+			s.persistUsage(persistCtx, run, usage, 0, 0)
 		} else {
 			task.UsedTokens += modes.EstimateSwitch([]domain.Message{{
 				Role: domain.RoleAssistant, Content: domain.TextContent(section.Content),

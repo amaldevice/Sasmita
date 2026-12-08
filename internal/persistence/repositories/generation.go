@@ -17,7 +17,7 @@ import (
 
 const generationTaskColumns = `id, conversation_id, title, prompt, model_ref, provider_id, status, outline_json,
 	outline_approved, budget_tokens, used_tokens, continuity_summary, references_json,
-	artifact_ids_json, current_run_id, created_at, updated_at`
+	artifact_ids_json, current_run_id, project_id, created_at, updated_at`
 
 const generationSectionColumns = `id, task_id, outline_id, position, title, requirements,
 	state, content, artifact_id, version, created_at, updated_at`
@@ -58,11 +58,12 @@ func (s *Store) CreateGenerationTaskTx(ctx context.Context, task *domain.Generat
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO generation_tasks(`+generationTaskColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		task.ID, task.ConversationID, task.Title, task.Prompt, task.ModelRef, task.ProviderID, string(task.Status),
+		`INSERT INTO generation_tasks(`+generationTaskColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		task.ID, nullableID(task.ConversationID), task.Title, task.Prompt, task.ModelRef, task.ProviderID, string(task.Status),
 		encodeOutline(task.Outline), genBoolInt(task.OutlineApproved),
 		task.BudgetTokens, task.UsedTokens, task.ContinuitySummary,
 		encodeStrings(task.References), encodeStrings(task.ArtifactIDs), task.CurrentRunID,
+		task.ProjectID,
 		stamp(task.CreatedAt), stamp(task.UpdatedAt),
 	); err != nil {
 		return err
@@ -72,10 +73,13 @@ func (s *Store) CreateGenerationTaskTx(ctx context.Context, task *domain.Generat
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE conversations SET updated_at = ? WHERE id = ?`, stamp(touchedAt), task.ConversationID,
-	); err != nil {
-		return err
+	// A standalone Report has no conversation to touch.
+	if task.ConversationID != "" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE conversations SET updated_at = ? WHERE id = ?`, stamp(touchedAt), task.ConversationID,
+		); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -116,12 +120,14 @@ func (s *Store) GetGenerationTask(ctx context.Context, id string) (*domain.Gener
 func scanGenerationTask(row *sql.Row) (*domain.GenerationTask, error) {
 	var task domain.GenerationTask
 	var status, outline, references, artifacts, created, updated string
+	var conversation sql.NullString
 	var approved int
-	if err := row.Scan(&task.ID, &task.ConversationID, &task.Title, &task.Prompt, &task.ModelRef, &task.ProviderID, &status,
+	if err := row.Scan(&task.ID, &conversation, &task.Title, &task.Prompt, &task.ModelRef, &task.ProviderID, &status,
 		&outline, &approved, &task.BudgetTokens, &task.UsedTokens, &task.ContinuitySummary,
-		&references, &artifacts, &task.CurrentRunID, &created, &updated); err != nil {
+		&references, &artifacts, &task.CurrentRunID, &task.ProjectID, &created, &updated); err != nil {
 		return nil, err
 	}
+	task.ConversationID = conversation.String
 	task.Status = domain.GenerationStatus(status)
 	task.OutlineApproved = approved != 0
 	task.Outline = decodeOutline(outline)
@@ -167,8 +173,11 @@ func scanGenerationSection(row genRowScanner) (*domain.ReportSection, error) {
 }
 
 func (s *Store) ListGenerationTasks(ctx context.Context, conversationID string) ([]domain.GenerationTask, error) {
+	// An empty conversationID lists standalone Reports (NULL conversation);
+	// a concrete ID never leaks them in.
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id FROM generation_tasks WHERE conversation_id = ? ORDER BY rowid ASC`, conversationID)
+		`SELECT id FROM generation_tasks WHERE conversation_id = ? OR (? = '' AND conversation_id IS NULL) ORDER BY rowid ASC`,
+		conversationID, conversationID)
 	if err != nil {
 		return nil, err
 	}
@@ -186,6 +195,35 @@ func (s *Store) ListGenerationTasks(ctx context.Context, conversationID string) 
 		return nil, err
 	}
 	rows.Close()
+	return s.generationTasksByIDs(ctx, ids)
+}
+
+// ListAllGenerationTasks returns every Report across conversations, standalone
+// rows included, newest first. It backs the standalone Report history list.
+func (s *Store) ListAllGenerationTasks(ctx context.Context) ([]domain.GenerationTask, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id FROM generation_tasks ORDER BY updated_at DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	return s.generationTasksByIDs(ctx, ids)
+}
+
+func (s *Store) generationTasksByIDs(ctx context.Context, ids []string) ([]domain.GenerationTask, error) {
 	out := make([]domain.GenerationTask, 0, len(ids))
 	for _, id := range ids {
 		task, err := s.GetGenerationTask(ctx, id)
@@ -195,6 +233,32 @@ func (s *Store) ListGenerationTasks(ctx context.Context, conversationID string) 
 		out = append(out, *task)
 	}
 	return out, nil
+}
+
+// DeleteGenerationTask removes one Report and its sections. The conversation
+// (when linked) is untouched: deleting a Report never deletes a chat.
+func (s *Store) DeleteGenerationTask(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM generation_sections WHERE task_id = ?`, id); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
+		`DELETE FROM generation_tasks WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if err != nil {
+			return err
+		}
+		return domain.ErrNotFound
+	}
+	return tx.Commit()
 }
 
 // FindGenerationTaskByRun is the recovery hook: startup marks an active run

@@ -31,7 +31,8 @@ type ReportSectionDTO struct {
 
 type GenerationTaskDTO struct {
 	ID                string             `json:"id"`
-	ConversationID    string             `json:"conversationId"`
+	ConversationID    string             `json:"conversationId,omitempty"`
+	ProjectID         string             `json:"projectId,omitempty"`
 	Title             string             `json:"title"`
 	ModelRef          string             `json:"modelRef"`
 	ProviderID        string             `json:"providerId,omitempty"`
@@ -48,7 +49,8 @@ type GenerationTaskDTO struct {
 }
 
 type StartGenerationRequestDTO struct {
-	ConversationID string           `json:"conversationId"`
+	ConversationID string           `json:"conversationId,omitempty"`
+	ProjectID      string           `json:"projectId,omitempty"`
 	Title          string           `json:"title"`
 	Prompt         string           `json:"prompt,omitempty"`
 	Outline        []OutlineItemDTO `json:"outline,omitempty"`
@@ -105,6 +107,8 @@ type GenerationCommands interface {
 	RewriteSelection(ctx context.Context, req RewriteSelectionRequestDTO) (ReportSectionDTO, error)
 	ContinueSection(ctx context.Context, req ContinueSectionRequestDTO) (ReportSectionDTO, error)
 	ExportReport(ctx context.Context, taskID string) (ReportExportDTO, error)
+	ListAllGenerationTasks(ctx context.Context) ([]GenerationTaskDTO, error)
+	DeleteGenerationTask(ctx context.Context, taskID string) error
 }
 
 var _ GenerationCommands = (*Service)(nil)
@@ -115,7 +119,7 @@ func (s *Service) StartGeneration(ctx context.Context, req StartGenerationReques
 		outline = append(outline, domain.OutlineItem{ID: item.ID, Title: item.Title, Requirements: item.Requirements})
 	}
 	handle, err := s.svc.StartGeneration(ctx, domain.StartGenerationRequest{
-		ConversationID: req.ConversationID, Title: req.Title, Prompt: req.Prompt,
+		ConversationID: req.ConversationID, ProjectID: req.ProjectID, Title: req.Title, Prompt: req.Prompt,
 		Outline: outline, BudgetTokens: req.BudgetTokens, ModelRef: req.ModelRef,
 		ModeID: req.ModeID, ProviderID: req.ProviderID,
 	})
@@ -167,6 +171,22 @@ func (s *Service) ListGenerationTasks(ctx context.Context, conversationID string
 		out = append(out, generationTaskDTO(task))
 	}
 	return out, nil
+}
+
+func (s *Service) ListAllGenerationTasks(ctx context.Context) ([]GenerationTaskDTO, error) {
+	tasks, err := s.svc.ListAllGenerationTasks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]GenerationTaskDTO, 0, len(tasks))
+	for _, task := range tasks {
+		out = append(out, generationTaskDTO(task))
+	}
+	return out, nil
+}
+
+func (s *Service) DeleteGenerationTask(ctx context.Context, taskID string) error {
+	return s.svc.DeleteGenerationTask(ctx, taskID)
 }
 
 func (s *Service) ApproveSection(ctx context.Context, taskID, sectionID string) (ReportSectionDTO, error) {
@@ -232,7 +252,7 @@ func generationTaskDTO(task domain.GenerationTask) GenerationTaskDTO {
 		sections = append(sections, reportSectionDTO(section))
 	}
 	return GenerationTaskDTO{
-		ID: task.ID, ConversationID: task.ConversationID, Title: task.Title,
+		ID: task.ID, ConversationID: task.ConversationID, ProjectID: task.ProjectID, Title: task.Title,
 		ModelRef: task.ModelRef, ProviderID: task.ProviderID, Status: string(task.Status),
 		Outline: outline, OutlineApproved: task.OutlineApproved, Sections: sections,
 		BudgetTokens: task.BudgetTokens, UsedTokens: task.UsedTokens,
