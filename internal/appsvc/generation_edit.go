@@ -66,12 +66,15 @@ func (s *Service) editableSection(
 func (s *Service) draftSectionText(
 	ctx context.Context, task *domain.GenerationTask, section *domain.ReportSection, directive string,
 ) (string, *model.Usage, error) {
-	provider, _, err := s.providerForRun(ctx, task.ProviderID)
+	provider, kind, err := s.providerForRun(ctx, task.ProviderID)
 	if err != nil {
 		return "", nil, err
 	}
 	if provider == nil {
 		return "", nil, ErrProviderUnavailable
+	}
+	if kind == domain.ProviderACP {
+		return "", nil, domain.ErrUnsupportedProviderForReports
 	}
 	history := generationHistory(task, section)
 	if text := strings.TrimSpace(directive); text != "" {

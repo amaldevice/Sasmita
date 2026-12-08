@@ -141,3 +141,8 @@ type StartGenerationRequest struct {
 
 // ErrOutlineRequired is returned when a report cannot be planned.
 var ErrOutlineRequired = errors.New("generation task needs an outline")
+
+// ErrUnsupportedProviderForReports rejects ACP profiles for long-form report
+// drafting in v1: stateless JSON pipelines cannot be driven by autonomous
+// agent loops. The localized copy lives in frontend i18n (reportUnsupportedProvider).
+var ErrUnsupportedProviderForReports = errors.New("unsupported_provider_for_reports")
