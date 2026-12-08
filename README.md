@@ -34,6 +34,46 @@ For Gatekeeper fallback, checksum verification, and source builds, see [Getting 
 
 The full first-run walkthrough is in [Getting started](docs/getting-started.md).
 
+## Providers
+
+Connect a provider in Settings with **Use an API**, or seed one from a config file. API keys go to the OS credential store (macOS Keychain) — never into the config file.
+
+There are three provider kinds:
+
+| Kind | Use it for | Config |
+|---|---|---|
+| `openai-compatible` (default) | OpenAI, OpenRouter, Gemini, Azure, Ollama, … | `baseUrl` + key |
+| `anthropic-compatible` | Anthropic-style endpoints (e.g. Moonshot/Kimi) | `baseUrl` + key |
+| `acp` | Local agent CLIs via Omniflow-ACP (e.g. Codex) — uses the CLI's own login, no API key | `acpAdapter` or `acpCommand` |
+
+Example `config.json`:
+
+```json
+{
+  "providers": {
+    "openrouter": {
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "apiKeyEnv": "OPENROUTER_API_KEY"
+    },
+    "ollama": {
+      "baseUrl": "http://localhost:11434/v1",
+      "models": [{ "id": "qwen3:8b" }]
+    },
+    "codex": {
+      "kind": "acp",
+      "acpAdapter": "codex-acp",
+      "acpModel": "gpt-5"
+    }
+  }
+}
+```
+
+Notes:
+
+- Local servers (Ollama, llama.cpp, LM Studio) need no key — leave the key empty.
+- Models listed in the config appear first in the composer; live provider models are appended automatically.
+- Full reference (every field, auth headers, credential-store how-to, environment variables): [Configuration](docs/configuration.md).
+
 ## Documentation
 
 | If you want to… | Read |
@@ -42,12 +82,19 @@ The full first-run walkthrough is in [Getting started](docs/getting-started.md).
 | Understand the chat surface, artifacts, approvals, and settings | [Using Sasmita](docs/using-sasmita.md) |
 | Add providers, model files, or environment variables | [Configuration](docs/configuration.md) |
 | See exactly what ships and what is verified | [FEATURE.md](FEATURE.md) |
-| See what TAD v0.3 still leaves open | [Development gaps](docs/development.md) |
 | Understand product intent and terminology | [PRODUCT.md](PRODUCT.md) and [GLOSSARY.md](GLOSSARY.md) |
-| Review design and locked decisions | [DESIGN.md](DESIGN.md), [TAD v0.3](SASMITA_TAD_v0.3.0.md), and [ADRs](docs/adr/) |
-| Follow repository conventions | [Agent conventions](docs/agents/) |
 
 The full documentation index is [docs/README.md](docs/README.md).
+
+## Contributing
+
+Want to contribute? Read these first:
+
+| If you want to… | Read |
+|---|---|
+| Follow repository conventions (issues, triage, domain docs) | [Agent conventions](docs/agents/) |
+| Review design and locked decisions | [DESIGN.md](DESIGN.md), [TAD v0.3](SASMITA_TAD_v0.3.0.md), and [ADRs](docs/adr/) |
+| See what is still open | [Development gaps](docs/development.md) |
 
 ## Privacy and data
 
@@ -55,10 +102,6 @@ The full documentation index is [docs/README.md](docs/README.md).
 - API keys live in the OS credential store — macOS Keychain, Windows Credential Manager, or Linux libsecret (`secret-tool`); only secret references are stored in SQLite.
 - Requests sent to a remote provider are marked in the interface. Risky tool calls require approval before execution.
 - Sandboxed artifacts run in an isolated frame with network access disabled by policy.
-
-## Scope
-
-Sasmita v1 covers core chat, the agent runtime, and visual answers on macOS. MCP, the Data Analyst Mode with spreadsheet and PDF parsing, long-form generation, Windows and Linux builds, auto-update, and Developer ID notarization are planned for later releases. App-home path resolution and the credential backends are platform-ready; packaged Windows/Linux builds, MyGo/WebView/tray checks and release gates stay open (issue #14). Packaged-app checks for WKWebView isolation and memory targets are recorded in [`docs/benchmarks/`](docs/benchmarks/).
 
 ## License
 
