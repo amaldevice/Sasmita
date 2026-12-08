@@ -158,13 +158,30 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		return err
 	}
 	defer func() { _ = a.Inner.CloseSession(context.WithoutCancel(ctx), session.ID) }()
-	// ApprovalHandler is nil in the streaming slice (#198 owns the broker):
-	// Omniflow-ACP denies permission requests by default (fail closed).
+	// The synchronous ApprovalHandler owns every permission decision (#198):
+	// it bridges to Sasmita's approval coordinator through the request's
+	// neutral broker. The closure captures the run context, not the handler
+	// context Omniflow-ACP invokes with (acp_stdio calls handlers with
+	// context.Background()), so cancelling the run unblocks Authorize and the
+	// transport readLoop instead of deadlocking. Nil broker stays nil: the
+	// transport denies permission requests by default (fail closed).
+	var handler omniflowacp.ApprovalHandler
+	if req.ApprovalBroker != nil {
+		broker, runCtx := req.ApprovalBroker, ctx
+		handler = func(_ context.Context, payload omniflowacp.ToolCallPayload) omniflowacp.ApprovalDecision {
+			return approvalDecisionOf(broker.RequestApproval(runCtx, model.ToolApprovalRequest{
+				CallID:    strings.TrimSpace(payload.ID),
+				ToolID:    acpToolID(payload.Name),
+				Arguments: payload.Arguments,
+			}))
+		}
+	}
 	ch, err := a.Inner.SendPrompt(ctx, session, omniflowacp.Request{
-		Prompt:       prompt,
-		SystemPrompt: systemPrompt,
-		WorkDir:      workDir,
-		Model:        effectiveModel(req.Model, a.ModelID),
+		Prompt:          prompt,
+		SystemPrompt:    systemPrompt,
+		WorkDir:         workDir,
+		Model:           effectiveModel(req.Model, a.ModelID),
+		ApprovalHandler: handler,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -224,8 +241,17 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 				}
 				return errors.New("acp session failed")
 			case omniflowacp.EventToolCall:
-				// Observed tool calls reach the timeline in #198 via
-				// EventToolObserved; until then they are drained, never run.
+				// Observed external-agent tool steps reach the timeline as
+				// EventToolObserved; the loop surfaces them without running
+				// Sasmita's built-in tool dispatcher.
+				if ev.ToolCall != nil {
+					args := append([]byte(nil), ev.ToolCall.Arguments...)
+					emit(model.StreamEvent{Kind: model.EventToolObserved, ToolCall: &model.ToolCall{
+						ID:    strings.TrimSpace(ev.ToolCall.ID),
+						Name:  acpToolID(ev.ToolCall.Name),
+						Input: args,
+					}})
+				}
 				continue
 			case omniflowacp.EventToolApprovalRequired:
 				// The synchronous ApprovalHandler owns the decision (#198);
@@ -303,6 +329,28 @@ func effectiveModel(requestModel, profileModel string) string {
 		return id
 	}
 	return ""
+}
+
+// acpToolID prefixes an external-agent tool name so policy and the approval
+// card route it without consulting Sasmita's built-in tool registry. Names
+// are trimmed; an empty name still carries the prefix so the "acp:" routing
+// marker is never lost.
+func acpToolID(name string) string {
+	name = strings.TrimSpace(name)
+	if strings.HasPrefix(name, "acp:") {
+		return name
+	}
+	return "acp:" + name
+}
+
+// approvalDecisionOf maps the broker's neutral verdict to the wire decision.
+// Only an explicit allow proceeds, and only once: ACP tools never receive an
+// always/grant decision in v1.
+func approvalDecisionOf(verdict model.ApprovalVerdict) omniflowacp.ApprovalDecision {
+	if verdict.Allowed {
+		return omniflowacp.ApprovalAllowOnce
+	}
+	return omniflowacp.ApprovalDeny
 }
 
 // Resolve returns the omniflow adapter for a profile: a generic stdio wrapper

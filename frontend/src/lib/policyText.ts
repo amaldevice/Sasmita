@@ -10,6 +10,7 @@ import type { Locale } from './i18n.svelte';
 const actions: Record<string, string> = {
   'Menjalankan tool': 'Running tool',
   'Menjalankan tool MCP': 'Running MCP tool',
+  'Menjalankan tool ACP': 'Running ACP tool',
   Menghitung: 'Calculating',
   Mencari: 'Searching',
   'Menampilkan visual': 'Showing a visual',
@@ -39,6 +40,10 @@ const impacts: Record<string, string> = {
     'Read-only through a local server; results are bounded and treated as data.',
   'Ditolak: profil kemampuan server tidak dikenal.':
     'Denied: the server capability profile is not recognized.',
+  'Ditolak: profil kemampuan tool ACP tidak dikenal.':
+    'Denied: the ACP tool capability profile is not recognized.',
+  'Tool dijalankan oleh agen eksternal di workspace lokal; berikan persetujuan hanya jika itu yang diinginkan.':
+    'The tool runs via an external agent in the local workspace; approve only if that is what you want.',
   'Hanya menghasilkan angka; tidak menyentuh berkas atau jaringan.':
     'Produces only a number; does not touch files or the network.',
   'Hanya membaca; hasil dibatasi jumlah dan ukurannya.':
