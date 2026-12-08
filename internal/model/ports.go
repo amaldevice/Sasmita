@@ -41,6 +41,10 @@ type StreamRequest struct {
 	PromptCacheKey string
 	ConversationID string
 	RunID          string
+	// WorkDir scopes external agent execution to an existing directory. Empty
+	// means the adapter falls back to an isolated temporary scratch directory
+	// (never the process working directory or an attached file path).
+	WorkDir string
 	// Media resolves image parts of canonical history to stored bytes. It is
 	// carried with the request so adapters stay the only wire encoder.
 	Media MediaSource

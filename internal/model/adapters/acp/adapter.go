@@ -7,6 +7,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -25,8 +26,11 @@ var (
 	ErrACPAdapterUnknown = errors.New("acp adapter is not registered")
 	ErrACPMissingBinary  = errors.New("acp binary missing")
 	ErrACPNotReady       = errors.New("acp adapter not ready")
-	ErrACPStreamPending  = errors.New("acp streaming lands in #197")
 )
+
+// syntheticModelIDs are placeholder IDs that must never reach a CLI --model
+// flag or session/set_model: only explicit profile/listed models are passed.
+var syntheticModelIDs = map[string]bool{"gpt-test": true, "default": true}
 
 // Adapter is the application-owned ModelProvider for kind "acp". It holds an
 // already-resolved omniflow acp.Adapter so tests inject doubles without
@@ -125,11 +129,180 @@ func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
 	return []model.ModelInfo{{ID: id}}, nil
 }
 
-// Stream is implemented in ticket #197 (ephemeral session, transcript mapping,
-// cancellation, usage). It fails closed until then so no path silently uses a
-// half-built adapter.
-func (a Adapter) Stream(_ context.Context, _ model.StreamRequest, _ func(model.StreamEvent)) error {
-	return ErrACPStreamPending
+// Stream runs one ephemeral ACP session for a single turn: InitSession
+// (without Ephemeral on v0.2.0) paired with a deferred CloseSession, so every
+// call is isolated and crash recovery replays from canonical history. The
+// transcript carries Mode instructions via SystemPrompt; cli transports lack a
+// dedicated system-prompt flag, so SystemPrompt is folded into Prompt for them.
+func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(model.StreamEvent)) error {
+	if a.Inner == nil {
+		return ErrACPAdapterUnknown
+	}
+	workDir, cleanup := resolveWorkDir(req.WorkDir)
+	defer cleanup()
+	systemPrompt, prompt := serializeTranscript(req.Messages)
+	caps := a.Inner.Capabilities()
+	if caps.Transport == omniflowacp.TransportCLI && systemPrompt != "" {
+		if prompt != "" {
+			prompt = systemPrompt + "\n\n" + prompt
+		} else {
+			prompt = systemPrompt
+		}
+		systemPrompt = ""
+	}
+	session, err := a.Inner.InitSession(ctx, omniflowacp.SessionOptions{
+		WorkDir: workDir,
+		Model:   effectiveModel(req.Model, a.ModelID),
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = a.Inner.CloseSession(context.WithoutCancel(ctx), session.ID) }()
+	// ApprovalHandler is nil in the streaming slice (#198 owns the broker):
+	// Omniflow-ACP denies permission requests by default (fail closed).
+	ch, err := a.Inner.SendPrompt(ctx, session, omniflowacp.Request{
+		Prompt:       prompt,
+		SystemPrompt: systemPrompt,
+		WorkDir:      workDir,
+		Model:        effectiveModel(req.Model, a.ModelID),
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			_ = a.Inner.Cancel(context.WithoutCancel(ctx), session.ID)
+			return ctx.Err()
+		}
+		return err
+	}
+	// If the run is cancelled while draining, unblock the adapter explicitly.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = a.Inner.Cancel(context.WithoutCancel(ctx), session.ID)
+		case <-done:
+		}
+	}()
+	providerID := a.Name()
+	modelID := effectiveModel(req.Model, a.ModelID)
+	for {
+		select {
+		case <-ctx.Done():
+			_ = a.Inner.Cancel(context.WithoutCancel(ctx), session.ID)
+			// Drain briefly so the adapter goroutine cannot block on send;
+			// the run settles as cancelled, never failed.
+			for range ch {
+			}
+			return ctx.Err()
+		case ev, ok := <-ch:
+			if !ok {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return nil
+			}
+			switch ev.Type {
+			case omniflowacp.EventMessageDelta:
+				if ev.Text != "" {
+					emit(model.StreamEvent{Kind: model.EventTextDelta, Text: ev.Text})
+				}
+			case omniflowacp.EventSessionCompleted:
+				usage := &model.Usage{ProviderID: providerID, ModelID: modelID}
+				if ev.Usage != nil {
+					usage.InputTokens = int64(ev.Usage.InputTokens)
+					usage.OutputTokens = int64(ev.Usage.OutputTokens)
+					usage.CacheReadTokens = int64(ev.Usage.CacheReadTokens)
+					usage.CacheWriteTokens = int64(ev.Usage.CacheWriteTokens)
+				}
+				emit(model.StreamEvent{Kind: model.EventUsage, Usage: usage})
+			case omniflowacp.EventError:
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if ev.Error != nil {
+					return errors.New(strings.TrimSpace(ev.Error.Error()))
+				}
+				return errors.New("acp session failed")
+			case omniflowacp.EventToolCall:
+				// Observed tool calls reach the timeline in #198 via
+				// EventToolObserved; until then they are drained, never run.
+				continue
+			case omniflowacp.EventToolApprovalRequired:
+				// The synchronous ApprovalHandler owns the decision (#198);
+				// stream events carry no verdict.
+				continue
+			}
+		}
+	}
+}
+
+// resolveWorkDir returns an existing directory for ACP execution: req.WorkDir
+// when it is a valid directory, else an isolated empty temporary directory.
+// It never falls back to os.Getwd() or a file attachment path.
+func resolveWorkDir(reqWorkDir string) (string, func()) {
+	noop := func() {}
+	if dir := strings.TrimSpace(reqWorkDir); dir != "" {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir, noop
+		}
+	}
+	tmp, err := os.MkdirTemp("", "sasmita-acp-*")
+	if err != nil {
+		return "", noop
+	}
+	return tmp, func() { _ = os.RemoveAll(tmp) }
+}
+
+// serializeTranscript splits system messages into SystemPrompt and renders the
+// rest as a plain-text transcript turn ("Role: text" lines). Raw provider
+// blocks contribute their text payloads; display-only reasoning never does.
+func serializeTranscript(messages []model.Message) (systemPrompt, prompt string) {
+	var systems []string
+	var turns []string
+	for _, m := range messages {
+		role := strings.TrimSpace(m.Role)
+		text := strings.TrimSpace(m.Content)
+		if len(m.Blocks) > 0 && text == "" {
+			var parts []string
+			for _, raw := range m.Blocks {
+				var probe struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}
+				if json.Unmarshal(raw, &probe) == nil && probe.Text != "" {
+					if probe.Type == "" || probe.Type == "text" {
+						parts = append(parts, probe.Text)
+					}
+				}
+			}
+			text = strings.TrimSpace(strings.Join(parts, "\n"))
+		}
+		if text == "" {
+			continue
+		}
+		if role == "system" {
+			systems = append(systems, text)
+			continue
+		}
+		if role == "" {
+			role = "user"
+		}
+		turns = append(turns, role+": "+text)
+	}
+	return strings.Join(systems, "\n\n"), strings.Join(turns, "\n\n")
+}
+
+// effectiveModel returns the model ID to forward, or "" to omit it. Synthetic
+// placeholders (gpt-test, default) are never forwarded to CLI flags or
+// session/set_model; only explicit profile/listed models pass through.
+func effectiveModel(requestModel, profileModel string) string {
+	if id := strings.TrimSpace(requestModel); id != "" && !syntheticModelIDs[id] {
+		return id
+	}
+	if id := strings.TrimSpace(profileModel); id != "" && !syntheticModelIDs[id] {
+		return id
+	}
+	return ""
 }
 
 // Resolve returns the omniflow adapter for a profile: a generic stdio wrapper

@@ -62,12 +62,15 @@ func (s *Service) StartGeneration(ctx context.Context, req domain.StartGeneratio
 			return nil, err
 		}
 	}
-	provider, _, err := s.providerForRun(ctx, req.ProviderID)
+	provider, kind, err := s.providerForRun(ctx, req.ProviderID)
 	if err != nil {
 		return nil, err
 	}
 	if provider == nil {
 		return nil, ErrProviderUnavailable
+	}
+	if kind == domain.ProviderACP {
+		return nil, domain.ErrUnsupportedProviderForReports
 	}
 	modelRef := req.ModelRef
 	if modelRef == "" {
@@ -373,12 +376,15 @@ func (s *Service) DeleteGenerationTask(ctx context.Context, taskID string) error
 // boundary; approval, run ownership and section resets are persisted with the
 // status change rather than relying on the caller's in-memory copy.
 func (s *Service) beginGenerationRun(ctx context.Context, task *domain.GenerationTask, originalRunID string, from domain.GenerationStatus) (*GenerationHandle, error) {
-	provider, _, err := s.providerForRun(ctx, task.ProviderID)
+	provider, kind, err := s.providerForRun(ctx, task.ProviderID)
 	if err != nil {
 		return nil, err
 	}
 	if provider == nil {
 		return nil, ErrProviderUnavailable
+	}
+	if kind == domain.ProviderACP {
+		return nil, domain.ErrUnsupportedProviderForReports
 	}
 	if _, next := nextGenerationSection(task); next == nil {
 		now := s.cfg.Now()

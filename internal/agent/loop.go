@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -88,6 +89,7 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			return result, err
 		}
 		request := l.builder.Build(l.req.ConversationID, l.req.ModelRef, l.req.RunID, l.working)
+		request.WorkDir = agentWorkDir(l.req.ScopeRoots)
 		var calls []model.ToolCall
 		var blocks []json.RawMessage
 		var text strings.Builder
@@ -442,6 +444,22 @@ func (l *loopAgent) newID() string {
 		return fmt.Sprintf("%d", time.Now().UnixNano())
 	}
 	return hex.EncodeToString(b[:])
+}
+
+// agentWorkDir scopes external agent execution to the project directory root:
+// the first ScopeRoot that is an existing directory. It returns "" when no
+// project is attached or the Mode workspace is none/attached (which clear the
+// project root), so the adapter falls back to an isolated scratch directory
+// instead of the process working directory or a file path.
+func agentWorkDir(roots []string) string {
+	for _, r := range roots {
+		if dir := strings.TrimSpace(r); dir != "" {
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				return dir
+			}
+		}
+	}
+	return ""
 }
 
 func rawParts(blocks []json.RawMessage) []domain.ContentPart {
