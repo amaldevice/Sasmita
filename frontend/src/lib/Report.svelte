@@ -55,6 +55,7 @@
     onSelectProvider,
     onSelectModel,
     onExtendBudget,
+    onBugReport,
   }: {
     task: GenerationTask | null;
     /** Every report of this conversation, newest last; drives the history switcher. */
@@ -98,6 +99,8 @@
     onSelectProvider: (providerId: string) => void;
     onSelectModel: (modelId: string) => void;
     onExtendBudget: (req: ExtendRequest) => void;
+    /** Secondary action on the report error banner: file an in-app bug (#176). */
+    onBugReport?: () => void;
   } = $props();
 
   // Draft fields are keyed by section so revising one section never clears
@@ -454,7 +457,16 @@
     <p class="notice" data-testid="report-notice" role="status">{notice}</p>
   {/if}
   {#if error}
-    <p class="error" data-testid="report-error" role="alert">{i18n.t('reportError')}: {error}</p>
+    <p class="error" data-testid="report-error" role="alert">{i18n.t('reportError')}: {error}
+      {#if onBugReport}
+        <button
+          type="button"
+          class="link-button"
+          data-testid="report-bug-from-report-error"
+          onclick={onBugReport}
+        >{i18n.t('reportBug')}</button>
+      {/if}
+    </p>
   {/if}
 </section>
 
@@ -511,4 +523,14 @@
   .controls button { height: 34px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); }
   .notice { margin-top: 14px; color: var(--mute); font-size: 13px; }
   .error { color: var(--danger); }
+  .error .link-button {
+    margin-left: 8px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+  }
 </style>

@@ -29,6 +29,47 @@ export interface AddProviderProfileRequestDTO {
 }
 
 /**
+ * ApprovalDTO is the inline card's data. The exact arguments cross IPC so the
+ * UI can echo them on resolve; SQLite remains the source of truth for the hash
+ * recheck. Only plain-language detail is shown on the card.
+ */
+export interface ApprovalDTO {
+  approvalId: string;
+  runId: string;
+  callId: string;
+  toolId: string;
+  projectId?: string;
+  status: string;
+  action: string;
+  resource: string;
+  impact: string;
+  message: string;
+  arguments?: string;
+  argsHash: string;
+  policyHash: string;
+  createdAt: string;
+}
+
+export interface ArtifactDTO {
+  id: string;
+  ref: string;
+  uri: string;
+  title: string;
+  sourceKind: string;
+  runtimeVersion: string;
+  status: string;
+  versions: ArtifactVersionDTO[];
+}
+
+export interface ArtifactVersionDTO {
+  version: number;
+  ref: string;
+  sha256: string;
+  sizeBytes: number;
+  sourceKind: string;
+}
+
+/**
  * AttachmentDTO is the typed result of the attach command. Images carry an
  * opaque ID and a preview URL; documents carry their path for the tool flow.
  * Raw bytes and full-size base64 never cross this boundary.
@@ -53,6 +94,25 @@ export interface BackupResultDTO {
   bytes: number;
   schemaVersion: number;
   counts: Counts;
+}
+
+/**
+ * BugReportDTO is the safe diagnostics payload attached to an in-app bug
+ * report (#176). It carries only aggregates — app and schema versions,
+ * OS/arch, byte totals, row counts and the usage aggregates — never API keys,
+ * base URLs, headers, local paths, or chat/report content.
+ */
+export interface BugReportDTO {
+  appVersion: string;
+  schemaVersion: number;
+  os: string;
+  arch: string;
+  historyBytes: number;
+  artifactsBytes: number;
+  mediaBytes: number;
+  totalBytes: number;
+  counts: Counts;
+  usage: UsageReportDTO;
 }
 
 export interface CapabilitiesDTO {
@@ -151,6 +211,7 @@ export interface DataUsageDTO {
 export interface ExamplePrompt {
   id: string;
   prompt: string;
+  promptEn: string;
   titleId: string;
   titleEn: string;
   detailId: string;
@@ -160,10 +221,12 @@ export interface ExamplePrompt {
 
 export interface GenerationTaskDTO {
   id: string;
-  conversationId: string;
+  conversationId?: string;
+  projectId?: string;
   title: string;
   modelRef: string;
   providerId?: string;
+  modeId?: string;
   status: string;
   outline: OutlineItemDTO[];
   outlineApproved: boolean;
@@ -235,6 +298,11 @@ export interface MessageDTO {
   conversationId: string;
   role: string;
   text: string;
+  /**
+   * Reasoning is the display-only Reasoning Trace for this turn. It comes
+   * from the canonical read model, never from active context (ticket #146).
+   */
+  reasoning?: string;
   blocks?: unknown[];
   /**
    * Media holds image preview descriptors derived from canonical image parts.
@@ -411,7 +479,8 @@ export interface SearchResultDTO {
 }
 
 export interface StartGenerationRequestDTO {
-  conversationId: string;
+  conversationId?: string;
+  projectId?: string;
   title: string;
   prompt?: string;
   outline?: OutlineItemDTO[];
@@ -464,6 +533,13 @@ export interface UpdateProviderProfileRequestDTO {
   headers: Record<string, string>;
 }
 
+export interface UpdateWebSearchProviderRequestDTO {
+  enabled?: boolean;
+  position?: number;
+  baseUrl?: string;
+  apiKey?: string;
+}
+
 /**
  * UsageDTO is the per-answer figure behind the hover popover. CostEstimated
  * and TokenEstimated tell the UI never to present these as provider-reported.
@@ -496,6 +572,8 @@ export interface UsageReportDTO {
   models: UsageRowDTO[];
   days: UsageRowDTO[];
   drop?: UsageDropDTO;
+  webSearchProviders: WebSearchUsageRowDTO[];
+  webSearchDays: WebSearchUsageRowDTO[];
 }
 
 /** UsageRowDTO is one per-model or per-day line in Settings › Diagnostics. */
@@ -511,6 +589,34 @@ export interface UsageRowDTO {
   costEstimated: boolean;
 }
 
+export interface WebSearchProviderDTO {
+  id: string;
+  position: number;
+  enabled: boolean;
+  secretRef: string;
+  apiKeyEnv: string;
+  baseUrl: string;
+  hasKey: boolean;
+  detectedEnv: boolean;
+  keyless: boolean;
+  egress: string;
+}
+
+export interface WebSearchUsageRowDTO {
+  key: string;
+  providerId?: string;
+  calls: number;
+  results: number;
+  success: number;
+  quota: number;
+  cooldown: number;
+  budget: number;
+  auth: number;
+  config: number;
+  other: number;
+  measured: boolean;
+}
+
 // ---- Services ----
 
 export const shellService = {
@@ -520,6 +626,7 @@ export const shellService = {
    * through the application service; they never appear in a response DTO.
    */
   addProviderProfile: bind<[AddProviderProfileRequestDTO], ProviderProfileDTO>("shellService.AddProviderProfile", (req: AddProviderProfileRequestDTO) => [req]),
+  adoptWebSearchEnv: bind<[string], WebSearchProviderDTO>("shellService.AdoptWebSearchEnv", (id: string) => [id]),
   approveOutline: bind<[string, Channel<RunEvent>], string>("shellService.ApproveOutline", (taskID: string, events: Channel<RunEvent>) => [taskID, events]),
   approveSection: bind<[string, string], ReportSectionDTO>("shellService.ApproveSection", (taskID: string, sectionID: string) => [taskID, sectionID]),
   /**
@@ -543,9 +650,11 @@ export const shellService = {
   createConversation: bind<[string, string, string], ConversationDTO>("shellService.CreateConversation", (projectID: string, title: string, modeID: string) => [projectID, title, modeID]),
   createUserMode: bind<[ModeInputDTO], ModeDTO>("shellService.CreateUserMode", (req: ModeInputDTO) => [req]),
   deleteConversation: bind<[string], void>("shellService.DeleteConversation", (conversationID: string) => [conversationID]),
+  deleteGenerationTask: bind<[string], void>("shellService.DeleteGenerationTask", (taskID: string) => [taskID]),
   deleteProviderProfile: bind<[string], void>("shellService.DeleteProviderProfile", (id: string) => [id]),
   deleteUserMode: bind<[string], void>("shellService.DeleteUserMode", (id: string) => [id]),
   detectLocalEndpoints: bind<[], LocalEndpoint[]>("shellService.DetectLocalEndpoints", () => []),
+  detectSearXNG: bind<[], boolean>("shellService.DetectSearXNG", () => []),
   disableMCPServer: bind<[string], void>("shellService.DisableMCPServer", (id: string) => [id]),
   duplicateUserMode: bind<[string], ModeDTO>("shellService.DuplicateUserMode", (id: string) => [id]),
   enableMCPServer: bind<[string], void>("shellService.EnableMCPServer", (id: string) => [id]),
@@ -557,6 +666,9 @@ export const shellService = {
    */
   exportConversation: bind<[string], ConversationExportDTO>("shellService.ExportConversation", (conversationID: string) => [conversationID]),
   exportReport: bind<[string], ReportExportDTO>("shellService.ExportReport", (taskID: string) => [taskID]),
+  extendBudget: bind<[string, number], GenerationTaskDTO>("shellService.ExtendBudget", (taskID: string, additionalTokens: number) => [taskID, additionalTokens]),
+  /** GetBugReport exposes the safe diagnostics payload for the in-app dialog. */
+  getBugReport: bind<[], BugReportDTO>("shellService.GetBugReport", () => []),
   getConversation: bind<[string], ConversationDetailDTO>("shellService.GetConversation", (conversationID: string) => [conversationID]),
   /** GetDataUsage reports the bytes held by canonical history, artifacts and media. */
   getDataUsage: bind<[], DataUsageDTO>("shellService.GetDataUsage", () => []),
@@ -569,6 +681,9 @@ export const shellService = {
   getUIData: bind<[string, number], UIDataDTO>("shellService.GetUIData", (ref: string, limit: number) => [ref, limit]),
   /** Diagnostics usage report. Hit-rate warnings live only in this command. */
   getUsageReport: bind<[], UsageReportDTO>("shellService.GetUsageReport", () => []),
+  listAllGenerationTasks: bind<[], GenerationTaskDTO[]>("shellService.ListAllGenerationTasks", () => []),
+  /** ListArtifacts returns persisted Tier 2 artifacts for chat cards and the library. */
+  listArtifacts: bind<[], ArtifactDTO[]>("shellService.ListArtifacts", () => []),
   listConversations: bind<[string, string, number], ConversationPageDTO>("shellService.ListConversations", (projectID: string, cursor: string, limit: number) => [projectID, cursor, limit]),
   /**
    * Onboarding commands. Detection uses a short protocol-aware probe; example
@@ -589,10 +704,17 @@ export const shellService = {
    * and the local bindings resolve the same MyGo methods.
    */
   listModes: bind<[], ModeDTO[]>("shellService.ListModes", () => []),
+  /**
+   * Approval commands are bound by name: the inline card's decision buttons call
+   * shellService.ResolveApproval, and startup hydration calls
+   * shellService.ListPendingApprovals.
+   */
+  listPendingApprovals: bind<[string], ApprovalDTO[]>("shellService.ListPendingApprovals", (conversationID: string) => [conversationID]),
   listProjects: bind<[], ProjectDTO[]>("shellService.ListProjects", () => []),
   listProviderProfiles: bind<[], ProviderProfileDTO[]>("shellService.ListProviderProfiles", () => []),
   listRecentConversations: bind<[string, number], ConversationPageDTO>("shellService.ListRecentConversations", (cursor: string, limit: number) => [cursor, limit]),
   listRuns: bind<[string], RunDTO[]>("shellService.ListRuns", (conversationID: string) => [conversationID]),
+  listWebSearchProviders: bind<[], WebSearchProviderDTO[]>("shellService.ListWebSearchProviders", () => []),
   moveConversation: bind<[string, string], ConversationDTO>("shellService.MoveConversation", (conversationID: string, projectID: string) => [conversationID, projectID]),
   /**
    * NotifyApproval is the one-way binding used by the renderer's focus-gated
@@ -600,7 +722,11 @@ export const shellService = {
    * produce a notification while Sasmita is in the foreground.
    */
   notifyApproval: bind<[string, string], void>("shellService.NotifyApproval", (title: string, body: string) => [title, body]),
+  /** OpenArtifact returns one persisted Tier 2 artifact by ID. */
+  openArtifact: bind<[string], ArtifactDTO>("shellService.OpenArtifact", (id: string) => [id]),
   openArtifactWindow: bind<[string], void>("shellService.OpenArtifactWindow", (uri: string) => [uri]),
+  /** OpenExternalURL opens a validated bug-report issue in the OS browser. */
+  openExternalURL: bind<[string], void>("shellService.OpenExternalURL", (raw: string) => [raw]),
   pauseGeneration: bind<[string], void>("shellService.PauseGeneration", (taskID: string) => [taskID]),
   /**
    * PickAttachments opens the native picker and imports picked files into the
@@ -608,6 +734,11 @@ export const shellService = {
    * image bytes stay in the app-owned store.
    */
   pickAttachments: bind<[string], AttachmentDTO[]>("shellService.PickAttachments", (conversationID: string) => [conversationID]),
+  /**
+   * RecoverArtifact is the renderer's explicit "Run" for a frozen artifact. The
+   * watchdog only marks and reloads; it never calls this binding.
+   */
+  recoverArtifact: bind<[string], void>("shellService.RecoverArtifact", (id: string) => [id]),
   regenerateSection: bind<[string, string], ReportSectionDTO>("shellService.RegenerateSection", (taskID: string, sectionID: string) => [taskID, sectionID]),
   removeMCPServer: bind<[string], void>("shellService.RemoveMCPServer", (id: string) => [id]),
   renameConversation: bind<[string, string], ConversationDTO>("shellService.RenameConversation", (conversationID: string, title: string) => [conversationID, title]),
@@ -616,6 +747,7 @@ export const shellService = {
    * value to the sandboxed artifact; only the trusted renderer can call it.
    */
   reportLiveArtifacts: bind<[string[]], void>("shellService.ReportLiveArtifacts", (ids: string[]) => [ids]),
+  resolveApproval: bind<[string, string, string], void>("shellService.ResolveApproval", (approvalID: string, decision: string, arguments_: string) => [approvalID, decision, arguments_]),
   /**
    * RestoreData asks for an archive and restores it. A successful swap replaces
    * every service built in setup, so the service graph is rebuilt here; the
@@ -628,6 +760,7 @@ export const shellService = {
   rewriteSelection: bind<[RewriteSelectionRequestDTO], ReportSectionDTO>("shellService.RewriteSelection", (req: RewriteSelectionRequestDTO) => [req]),
   saveUIState: bind<[string, string, unknown], void>("shellService.SaveUIState", (runID: string, blockID: string, patch: unknown) => [runID, blockID, patch]),
   searchConversations: bind<[string, number], SearchResultDTO[]>("shellService.SearchConversations", (query: string, limit: number) => [query, limit]),
+  setWebSearchEnabled: bind<[boolean], void>("shellService.SetWebSearchEnabled", (enabled: boolean) => [enabled]),
   /**
    * StartGeneration only creates and plans a task; no run exists until the user
    * approves the outline, so there is nothing to stream yet.
@@ -637,6 +770,8 @@ export const shellService = {
   startRun: bind<[StartRunRequestDTO, Channel<RunEvent>], string>("shellService.StartRun", (req: StartRunRequestDTO, events: Channel<RunEvent>) => [req, events]),
   testConnection: bind<[string], ConnectionResultDTO>("shellService.TestConnection", (profileID: string) => [profileID]),
   testMCPServer: bind<[string], MCPTestResultDTO>("shellService.TestMCPServer", (id: string) => [id]),
+  testWebSearchProvider: bind<[string], ConnectionResultDTO>("shellService.TestWebSearchProvider", (id: string) => [id]),
   updateProviderProfile: bind<[UpdateProviderProfileRequestDTO], ProviderProfileDTO>("shellService.UpdateProviderProfile", (req: UpdateProviderProfileRequestDTO) => [req]),
   updateUserMode: bind<[string, ModeInputDTO], ModeDTO>("shellService.UpdateUserMode", (id: string, req: ModeInputDTO) => [id, req]),
+  updateWebSearchProvider: bind<[string, UpdateWebSearchProviderRequestDTO], WebSearchProviderDTO>("shellService.UpdateWebSearchProvider", (id: string, req: UpdateWebSearchProviderRequestDTO) => [id, req]),
 } as const;

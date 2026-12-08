@@ -19,6 +19,7 @@ import { isActiveStatus, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
 import { sortReportsNewest } from './reportScope';
+import type { BugReport } from './bugreport';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
@@ -107,6 +108,10 @@ export interface IPC {
   getDataUsage(): Promise<DataUsage>;
   backupData(): Promise<BackupResult>;
   restoreData(): Promise<RestoreResult>;
+  /** Safe diagnostics payload for the in-app bug report (#176). */
+  getBugReport(): Promise<BugReport>;
+  /** Open this repo's issue tracker in the OS browser (validated in Go). */
+  openExternalURL(url: string): Promise<void>;
   /** Editing and export append immutable versions; approved work is preserved. */
   approveSection(taskId: string, sectionId: string): Promise<void>;
   regenerateSection(taskId: string, sectionId: string): Promise<void>;
@@ -194,6 +199,14 @@ const backupDataBinding = bind<[], BackupResult>(
 );
 const restoreDataBinding = bind<[], RestoreResult>(
   'shellService.RestoreData', () => [],
+);
+// Bug-report commands (#176): the payload is aggregates only, and the URL is
+// allow-listed to this repo's issue tracker on the Go side.
+const getBugReportBinding = bind<[], BugReport>(
+  'shellService.GetBugReport', () => [],
+);
+const openExternalURLBinding = bind<[string], void>(
+  'shellService.OpenExternalURL', (url: string) => [url],
 );
 const approveSectionBinding = bind<[string, string], void>(
   'shellService.ApproveSection', (taskID: string, sectionID: string) => [taskID, sectionID],
@@ -375,6 +388,14 @@ export class MyGoIPC implements IPC {
     return { ...result, reload: true };
   }
 
+  getBugReport(): Promise<BugReport> {
+    return getBugReportBinding();
+  }
+
+  async openExternalURL(url: string): Promise<void> {
+    await openExternalURLBinding(url);
+  }
+
   async approveSection(taskId: string, sectionId: string): Promise<void> {
     await approveSectionBinding(taskId, sectionId);
   }
@@ -544,6 +565,8 @@ export class FakeIPC implements IPC {
   private decisions = new Map<string, (decision: ApprovalDecision) => void>();
   private nextRun = 1;
   private nextMedia = 1;
+  /** Last URL handed to openExternalURL; lets UI tests assert the prefill. */
+  lastExternalURL: string | null = null;
 
   constructor() {
     try {
@@ -1103,6 +1126,31 @@ export class FakeIPC implements IPC {
 
   async getDataUsage(): Promise<DataUsage> {
     return structuredClone(this.state.data.usage);
+  }
+
+  async getBugReport(): Promise<BugReport> {
+    const usage = this.state.data.usage;
+    return {
+      appVersion: '0.1.0',
+      schemaVersion: FAKE_SCHEMA_VERSION,
+      os: 'fake-os',
+      arch: 'fake-arch',
+      historyBytes: usage.historyBytes,
+      artifactsBytes: usage.artifactsBytes,
+      mediaBytes: usage.mediaBytes,
+      totalBytes: usage.totalBytes,
+      counts: {
+        conversations: this.state.conversations.length,
+        approvals: Object.keys(this.state.approvals).length,
+        artifacts: 1,
+        media: Object.keys(this.state.mediaById).length,
+      },
+      usage: { models: [], days: [] },
+    };
+  }
+
+  async openExternalURL(url: string): Promise<void> {
+    this.lastExternalURL = url;
   }
 
   async backupData(): Promise<BackupResult> {

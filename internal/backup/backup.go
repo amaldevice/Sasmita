@@ -426,6 +426,21 @@ func (s *Service) Usage() (Usage, error) {
 	}, nil
 }
 
+// Counts returns row counts for the bug-report diagnostics payload. A missing
+// or unreadable handle counts as zero rows rather than an error: diagnostics
+// must never block filing a bug report.
+func (s *Service) Counts() Counts {
+	db := s.DB()
+	if db == nil {
+		return Counts{}
+	}
+	counts, err := countRows(db)
+	if err != nil {
+		return Counts{}
+	}
+	return counts
+}
+
 func countRows(db *sql.DB) (Counts, error) {
 	var counts Counts
 	for _, row := range []struct {

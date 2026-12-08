@@ -275,6 +275,9 @@ type Bindings interface {
 	ListExamplePrompts(ctx context.Context) []ExamplePromptDTO
 	DetectLocalEndpoints(ctx context.Context) ([]LocalEndpointDTO, error)
 	GetUsageReport(ctx context.Context) (UsageReportDTO, error)
+	// GetBugReport composes the safe diagnostics payload for the in-app bug
+	// report dialog (#176): aggregates only, never secrets or content.
+	GetBugReport(ctx context.Context) (BugReportDTO, error)
 	ListModes(ctx context.Context) []ModeDTO
 	EstimateSwitch(ctx context.Context, req SwitchEstimateRequestDTO) (SwitchEstimateDTO, error)
 	// User Mode commands. Built-ins stay read-only in the Go catalog.
