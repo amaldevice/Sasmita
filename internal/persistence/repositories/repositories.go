@@ -247,16 +247,18 @@ func (s *Store) GetRun(ctx context.Context, id string) (*domain.Run, error) {
 	var status, started, attachments string
 	var finished sql.NullString
 	var original sql.NullString
+	var conversation sql.NullString
 	err := s.db.QueryRowContext(ctx,
 		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id
 		 FROM runs WHERE id = ?`, id,
-	).Scan(&r.ID, &r.ConversationID, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original)
+	).Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original)
 	if err == sql.ErrNoRows {
 		return nil, domain.ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	r.ConversationID = conversation.String
 	r.Status, r.StartedAt = domain.RunStatus(status), parseStamp(started)
 	r.Attachments = decodeAttachments(attachments)
 	if finished.Valid {
@@ -401,10 +403,11 @@ func (s *Store) queryRuns(ctx context.Context, query string, args ...any) ([]dom
 	for rows.Next() {
 		var r domain.Run
 		var status, started, attachments string
-		var finished, original sql.NullString
-		if err := rows.Scan(&r.ID, &r.ConversationID, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original); err != nil {
+		var finished, original, conversation sql.NullString
+		if err := rows.Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original); err != nil {
 			return nil, err
 		}
+		r.ConversationID = conversation.String
 		r.Status, r.StartedAt = domain.RunStatus(status), parseStamp(started)
 		r.Attachments = decodeAttachments(attachments)
 		if finished.Valid {

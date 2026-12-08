@@ -108,6 +108,7 @@ type GenerationTask struct {
 	Prompt            string           `json:"prompt,omitempty"`
 	ModelRef          string           `json:"modelRef"`
 	ProviderID        string           `json:"providerId,omitempty"`
+	ModeID            string           `json:"modeId,omitempty"`
 	Status            GenerationStatus `json:"status"`
 	Outline           []OutlineItem    `json:"outline"`
 	OutlineApproved   bool             `json:"outlineApproved"`

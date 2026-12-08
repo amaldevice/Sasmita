@@ -36,7 +36,12 @@ func (s *Service) editableSection(
 	if err != nil {
 		return nil, nil, err
 	}
-	if !task.OutlineApproved || task.Status == domain.GenerationCancelled {
+	// Only finished work may be revised: a queued section belongs to the #86
+	// drafter, a drafting task is owned by its run goroutine, and a
+	// cancelled task is terminal. Letting an edit through in those states
+	// would race executeGeneration over UpdateGenerationTask.
+	if !task.OutlineApproved || task.Status == domain.GenerationCancelled ||
+		task.Status == domain.GenerationDrafting {
 		return nil, nil, domain.ErrIllegalTransition
 	}
 	for i := range task.Sections {
@@ -126,22 +131,56 @@ func (s *Service) saveSectionVersion(ctx context.Context, section *domain.Report
 }
 
 // persistEditedSection commits the section and recomputes the derived
-// continuity summary from the task's finished sections.
+// continuity summary. The edit loaded its task snapshot before the LLM call,
+// so this merges into a freshly reloaded task: progress, references and
+// artifact IDs committed concurrently (e.g. an export marker) survive, and an
+// edit that lands after a settle is rejected instead of overwriting it.
 func (s *Service) persistEditedSection(
-	ctx context.Context, task *domain.GenerationTask, section *domain.ReportSection,
+	ctx context.Context, taskID string, section *domain.ReportSection, usedDelta int64,
 ) error {
-	for i := range task.Sections {
-		if task.Sections[i].ID == section.ID {
-			task.Sections[i] = *section
+	fresh, err := s.store.GetGenerationTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if !fresh.OutlineApproved || fresh.Status == domain.GenerationCancelled ||
+		fresh.Status == domain.GenerationDrafting {
+		return domain.ErrIllegalTransition
+	}
+	found := false
+	for i := range fresh.Sections {
+		if fresh.Sections[i].ID == section.ID {
+			fresh.Sections[i] = *section
+			found = true
 			break
 		}
 	}
+	if !found {
+		return domain.ErrNotFound
+	}
+	// The section row is still committed through its own transition-guarded
+	// write; a concurrent state change rejects here before the task moves.
 	if err := s.store.UpdateGenerationSection(ctx, section); err != nil {
 		return err
 	}
-	task.ContinuitySummary = continuitySummary(task)
-	task.UpdatedAt = s.cfg.Now()
-	return s.store.UpdateGenerationTask(ctx, task)
+	// Keep a section artifact this edit seeded (RewriteSelection on a section
+	// whose artifact predates versioning) without dropping references a
+	// concurrent write added.
+	if section.ArtifactID != "" {
+		known := false
+		for _, id := range fresh.ArtifactIDs {
+			if id == section.ArtifactID {
+				known = true
+				break
+			}
+		}
+		if !known {
+			fresh.ArtifactIDs = append(fresh.ArtifactIDs, section.ArtifactID)
+		}
+	}
+	fresh.UsedTokens += usedDelta
+	fresh.ContinuitySummary = continuitySummary(fresh)
+	fresh.UpdatedAt = s.cfg.Now()
+	return s.store.UpdateGenerationTask(ctx, fresh)
 }
 
 // ApproveSection records the writer's approval of the current version. It
@@ -182,10 +221,11 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 	section.Version = version
 	section.State = domain.SectionDone
 	section.UpdatedAt = s.cfg.Now()
+	var usedDelta int64
 	if editUsage != nil {
-		task.UsedTokens += editUsage.InputTokens + editUsage.OutputTokens
+		usedDelta = editUsage.InputTokens + editUsage.OutputTokens
 	}
-	if err := s.persistEditedSection(ctx, task, section); err != nil {
+	if err := s.persistEditedSection(ctx, task.ID, section, usedDelta); err != nil {
 		return nil, err
 	}
 	return section, nil
@@ -232,7 +272,7 @@ func (s *Service) RewriteSelection(
 	section.Version = latest.Number
 	section.State = domain.SectionDone
 	section.UpdatedAt = s.cfg.Now()
-	if err := s.persistEditedSection(ctx, task, section); err != nil {
+	if err := s.persistEditedSection(ctx, task.ID, section, 0); err != nil {
 		return nil, err
 	}
 	return section, nil
@@ -265,10 +305,11 @@ func (s *Service) ContinueSection(
 	section.Version = version
 	section.State = domain.SectionDone
 	section.UpdatedAt = s.cfg.Now()
+	var usedDelta int64
 	if editUsage != nil {
-		task.UsedTokens += editUsage.InputTokens + editUsage.OutputTokens
+		usedDelta = editUsage.InputTokens + editUsage.OutputTokens
 	}
-	if err := s.persistEditedSection(ctx, task, section); err != nil {
+	if err := s.persistEditedSection(ctx, task.ID, section, usedDelta); err != nil {
 		return nil, err
 	}
 	return section, nil
@@ -289,13 +330,13 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 	if err != nil {
 		return nil, err
 	}
-	exportID := ""
-	for _, ref := range task.ArtifactIDs {
-		if strings.HasPrefix(ref, reportExportMarker) {
-			exportID = strings.TrimPrefix(ref, reportExportMarker)
-			break
-		}
+	// Re-resolve the stable export against durable state: an export that
+	// committed concurrently already owns the history, so this call must
+	// version that artifact instead of forking a duplicate.
+	if fresh, err := s.store.GetGenerationTask(ctx, taskID); err == nil {
+		task = fresh
 	}
+	exportID := exportMarkerID(task.ArtifactIDs)
 	// Each export carries its own sequence marker so a second export of an
 	// unchanged report is still a distinct immutable version.
 	exportNumber := 1
@@ -315,10 +356,19 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 		if err != nil {
 			return nil, err
 		}
-		task.ArtifactIDs = append(task.ArtifactIDs, reportExportMarker+artifact.ID)
-		task.UpdatedAt = s.cfg.Now()
-		if err := s.store.UpdateGenerationTask(ctx, task); err != nil {
+		// Link the marker against a fresh snapshot: a concurrent edit may
+		// have moved the task since this call loaded it. If a concurrent
+		// export won first, its marker stands and the history stays single.
+		fresh, err := s.store.GetGenerationTask(ctx, taskID)
+		if err != nil {
 			return nil, err
+		}
+		if exportMarkerID(fresh.ArtifactIDs) == "" {
+			fresh.ArtifactIDs = append(fresh.ArtifactIDs, reportExportMarker+artifact.ID)
+			fresh.UpdatedAt = s.cfg.Now()
+			if err := s.store.UpdateGenerationTask(ctx, fresh); err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		artifact, err = editor.Rewrite(ctx, exportID, artifacts.RewriteInput{
@@ -338,6 +388,16 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 	}, nil
 }
 
+// exportMarkerID returns the stable export artifact ID tagged inside a task's
+// artifact list, or "" when the report has never been exported.
+func exportMarkerID(ids []string) string {
+	for _, ref := range ids {
+		if strings.HasPrefix(ref, reportExportMarker) {
+			return strings.TrimPrefix(ref, reportExportMarker)
+		}
+	}
+	return ""
+}
 // renderReport is a plain, escaped HTML document. It records each section's
 // version number so a reader can tell which immutable version was exported.
 func renderReport(task *domain.GenerationTask, exportNumber int) string {

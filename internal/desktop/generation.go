@@ -36,6 +36,7 @@ type GenerationTaskDTO struct {
 	Title             string             `json:"title"`
 	ModelRef          string             `json:"modelRef"`
 	ProviderID        string             `json:"providerId,omitempty"`
+	ModeID            string             `json:"modeId,omitempty"`
 	Status            string             `json:"status"`
 	Outline           []OutlineItemDTO   `json:"outline"`
 	OutlineApproved   bool               `json:"outlineApproved"`
@@ -253,7 +254,7 @@ func generationTaskDTO(task domain.GenerationTask) GenerationTaskDTO {
 	}
 	return GenerationTaskDTO{
 		ID: task.ID, ConversationID: task.ConversationID, ProjectID: task.ProjectID, Title: task.Title,
-		ModelRef: task.ModelRef, ProviderID: task.ProviderID, Status: string(task.Status),
+		ModelRef: task.ModelRef, ProviderID: task.ProviderID, ModeID: task.ModeID, Status: string(task.Status),
 		Outline: outline, OutlineApproved: task.OutlineApproved, Sections: sections,
 		BudgetTokens: task.BudgetTokens, UsedTokens: task.UsedTokens,
 		ContinuitySummary: task.ContinuitySummary, References: task.References,
