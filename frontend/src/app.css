@@ -130,6 +130,18 @@ input, textarea { color-scheme: inherit; caret-color: var(--gold); }
 p, li { text-wrap: pretty; }
 h1, h2, h3 { text-wrap: balance; }
 
+/* Shared view surface (ticket #175 T3, R-01). These live here — not in
+   App.svelte's scoped block — so every view, including Report, scrolls and
+   paints its buttons the same way. Svelte scopes component styles to the
+   component that declares them; a `.view` rule inside App.svelte never
+   reaches Report.svelte's `<section class="view">`. */
+.view { flex: 1; overflow-y: auto; padding: 36px 24px; max-width: 720px; width: 100%; margin: 0 auto; }
+.view.wide { max-width: 1040px; }
+.view h1 { margin: 0 0 20px; font: 400 34px/1.15 var(--serif); letter-spacing: -0.01em; white-space: normal; }
+button.primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
+button.primary:hover:not(:disabled) { background: var(--ink-btn); }
+.setting-button { height: 34px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); white-space: nowrap; }
+
 @keyframes rise {
   from { opacity: 0; transform: translateY(6px); filter: blur(3px); }
   to { opacity: 1; transform: none; filter: none; }

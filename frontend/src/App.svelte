@@ -39,6 +39,18 @@
   import Onboarding from './lib/Onboarding.svelte';
   import Report from './lib/Report.svelte';
   import { type ReportPhase } from './lib/reportPhase';
+  import {
+    forgetReportUI,
+    nextReportSeq,
+    reportUIFor,
+    setReportActing,
+    setReportCreating,
+    setReportEditBusy,
+    setReportError,
+    setReportNotice,
+    setReportRunActive,
+    type ReportUIStates,
+  } from './lib/reportScope';
   import Sidebar from './lib/Sidebar.svelte';
   import Spark from './lib/Spark.svelte';
   import { i18n, isPlaceholderTitle } from './lib/i18n.svelte';
@@ -108,13 +120,24 @@
   let run = $derived(runStore.for(selectedId));
   let runs = $state<RunRecord[]>([]);
   let generationTasks = $state<GenerationTask[]>([]);
-  let reportError = $state('');
-  let reportNotice = $state('');
-  // Ticket #141: the report view has one phase, not a shared "busy" flag.
-  // `editing` is a synchronous section/task edit or export; `streaming` is a
-  // background run, which must keep Pause and Cancel usable.
-  let reportEditBusy = $state(false);
-  let reportRunActive = $state(false);
+  // Ticket #175 T3 (R-03): every conversation owns its report controller UI.
+  // The reducers stay pure in reportScope.ts; this is the one mutable copy,
+  // exactly like `lifecycles` and `ChatRuns`.
+  let reportUIs = $state<ReportUIStates>({});
+  let reportUI = $derived(reportUIFor(reportUIs, selectedId));
+  let reportError = $derived(reportUI.error);
+  let reportNotice = $derived(reportUI.notice);
+  let reportEditBusy = $derived(reportUI.editBusy);
+  let reportRunActive = $derived(reportUI.runActive);
+  let reportCreating = $derived(reportUI.creating);
+  let reportActing = $derived(reportUI.acting);
+  let reportExportArtifactId = $derived(reportUI.exportArtifactId);
+  // The report view selects among this conversation's tasks; '' means the
+  // "new report" form even while older tasks exist (T3 R-09).
+  let reportSelection = $state<Record<string, string>>({});
+  // Every live report run id, so report events never reach a ChatRun and the
+  // chat banner never offers to continue one (T3 R-02/R-11).
+  const knownReportRunIds = new Set<string>();
   let reportPhase = $derived.by<ReportPhase>(() => {
     if (reportEditBusy) return 'editing';
     if (reportRunActive || activeReport?.status === 'drafting') return 'streaming';
@@ -129,9 +152,45 @@
     );
     // Once a retry is tied to the original run, Continue is no longer offered.
     if (!stale || runs.some((record) => record.originalRunId === stale.runId)) return null;
+    // Report runs resume from the report view, never from the chat banner
+    // (T3 R-11): a stale run owned by a generation task stays out of here.
+    if (reportRunIds.has(stale.runId)) return null;
+    if (stale.originalRunId && reportRunIds.has(stale.originalRunId)) return null;
     return stale;
   });
-  let activeReport = $derived(generationTasks.length > 0 ? generationTasks[generationTasks.length - 1] : null);
+  // Every report run id known anywhere: live handles plus each loaded task's
+  // current run, so late events still route to the report path (T3 R-02).
+  let reportRunIds = $derived.by(() => {
+    const ids = new Set(knownReportRunIds);
+    for (const task of generationTasks) {
+      if (task.currentRunId) ids.add(task.currentRunId);
+    }
+    return ids;
+  });
+  let activeReport = $derived.by(() => {
+    if (generationTasks.length === 0) return null;
+    const selected = reportSelection[selectedId];
+    // An explicit empty selection opens the "new report" form (T3 R-09).
+    if (selected === '') return null;
+    if (selected) {
+      return generationTasks.find((task) => task.id === selected) ?? generationTasks[generationTasks.length - 1];
+    }
+    return generationTasks[generationTasks.length - 1];
+  });
+  let reportBudgetExhausted = $derived(
+    activeReport?.status === 'paused' && (activeReport?.usedTokens ?? 0) >= (activeReport?.budgetTokens ?? 0),
+  );
+  // Section/export artifacts are report internals, not library items: hide the
+  // section bodies and export markers from the ArtifactLibrary (T3 R-13).
+  let hiddenReportArtifactIds = $derived.by(() => {
+    const ids = new Set<string>();
+    for (const task of generationTasks) {
+      for (const ref of task.artifactIds ?? []) {
+        ids.add(ref.startsWith('export:') ? ref.slice('export:'.length) : ref);
+      }
+    }
+    return ids;
+  });
 
   // Ticket #128: the shell's mutually exclusive UI is one reducer. Every flag
   // below is a projection of that state, never an independent boolean.
@@ -470,8 +529,24 @@
   async function refreshReports(conversationId = selectedId) {
     const client = ipc;
     if (!client || !conversationId) return;
-    const tasks = await safe(() => client.listGenerationTasks(conversationId), []);
-    if (conversationId === selectedId) generationTasks = tasks;
+    // Claim a sequence first: a slow earlier response must not wipe a newer
+    // list, and an IPC failure must surface instead of blanking (T3 R-07).
+    reportUIs = nextReportSeq(reportUIs, conversationId);
+    const seq = reportUIFor(reportUIs, conversationId).seq;
+    let tasks: GenerationTask[];
+    try {
+      tasks = await client.listGenerationTasks(conversationId);
+    } catch (cause) {
+      if (reportUIFor(reportUIs, conversationId).seq !== seq) return;
+      reportUIs = setReportError(reportUIs, conversationId, cause instanceof Error ? cause.message : String(cause));
+      return;
+    }
+    if (reportUIFor(reportUIs, conversationId).seq !== seq) return;
+    if (conversationId !== selectedId) return;
+    generationTasks = tasks;
+    for (const task of tasks) {
+      if (task.currentRunId) knownReportRunIds.add(task.currentRunId);
+    }
   }
 
   // Reconnect to a live run: rebuild its UI from the persisted snapshot and
@@ -652,13 +727,19 @@
   async function select(id: string) {
     if (!ipc || id === selectedId) return;
     selectedId = id;
-    detail = await ipc.getConversation(id);
+    const loaded = await ipc.getConversation(id);
+    // A second selection may have landed while the first was in flight; only
+    // the latest one paints (T3 R-07: stale responses never write).
+    if (id !== selectedId) return;
+    detail = loaded;
     stickToBottom = true;
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
     // A conversation keeps its own lifecycle and run UI, so switching only
     // projects what that chat already has; it never resets or hydrates over it.
     await refreshRuns(id);
+    if (id !== selectedId) return;
     await refreshReports(id);
+    if (id !== selectedId) return;
     await hydrateConversation(id);
   }
 
@@ -716,11 +797,39 @@
     }
   }
 
+  // Report-owned events take the report path only: they refresh the task
+  // list and populate the scoped report error/notice. They never reach a
+  // ChatRun, so a failed draft cannot surface as a chat error (T3 R-02).
+  function applyReportEvent(conversationId: string, event: RunEvent): void {
+    const payload = (event.payload ?? {}) as { message?: unknown; exhausted?: unknown };
+    if (event.type === 'generation.budget' && payload.exhausted === true) {
+      reportUIs = setReportNotice(reportUIs, conversationId, i18n.t('reportBudgetExhausted'));
+    }
+    if (event.type === 'run.failed') {
+      const message = typeof payload.message === 'string' && payload.message ? payload.message : 'run failed';
+      reportUIs = setReportError(reportUIs, conversationId, message);
+      reportUIs = setReportRunActive(reportUIs, conversationId, false);
+    } else if (event.type === 'run.cancelled' || event.type === 'run.completed') {
+      reportUIs = setReportRunActive(reportUIs, conversationId, false);
+    }
+    void refreshReports(conversationId);
+  }
+
+  function isReportEvent(event: RunEvent): boolean {
+    return event.type.startsWith('generation.') || reportRunIds.has(event.runId);
+  }
+
   // Live events feed the ChatRun of the conversation they belong to, plus the
   // Diagnostics usage log. Restore replays go through run.restore instead, so
   // history is never double-counted. The owner is always explicit (#147): a
   // background stream must never write into the chat the reader is viewing.
   function applyEvent(conversationId: string, event: RunEvent): void {
+    // Report runs have their own path: scoped error/notice plus a task-list
+    // refresh, never a ChatRun write and never a chat settle (T3 R-02).
+    if (isReportEvent(event)) {
+      applyReportEvent(conversationId, event);
+      return;
+    }
     const owner = runStore.for(conversationId);
     owner.apply(event);
     // The first event adopts the run id (#134); mirror it so the settling edge
@@ -1025,26 +1134,41 @@
   type ReportCreateRequest = {
     title: string;
     prompt: string;
+    projectId: string;
     outline: { id: string; title: string; requirements: string }[];
     budgetTokens: number;
   };
 
-  async function createReport(req: ReportCreateRequest) {
-    if (!ipc || !selectedId) return;
-    reportError = '';
+  // Creates are scoped to the visible conversation and report success back so
+  // the form resets only after the task exists (T3 R-09). A missing provider
+  // is refused up front; there is no 'gpt-test' fallback in the report path.
+  async function createReport(req: ReportCreateRequest): Promise<boolean> {
+    const owner = selectedId;
+    if (!ipc || !owner) return false;
+    if (!providerId) {
+      reportUIs = setReportError(reportUIs, owner, i18n.t('connectProviderFirst'));
+      return false;
+    }
+    reportUIs = setReportCreating(reportUIs, owner, true);
+    reportUIs = setReportError(reportUIs, owner, '');
     try {
       await ipc.startGeneration({
-        conversationId: selectedId,
+        conversationId: owner,
+        projectId: req.projectId || undefined,
         title: req.title,
         prompt: req.prompt,
         outline: req.outline,
         budgetTokens: req.budgetTokens,
-        modelRef: modelId || 'gpt-test',
-        providerId: providerId,
+        modelRef: modelId || undefined,
+        providerId,
       });
-      await refreshReports();
+      await refreshReports(owner);
+      return true;
     } catch (cause) {
-      reportError = cause instanceof Error ? cause.message : String(cause);
+      reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
+      return false;
+    } finally {
+      reportUIs = setReportCreating(reportUIs, owner, false);
     }
   }
 
@@ -1053,56 +1177,67 @@
   function draftReport(action: 'approve' | 'resume') {
     const task = activeReport;
     if (!ipc || !task) return;
-    reportRunActive = true;
-    reportError = '';
+    const owner = task.conversationId || selectedId;
+    reportUIs = setReportRunActive(reportUIs, owner, true);
+    reportUIs = setReportError(reportUIs, owner, '');
     const pending = action === 'approve'
       ? ipc.approveOutline(task.id, listenerFor(task.conversationId))
       : ipc.resumeGeneration(task.id, listenerFor(task.conversationId));
     void Promise.resolve(pending)
-      .catch((cause) => { reportError = cause instanceof Error ? cause.message : String(cause); })
+      .then((handle) => {
+        if (handle?.runId) knownReportRunIds.add(handle.runId);
+      })
+      .catch((cause) => {
+        reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
+      })
       .finally(() => {
-        reportRunActive = false;
-        void refreshReports();
+        reportUIs = setReportRunActive(reportUIs, owner, false);
+        void refreshReports(owner);
       });
   }
 
-  async function pauseReport() {
+  // Pause and Cancel share one in-flight guard per conversation: both buttons
+  // stay disabled until the first one lands, so a double click cannot issue
+  // two settles for the same task (T3 R-08).
+  async function settleReport(kind: 'pause' | 'cancel') {
     const task = activeReport;
     if (!ipc || !task) return;
-    reportError = '';
+    const owner = task.conversationId || selectedId;
+    if (reportUIFor(reportUIs, owner).acting) return;
+    reportUIs = setReportActing(reportUIs, owner, true);
+    reportUIs = setReportError(reportUIs, owner, '');
     try {
-      await ipc.pauseGeneration(task.id);
-      await refreshReports();
+      if (kind === 'pause') await ipc.pauseGeneration(task.id);
+      else await ipc.cancelGeneration(task.id);
+      await refreshReports(owner);
     } catch (cause) {
-      reportError = cause instanceof Error ? cause.message : String(cause);
+      reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      reportUIs = setReportActing(reportUIs, owner, false);
     }
   }
 
-  async function cancelReport() {
-    const task = activeReport;
-    if (!ipc || !task) return;
-    reportError = '';
-    try {
-      await ipc.cancelGeneration(task.id);
-      await refreshReports();
-    } catch (cause) {
-      reportError = cause instanceof Error ? cause.message : String(cause);
-    }
+  function pauseReport() {
+    void settleReport('pause');
+  }
+
+  function cancelReport() {
+    void settleReport('cancel');
   }
 
   // Editing commands append immutable versions; the section list is reloaded
   // from the canonical task after each one so the UI shows the newest version.
-  async function reportEdit(action: () => Promise<void>) {
+  async function reportEdit(action: () => Promise<void>, owner = selectedId) {
     if (!ipc) return;
-    reportEditBusy = true;
-    reportError = '';
+    reportUIs = setReportEditBusy(reportUIs, owner, true);
+    reportUIs = setReportError(reportUIs, owner, '');
     try {
       await action();
-      await refreshReports();
+      await refreshReports(owner);
     } catch (cause) {
-      reportError = cause instanceof Error ? cause.message : String(cause);
+      reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
     } finally {
-      reportEditBusy = false;
+      reportUIs = setReportEditBusy(reportUIs, owner, false);
     }
   }
 
@@ -1138,13 +1273,50 @@
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
-    reportNotice = '';
+    const owner = task.conversationId || selectedId;
     void reportEdit(
       async () => {
         const result = await client.exportReport(task.id);
-        reportNotice = `${result.ref} — ${i18n.t('reportVersion')} ${result.version}`;
+        reportUIs = setReportNotice(
+          reportUIs,
+          owner,
+          `${result.ref} — ${i18n.t('reportVersion')} ${result.version}`,
+          result.artifactId,
+        );
       },
+      owner,
     );
+  }
+
+  function openReportExport() {
+    const id = reportUIFor(reportUIs, selectedId).exportArtifactId;
+    if (id) void openArtifactById(id);
+  }
+
+  function selectReportTask(taskId: string) {
+    reportSelection = { ...reportSelection, [selectedId]: taskId };
+  }
+
+  async function deleteReport(taskId: string) {
+    const client = ipc;
+    if (!client) return;
+    const owner = selectedId;
+    try {
+      await client.deleteGenerationTask(taskId);
+      await refreshReports(owner);
+    } catch (cause) {
+      reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
+  function extendReportBudget(req: { taskId: string; additionalTokens: number }) {
+    const client = ipc;
+    if (!client) return;
+    const owner = selectedId;
+    void reportEdit(async () => {
+      await client.extendBudget(req.taskId, req.additionalTokens);
+      await refreshReports(owner);
+    }, owner);
   }
 
   async function search() {
@@ -1219,8 +1391,13 @@
     generationTasks = generationTasks.filter((task) => task.conversationId !== target.id);
     searchResults = searchResults.filter((result) => result.conversationId !== target.id);
     delete badges[target.id];
-    // A deleted conversation takes its run UI and send lifecycle with it.
+    // A deleted conversation takes its run UI, send lifecycle and report UI with it.
     runStore.forget(target.id);
+    reportUIs = forgetReportUI(reportUIs, target.id);
+    if (target.id in reportSelection) {
+      const { [target.id]: _goneReport, ...keptSelection } = reportSelection;
+      reportSelection = keptSelection;
+    }
     if (target.id in lifecycles) {
       const { [target.id]: _gone, ...rest } = lifecycles;
       lifecycles = rest;
@@ -1669,7 +1846,7 @@
       <section class="view wide" data-testid="artifacts-view">
         <h1>{i18n.t('artifacts')}</h1>
         <ArtifactLibrary
-          {artifacts}
+          artifacts={artifacts.filter((item) => !hiddenReportArtifactIds.has(item.id))}
           onRecover={(id) => void recoverArtifact(id)}
           data={fixtureArtifactData}
           pendingSource={new URLSearchParams(location.search).get('stream') === '1'
@@ -1682,10 +1859,23 @@
     {:else if view === 'report'}
       <Report
         task={activeReport}
+        tasks={generationTasks}
         phase={reportPhase}
         error={reportError}
         notice={reportNotice}
-        onCreate={(req) => void createReport(req)}
+        exportArtifactId={reportExportArtifactId}
+        creating={reportCreating}
+        acting={reportActing}
+        budgetExhausted={reportBudgetExhausted}
+        conversationTitle={detail?.conversation.title ?? ''}
+        projectName={projects.find((p) => p.id === detail?.conversation.projectId)?.name ?? ''}
+        {projects}
+        projectId={detail?.conversation.projectId ?? ''}
+        {profiles}
+        {providerId}
+        {models}
+        {modelId}
+        onCreate={(req) => createReport(req)}
         onApprove={() => draftReport('approve')}
         onPause={() => void pauseReport()}
         onResume={() => draftReport('resume')}
@@ -1695,6 +1885,12 @@
         onRewriteSelection={(req) => rewriteReportSection(req)}
         onContinueSection={(req) => continueReportSection(req)}
         onExport={() => exportReport()}
+        onOpenExport={() => openReportExport()}
+        onSelectTask={(id) => selectReportTask(id)}
+        onDeleteTask={(id) => void deleteReport(id)}
+        onSelectProvider={(id) => void selectProfile(id)}
+        onSelectModel={(id) => selectChoice('model', id)}
+        onExtendBudget={(req) => extendReportBudget(req)}
       />
     {:else}
       <section class="view" data-testid="settings-view">
@@ -1908,8 +2104,6 @@
     background: var(--surface); color: var(--text); font: inherit;
   }
   .inline-edit button, .search-form button { height: 38px; padding: 0 14px; border-radius: var(--r-control); border-color: var(--line-strong); color: var(--text); }
-  button.primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
-  button.primary:hover:not(:disabled) { background: var(--ink-btn); }
 
   .thread { flex: 1; overflow-y: auto; padding: 8px 24px 40px; }
   .reading-column { width: 100%; max-width: 720px; margin: 0 auto; }
@@ -1965,9 +2159,6 @@
   .rejection-title { font-weight: 600; color: var(--danger); }
   .rejection-reason { font-size: 13.5px; color: var(--mute); overflow-wrap: anywhere; }
 
-  .view { flex: 1; overflow-y: auto; padding: 36px 24px; max-width: 720px; width: 100%; margin: 0 auto; }
-  .view.wide { max-width: 1040px; }
-  .view h1 { margin: 0 0 20px; font: 400 34px/1.15 var(--serif); letter-spacing: -0.01em; white-space: normal; }
   .search-form { position: relative; display: flex; gap: 8px; margin-bottom: 16px; }
   .search-form input { padding-left: 38px; }
   .search-icon { position: absolute; left: 12px; top: 10px; color: var(--faint); pointer-events: none; }
@@ -1981,7 +2172,6 @@
   .project-name { display: inline-flex; align-items: center; gap: 10px; }
   .project-name :global(svg) { color: var(--mute); }
   .project-row .num { color: var(--mute); font-size: 13px; }
-  .setting-button { height: 34px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); white-space: nowrap; }
   .switch { position: relative; width: 40px; height: 24px; flex: none; padding: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 160ms var(--ease-out); }
   .switch:hover:not(:disabled) { background: var(--line-strong); }
   .switch[aria-pressed='true'], .switch[aria-pressed='true']:hover:not(:disabled) { background: var(--violet); }

@@ -326,6 +326,28 @@ func (s *Service) CancelGeneration(ctx context.Context, taskID string) error {
 	return nil
 }
 
+// ExtendBudget adds tokens to a paused or failed task's budget so drafting can
+// resume after a budget pause. Only settled-but-resumable tasks may grow; a
+// drafting task already owns its budget and terminal tasks never resume.
+func (s *Service) ExtendBudget(ctx context.Context, taskID string, additionalTokens int64) (*domain.GenerationTask, error) {
+	if additionalTokens <= 0 {
+		return nil, domain.ErrInvalidArgument
+	}
+	task, err := s.store.GetGenerationTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if task.Status != domain.GenerationPaused && task.Status != domain.GenerationFailed {
+		return nil, domain.ErrIllegalTransition
+	}
+	task.BudgetTokens = min(task.BudgetTokens+additionalTokens, maxGenerationBudget)
+	task.UpdatedAt = s.cfg.Now()
+	if err := s.store.UpdateGenerationTask(ctx, task); err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
 func (s *Service) GetGenerationTask(ctx context.Context, taskID string) (*domain.GenerationTask, error) {
 	return s.store.GetGenerationTask(ctx, taskID)
 }

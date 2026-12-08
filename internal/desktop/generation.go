@@ -110,6 +110,7 @@ type GenerationCommands interface {
 	ExportReport(ctx context.Context, taskID string) (ReportExportDTO, error)
 	ListAllGenerationTasks(ctx context.Context) ([]GenerationTaskDTO, error)
 	DeleteGenerationTask(ctx context.Context, taskID string) error
+	ExtendBudget(ctx context.Context, taskID string, additionalTokens int64) (GenerationTaskDTO, error)
 }
 
 var _ GenerationCommands = (*Service)(nil)
@@ -241,6 +242,15 @@ func generationHandleDTO(handle *appsvc.GenerationHandle) GenerationHandleDTO {
 		TaskID: handle.Task.ID, RunID: handle.RunID,
 		Events: handle.Events(), Abort: handle.Abort,
 	}
+}
+
+// ExtendBudget grows a paused or failed task's token budget (T3 R-10).
+func (s *Service) ExtendBudget(ctx context.Context, taskID string, additionalTokens int64) (GenerationTaskDTO, error) {
+	task, err := s.svc.ExtendBudget(ctx, taskID, additionalTokens)
+	if err != nil {
+		return GenerationTaskDTO{}, err
+	}
+	return generationTaskDTO(*task), nil
 }
 
 func generationTaskDTO(task domain.GenerationTask) GenerationTaskDTO {
