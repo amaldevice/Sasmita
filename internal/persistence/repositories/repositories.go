@@ -35,8 +35,8 @@ func parseStamp(s string) time.Time {
 
 func (s *Store) CreateProject(ctx context.Context, p *domain.Project) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO projects(id, name, root_uri, created_at, updated_at) VALUES(?,?,?,?,?)`,
-		p.ID, p.Name, p.RootURI, stamp(p.CreatedAt), stamp(p.UpdatedAt))
+		`INSERT INTO projects(id, name, root_uri, instructions, created_at, updated_at) VALUES(?,?,?,?,?,?)`,
+		p.ID, p.Name, p.RootURI, p.Instructions, stamp(p.CreatedAt), stamp(p.UpdatedAt))
 	return err
 }
 
@@ -549,8 +549,8 @@ func (s *Store) GetProject(ctx context.Context, id string) (*domain.Project, err
 	var p domain.Project
 	var created, updated string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, root_uri, created_at, updated_at FROM projects WHERE id = ?`, id,
-	).Scan(&p.ID, &p.Name, &p.RootURI, &created, &updated)
+		`SELECT id, name, root_uri, instructions, created_at, updated_at FROM projects WHERE id = ?`, id,
+	).Scan(&p.ID, &p.Name, &p.RootURI, &p.Instructions, &created, &updated)
 	if err == sql.ErrNoRows {
 		return nil, domain.ErrNotFound
 	}
@@ -561,10 +561,43 @@ func (s *Store) GetProject(ctx context.Context, id string) (*domain.Project, err
 	return &p, nil
 }
 
+// UpdateProject renames a project and replaces its instructions and root URI.
+// An empty root URI means the project has no folder.
+func (s *Store) UpdateProject(ctx context.Context, id, name, rootURI, instructions string, at time.Time) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.ErrInvalidArgument
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE projects SET name = ?, root_uri = ?, instructions = ?, updated_at = ? WHERE id = ?`,
+		name, rootURI, instructions, stamp(at), id)
+	if err != nil {
+		return err
+	}
+	return changed(res)
+}
+
+// CountProjectConversations reports how many chats belong to a project. The
+// project list uses it for the workspace cards (#178).
+func (s *Store) CountProjectConversations(ctx context.Context, projectID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM conversations WHERE project_id = ?`, projectID).Scan(&n)
+	return n, err
+}
+
+// CountProjectDocuments reports how many reference documents a project holds.
+func (s *Store) CountProjectDocuments(ctx context.Context, projectID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM project_documents WHERE project_id = ?`, projectID).Scan(&n)
+	return n, err
+}
+
 // ListProjects omits the internal no-project sentinel row.
 func (s *Store) ListProjects(ctx context.Context) ([]domain.Project, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, root_uri, created_at, updated_at
+		`SELECT id, name, root_uri, instructions, created_at, updated_at
 		 FROM projects WHERE id <> '' ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
 		return nil, err
@@ -574,7 +607,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]domain.Project, error) {
 	for rows.Next() {
 		var p domain.Project
 		var created, updated string
-		if err := rows.Scan(&p.ID, &p.Name, &p.RootURI, &created, &updated); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.RootURI, &p.Instructions, &created, &updated); err != nil {
 			return nil, err
 		}
 		p.CreatedAt, p.UpdatedAt = parseStamp(created), parseStamp(updated)

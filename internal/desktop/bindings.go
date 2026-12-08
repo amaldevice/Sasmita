@@ -40,13 +40,33 @@ type ConversationPageDTO struct {
 }
 
 // ProjectDTO exposes only the fields the shell needs. An empty RootURI means
-// the project has no folder (and neither do its conversations).
+// the project has no folder (and neither do its conversations). Counts feed
+// the workspace cards (#178) without extra round trips.
 type ProjectDTO struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	RootURI   string    `json:"rootUri"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID                string    `json:"id"`
+	Name              string    `json:"name"`
+	RootURI           string    `json:"rootUri"`
+	Instructions      string    `json:"instructions"`
+	ConversationCount int       `json:"conversationCount"`
+	DocumentCount     int       `json:"documentCount"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
+}
+
+// ProjectDocumentDTO is one reference document of a project: metadata only,
+// never content. Status is indexed, no_text_layer, skipped or error.
+type ProjectDocumentDTO struct {
+	ID           string    `json:"id"`
+	ProjectID    string    `json:"projectId"`
+	RelPath      string    `json:"relPath"`
+	Format       string    `json:"format"`
+	Title        string    `json:"title"`
+	SizeBytes    int64     `json:"sizeBytes"`
+	Status       string    `json:"status"`
+	ErrorMessage string    `json:"errorMessage,omitempty"`
+	PartCount    int       `json:"partCount"`
+	IndexedAt    time.Time `json:"indexedAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 // SearchResultDTO is one full-text search hit; Snippet is a plain-text excerpt.
@@ -240,6 +260,23 @@ type Bindings interface {
 	DeleteConversation(ctx context.Context, conversationID string) error
 	SearchConversations(ctx context.Context, query string, limit int) ([]SearchResultDTO, error)
 	ListProjects(ctx context.Context) ([]ProjectDTO, error)
+	// CreateProject validates the name and returns the stored row.
+	CreateProject(ctx context.Context, name string) (ProjectDTO, error)
+	// GetProject returns one project including its instructions.
+	GetProject(ctx context.Context, projectID string) (ProjectDTO, error)
+	// UpdateProject renames a project and replaces its instructions and root URI.
+	UpdateProject(ctx context.Context, projectID, name, rootURI, instructions string) (ProjectDTO, error)
+	// DeleteProject removes the project; its chats move to Tanpa proyek.
+	DeleteProject(ctx context.Context, projectID string) error
+	// ImportProjectDocument copies an absolute source path into the managed
+	// docs directory and indexes it. The shell owns the file dialog.
+	ImportProjectDocument(ctx context.Context, projectID, srcPath string) (ProjectDocumentDTO, error)
+	// ListProjectDocuments returns a project's reference documents as metadata.
+	ListProjectDocuments(ctx context.Context, projectID string) ([]ProjectDocumentDTO, error)
+	// ReindexProjectDocument re-extracts the stored file and replaces its chunks.
+	ReindexProjectDocument(ctx context.Context, documentID string) (ProjectDocumentDTO, error)
+	// DeleteProjectDocument drops the index rows and the managed file.
+	DeleteProjectDocument(ctx context.Context, documentID string) error
 	// ImportAttachments imports picked media and returns typed DTOs. Documents
 	// keep their path; raw bytes never cross this boundary.
 	ImportAttachments(ctx context.Context, conversationID string, paths []string) ([]AttachmentDTO, error)
@@ -439,12 +476,107 @@ func (s *Service) ListProjects(ctx context.Context) ([]ProjectDTO, error) {
 	}
 	out := make([]ProjectDTO, 0, len(projects))
 	for _, p := range projects {
-		out = append(out, ProjectDTO{
-			ID: p.ID, Name: p.Name, RootURI: p.RootURI,
+		dto := ProjectDTO{
+			ID: p.ID, Name: p.Name, RootURI: p.RootURI, Instructions: p.Instructions,
 			CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
-		})
+		}
+		// Counts degrade to zero: a card must render even when a count query
+		// fails, exactly like the bug-report aggregates (#176).
+		dto.ConversationCount, _ = s.svc.ProjectConversationCount(ctx, p.ID)
+		dto.DocumentCount, _ = s.svc.ProjectDocumentCount(ctx, p.ID)
+		out = append(out, dto)
 	}
 	return out, nil
+}
+
+// CreateProject validates the name in appsvc and returns the stored row.
+func (s *Service) CreateProject(ctx context.Context, name string) (ProjectDTO, error) {
+	p, err := s.svc.CreateProject(ctx, name)
+	if err != nil {
+		return ProjectDTO{}, err
+	}
+	return s.projectDTO(ctx, *p)
+}
+
+// GetProject returns one project including its instructions for the editor.
+func (s *Service) GetProject(ctx context.Context, projectID string) (ProjectDTO, error) {
+	p, err := s.svc.GetProject(ctx, projectID)
+	if err != nil {
+		return ProjectDTO{}, err
+	}
+	return s.projectDTO(ctx, *p)
+}
+
+// UpdateProject renames a project and replaces its instructions and root URI.
+func (s *Service) UpdateProject(ctx context.Context, projectID, name, rootURI, instructions string) (ProjectDTO, error) {
+	p, err := s.svc.UpdateProject(ctx, projectID, name, rootURI, instructions)
+	if err != nil {
+		return ProjectDTO{}, err
+	}
+	return s.projectDTO(ctx, *p)
+}
+
+// DeleteProject removes the project while its chats move to Tanpa proyek.
+// The managed docs directory is dropped by appsvc after the commit.
+func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
+	return s.svc.DeleteProject(ctx, projectID)
+}
+
+func (s *Service) projectDTO(ctx context.Context, p domain.Project) (ProjectDTO, error) {
+	dto := ProjectDTO{
+		ID: p.ID, Name: p.Name, RootURI: p.RootURI, Instructions: p.Instructions,
+		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+	}
+	dto.ConversationCount, _ = s.svc.ProjectConversationCount(ctx, p.ID)
+	dto.DocumentCount, _ = s.svc.ProjectDocumentCount(ctx, p.ID)
+	return dto, nil
+}
+
+// ImportProjectDocument copies an absolute source path into the managed docs
+// directory and indexes it. The shell owns the file dialog.
+func (s *Service) ImportProjectDocument(ctx context.Context, projectID, srcPath string) (ProjectDocumentDTO, error) {
+	doc, err := s.svc.ImportProjectDocument(ctx, projectID, srcPath)
+	if err != nil {
+		return ProjectDocumentDTO{}, err
+	}
+	return projectDocumentDTO(doc), nil
+}
+
+// ListProjectDocuments returns a project's reference documents as metadata.
+func (s *Service) ListProjectDocuments(ctx context.Context, projectID string) ([]ProjectDocumentDTO, error) {
+	docs, err := s.svc.ListProjectDocuments(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ProjectDocumentDTO, 0, len(docs))
+	for _, d := range docs {
+		out = append(out, projectDocumentDTO(d))
+	}
+	return out, nil
+}
+
+// ReindexProjectDocument re-extracts the stored file and replaces its chunks.
+// On extraction failure appsvc still returns the errored row for the badge.
+func (s *Service) ReindexProjectDocument(ctx context.Context, documentID string) (ProjectDocumentDTO, error) {
+	doc, err := s.svc.ReindexProjectDocument(ctx, documentID)
+	if err != nil {
+		return projectDocumentDTO(doc), err
+	}
+	return projectDocumentDTO(doc), nil
+}
+
+// DeleteProjectDocument drops the index rows and the managed file.
+func (s *Service) DeleteProjectDocument(ctx context.Context, documentID string) error {
+	return s.svc.DeleteProjectDocument(ctx, documentID)
+}
+
+func projectDocumentDTO(d repositories.ProjectDocument) ProjectDocumentDTO {
+	return ProjectDocumentDTO{
+		ID: d.ID, ProjectID: d.ProjectID, RelPath: d.RelPath, Format: d.Format,
+		Title: d.Title, SizeBytes: d.SizeBytes, Status: d.Status,
+		ErrorMessage: d.ErrorMessage, PartCount: d.PartCount,
+		IndexedAt: d.IndexedAt, UpdatedAt: d.UpdatedAt,
+	}
 }
 
 func (s *Service) StartRun(ctx context.Context, req StartRunRequestDTO) (RunHandleDTO, error) {

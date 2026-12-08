@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
 )
@@ -308,4 +309,46 @@ func (s *Store) mediaOwnerElsewhere(ctx context.Context, tx *sql.Tx, mediaID, co
 		return "", false, err
 	}
 	return owner, true, nil
+}
+
+// DeleteProject removes a project while preserving its chats: conversations
+// are reassigned to NoProjectID (the "Tanpa proyek" bucket) and keep their
+// history, runs and media. Documents and chunks are deleted explicitly first
+// so the FTS triggers stay consistent (mirroring ReplaceProjectDocChunks);
+// the managed docs directory on disk is the caller's to remove after commit.
+func (s *Store) DeleteProject(ctx context.Context, id string, at time.Time) error {
+	if id == domain.NoProjectID {
+		return domain.ErrInvalidArgument
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var exists int
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM projects WHERE id = ?`, id).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return domain.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE conversations SET project_id = ?, updated_at = ? WHERE project_id = ?`,
+		domain.NoProjectID, stamp(at), id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM project_doc_chunks WHERE project_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM project_documents WHERE project_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
