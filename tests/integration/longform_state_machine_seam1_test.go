@@ -99,13 +99,18 @@ func TestSeam1LongFormPausePersistsResetAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ApproveOutline(ctx, start.Task.ID); err != nil {
+	approved, err := svc.ApproveOutline(ctx, start.Task.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
 	waitForBlockedSection(t, first, 2)
 	if err := svc.PauseGeneration(ctx, start.Task.ID); err != nil {
 		t.Fatalf("PauseGeneration: %v", err)
 	}
+	// The cancelled drafting goroutine finishes its run writes asynchronously.
+	// Drain its terminal event first so the fresh handle's resume does not
+	// contend for the write lock on the same file (SQLITE_BUSY).
+	drainGeneration(t, approved)
 
 	// Fresh process: a new SQLite handle and a new service see the persisted
 	// reset, not the in-memory task the old goroutine still holds.

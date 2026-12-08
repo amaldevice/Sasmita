@@ -70,6 +70,59 @@ test('report resumes at the next queued section after restart', async ({ page })
   await expect(page.getByTestId('report-section-content')).toHaveCount(3);
 });
 
+/** R-09: a prompt alone is enough to plan a report. Empty outline entries are
+ *  fine when the prompt is non-empty; the outline is derived from it. */
+test('prompt-only outline creates a planned report', async ({ page }) => {
+  await page.goto('/?fake=1&reportstep=600');
+  await page.getByTestId('nav-report').click();
+
+  await page.getByTestId('report-title').fill('Kebun teh');
+  await page.getByTestId('report-prompt').fill('Sejarah kebun teh.\nPanen dan pengolahan.');
+  await page.getByTestId('report-create').click();
+
+  await expect(page.getByTestId('report-status')).toHaveText('awaiting_outline');
+  await expect(page.getByTestId('report-outline-item')).not.toHaveCount(0);
+});
+
+/** R-10: hitting the token budget pauses the task and says so, and the paused
+ *  task offers an extend-budget control that lets drafting resume. */
+test('budget exhaustion pauses with a notice and can be extended', async ({ page }) => {
+  await page.goto('/?fake=1&reportstep=100');
+  await page.getByTestId('nav-report').click();
+  const titles = page.getByTestId('report-outline-title');
+  await titles.nth(0).fill('Pendahuluan');
+  await titles.nth(1).fill('Metode');
+  await page.getByTestId('report-budget-input').fill('50');
+  await page.getByTestId('report-create').click();
+  await page.getByTestId('report-approve').click();
+
+  await expect
+    .poll(() => page.getByTestId('report-status').textContent(), { timeout: 10_000 })
+    .toBe('paused');
+  await expect(page.getByTestId('report-notice')).toContainText('Anggaran');
+  await expect(page.getByTestId('report-extend')).toBeVisible();
+
+  await page.getByTestId('report-extend-input').fill('50000');
+  await page.getByTestId('report-extend').click();
+  await page.getByTestId('report-resume').click();
+  await expect
+    .poll(() => page.getByTestId('report-status').textContent(), { timeout: 15_000 })
+    .toBe('completed');
+});
+
+/** R-11: a report run left behind by a reload never offers the chat Continue
+ *  banner. Report runs resume from the report view, not the thread. */
+test('report runs stay out of the chat interrupted banner', async ({ page }) => {
+  await page.goto('/?fake=1&reportstep=2000');
+  await page.getByTestId('nav-report').click();
+  await page.getByTestId('report-outline-title').nth(0).fill('Pendahuluan');
+  await page.getByTestId('report-create').click();
+  await page.getByTestId('report-approve').click();
+  await expect(page.getByTestId('report-status')).toHaveText('drafting');
+
+  await page.reload();
+  await expect(page.getByTestId('interrupted-run')).toHaveCount(0);
+});
 /** Every new label is present in both locales (story #78). */
 test('report labels are translated', async ({ page }) => {
   await page.goto('/?fake=1');

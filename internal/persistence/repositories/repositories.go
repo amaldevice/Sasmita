@@ -210,6 +210,12 @@ func decodeAttachments(raw string) []string {
 // UpdateRunStatus persists a transition only when TAD §8.3 allows it. A
 // terminal or recovered/interrupted state is never overwritten silently.
 func (s *Store) UpdateRunStatus(ctx context.Context, runID string, status domain.RunStatus, finishedAt *time.Time) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.updateRunStatusOnce(ctx, runID, status, finishedAt)
+	})
+}
+
+func (s *Store) updateRunStatusOnce(ctx context.Context, runID string, status domain.RunStatus, finishedAt *time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -247,16 +253,18 @@ func (s *Store) GetRun(ctx context.Context, id string) (*domain.Run, error) {
 	var status, started, attachments string
 	var finished sql.NullString
 	var original sql.NullString
+	var conversation sql.NullString
 	err := s.db.QueryRowContext(ctx,
 		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id
 		 FROM runs WHERE id = ?`, id,
-	).Scan(&r.ID, &r.ConversationID, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original)
+	).Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original)
 	if err == sql.ErrNoRows {
 		return nil, domain.ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	r.ConversationID = conversation.String
 	r.Status, r.StartedAt = domain.RunStatus(status), parseStamp(started)
 	r.Attachments = decodeAttachments(attachments)
 	if finished.Valid {
@@ -272,6 +280,18 @@ func (s *Store) GetRun(ctx context.Context, id string) (*domain.Run, error) {
 // AppendRunEvent assigns the next monotonic sequence number inside a
 // transaction and returns the fully populated event for immediate IPC delivery.
 func (s *Store) AppendRunEvent(ctx context.Context, runID, eventType string, payload json.RawMessage) (domain.RunEvent, error) {
+	var out domain.RunEvent
+	err := withBusyRetry(ctx, 20, func() error {
+		ev, err := s.appendRunEventOnce(ctx, runID, eventType, payload)
+		if err == nil {
+			out = ev
+		}
+		return err
+	})
+	return out, err
+}
+
+func (s *Store) appendRunEventOnce(ctx context.Context, runID, eventType string, payload json.RawMessage) (domain.RunEvent, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.RunEvent{}, err
@@ -401,10 +421,11 @@ func (s *Store) queryRuns(ctx context.Context, query string, args ...any) ([]dom
 	for rows.Next() {
 		var r domain.Run
 		var status, started, attachments string
-		var finished, original sql.NullString
-		if err := rows.Scan(&r.ID, &r.ConversationID, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original); err != nil {
+		var finished, original, conversation sql.NullString
+		if err := rows.Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original); err != nil {
 			return nil, err
 		}
+		r.ConversationID = conversation.String
 		r.Status, r.StartedAt = domain.RunStatus(status), parseStamp(started)
 		r.Attachments = decodeAttachments(attachments)
 		if finished.Valid {
@@ -430,14 +451,17 @@ func (s *Store) StartRetryTx(ctx context.Context, run *domain.Run, touchedAt tim
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id)
 		 VALUES(?,?,?,?,?,?,?,?,NULL,?)`,
-		run.ID, run.ConversationID, string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID),
+		run.ID, nullableID(run.ConversationID), string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID),
 	); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE conversations SET updated_at = ? WHERE id = ?`, stamp(touchedAt), run.ConversationID,
-	); err != nil {
-		return err
+	// A standalone Report run has no conversation to touch.
+	if run.ConversationID != "" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE conversations SET updated_at = ? WHERE id = ?`, stamp(touchedAt), run.ConversationID,
+		); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

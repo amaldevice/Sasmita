@@ -13,6 +13,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/modes"
+	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 )
 
 const (
@@ -53,12 +54,13 @@ func (h *GenerationHandle) Abort() {
 // StartGeneration creates a task with queued sections. The outline is supplied
 // by the caller (a planning step) or produced by one provider turn. No drafting
 // happens until ApproveOutline, so the user can correct the structure first.
+// An empty ConversationID creates a standalone Report with no chat and no
+// hidden/system conversation; ProjectID optionally links it to a Project.
 func (s *Service) StartGeneration(ctx context.Context, req domain.StartGenerationRequest) (*GenerationHandle, error) {
-	if strings.TrimSpace(req.ConversationID) == "" {
-		return nil, domain.ErrInvalidArgument
-	}
-	if _, err := s.store.GetConversation(ctx, req.ConversationID); err != nil {
-		return nil, err
+	if req.ConversationID != "" {
+		if _, err := s.store.GetConversation(ctx, req.ConversationID); err != nil {
+			return nil, err
+		}
 	}
 	provider, _, err := s.providerForRun(ctx, req.ProviderID)
 	if err != nil {
@@ -78,6 +80,7 @@ func (s *Service) StartGeneration(ctx context.Context, req domain.StartGeneratio
 			return nil, err
 		}
 	}
+	outline = normalizeOutlineIDs(outline)
 	if len(outline) == 0 {
 		return nil, domain.ErrOutlineRequired
 	}
@@ -96,8 +99,8 @@ func (s *Service) StartGeneration(ctx context.Context, req domain.StartGeneratio
 		})
 	}
 	task := &domain.GenerationTask{
-		ID: taskID, ConversationID: req.ConversationID, Title: req.Title,
-		Prompt: req.Prompt, ModelRef: modelRef, ProviderID: req.ProviderID,
+		ID: taskID, ConversationID: req.ConversationID, ProjectID: req.ProjectID, Title: req.Title,
+		Prompt: req.Prompt, ModelRef: modelRef, ProviderID: req.ProviderID, ModeID: generationModeID(req.ModeID),
 		Status: domain.GenerationAwaitingOutline, Outline: outline, Sections: sections,
 		BudgetTokens: s.generationBudget(ctx, req.BudgetTokens, provider, modelRef),
 		CreatedAt:    now, UpdatedAt: now,
@@ -129,16 +132,86 @@ func (s *Service) generateOutline(ctx context.Context, provider model.ModelProvi
 	}
 	raw := strings.TrimSpace(out.String())
 	if i := strings.Index(raw, "["); i >= 0 {
-		raw = raw[i:]
-	}
-	if i := strings.LastIndex(raw, "]"); i >= 0 {
-		raw = raw[:i+1]
+		if end, ok := matchJSONArray(raw[i:]); ok {
+			raw = raw[i : i+end+1]
+		} else if j := strings.LastIndex(raw, "]"); j > i {
+			raw = raw[i : j+1]
+		} else {
+			raw = raw[i:]
+		}
 	}
 	var items []domain.OutlineItem
 	if err := json.Unmarshal([]byte(raw), &items); err != nil {
 		return nil, domain.ErrOutlineRequired
 	}
-	return items, nil
+	return normalizeOutlineIDs(items), nil
+}
+
+// generationModeID keeps an explicit request mode and falls back to penulisan
+// only when the caller sent none (R-14).
+func generationModeID(req string) string {
+	if strings.TrimSpace(req) == "" {
+		return modes.ModePenulisan
+	}
+	return req
+}
+
+// normalizeOutlineIDs assigns default unique o{i+1} IDs to outline items that
+// arrive with an empty or duplicated ID, so continuity tracking never treats
+// two different sections as the same plan entry.
+func normalizeOutlineIDs(items []domain.OutlineItem) []domain.OutlineItem {
+	seen := make(map[string]bool, len(items))
+	for i := range items {
+		id := strings.TrimSpace(items[i].ID)
+		if id == "" || seen[id] {
+			id = fmt.Sprintf("o%d", i+1)
+			for n := 2; seen[id]; n++ {
+				id = fmt.Sprintf("o%d-%d", i+1, n)
+			}
+		}
+		seen[id] = true
+		items[i].ID = id
+	}
+	return items
+}
+
+// matchJSONArray returns the end offset (relative to raw, which must start
+// with '[') of the JSON array that starts at offset 0. Brackets inside
+// double-quoted strings (with backslash escapes) do not affect depth, so
+// trailing prose like "[1]" after the array cannot extend the match.
+func matchJSONArray(raw string) (int, bool) {
+	depth := 0
+	inString := false
+	escaped := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // generationBudget clamps a user budget to the provider's advertised context
@@ -213,12 +286,15 @@ func (s *Service) PauseGeneration(ctx context.Context, taskID string) error {
 		return domain.ErrIllegalTransition
 	}
 	runID := task.CurrentRunID
-	if runID != "" {
-		_ = s.runtime.Cancel(runID)
-	}
 	now := s.cfg.Now()
+	// The durable settle commits first: cancelling the run afterwards only
+	// wakes the drafting goroutine, which then sees the settled task and
+	// stops cleanly instead of racing the transition.
 	if err := s.store.SettleGenerationTask(ctx, taskID, task.Status, domain.GenerationPaused, runID, now); err != nil {
 		return err
+	}
+	if runID != "" {
+		_ = s.runtime.Cancel(runID)
 	}
 	task.Status = domain.GenerationPaused
 	task.UpdatedAt = now
@@ -237,16 +313,39 @@ func (s *Service) CancelGeneration(ctx context.Context, taskID string) error {
 		return domain.ErrIllegalTransition
 	}
 	runID := task.CurrentRunID
-	if runID != "" {
-		_ = s.runtime.Cancel(runID)
-	}
 	now := s.cfg.Now()
+	// Same ordering as pause: settle durably first, then wake the goroutine.
 	if err := s.store.SettleGenerationTask(ctx, taskID, task.Status, domain.GenerationCancelled, runID, now); err != nil {
 		return err
+	}
+	if runID != "" {
+		_ = s.runtime.Cancel(runID)
 	}
 	task.Status = domain.GenerationCancelled
 	task.UpdatedAt = now
 	return nil
+}
+
+// ExtendBudget adds tokens to a paused or failed task's budget so drafting can
+// resume after a budget pause. Only settled-but-resumable tasks may grow; a
+// drafting task already owns its budget and terminal tasks never resume.
+func (s *Service) ExtendBudget(ctx context.Context, taskID string, additionalTokens int64) (*domain.GenerationTask, error) {
+	if additionalTokens <= 0 {
+		return nil, domain.ErrInvalidArgument
+	}
+	task, err := s.store.GetGenerationTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if task.Status != domain.GenerationPaused && task.Status != domain.GenerationFailed {
+		return nil, domain.ErrIllegalTransition
+	}
+	task.BudgetTokens = min(task.BudgetTokens+additionalTokens, maxGenerationBudget)
+	task.UpdatedAt = s.cfg.Now()
+	if err := s.store.UpdateGenerationTask(ctx, task); err != nil {
+		return nil, err
+	}
+	return task, nil
 }
 
 func (s *Service) GetGenerationTask(ctx context.Context, taskID string) (*domain.GenerationTask, error) {
@@ -255,6 +354,18 @@ func (s *Service) GetGenerationTask(ctx context.Context, taskID string) (*domain
 
 func (s *Service) ListGenerationTasks(ctx context.Context, conversationID string) ([]domain.GenerationTask, error) {
 	return s.store.ListGenerationTasks(ctx, conversationID)
+}
+
+// ListAllGenerationTasks returns every Report across conversations, standalone
+// rows included, newest first. It backs the standalone Report history list.
+func (s *Service) ListAllGenerationTasks(ctx context.Context) ([]domain.GenerationTask, error) {
+	return s.store.ListAllGenerationTasks(ctx)
+}
+
+// DeleteGenerationTask removes one Report and its sections. A linked
+// conversation is untouched: deleting a Report never deletes a chat.
+func (s *Service) DeleteGenerationTask(ctx context.Context, taskID string) error {
+	return s.store.DeleteGenerationTask(ctx, taskID)
 }
 
 // beginGenerationRun starts a drafting attempt from a state the caller has
@@ -281,21 +392,12 @@ func (s *Service) beginGenerationRun(ctx context.Context, task *domain.Generatio
 	now := s.cfg.Now()
 	run := &domain.Run{
 		ID: s.cfg.NewID(), ConversationID: task.ConversationID, Status: domain.RunQueued,
-		ModelRef: task.ModelRef, ModeID: modes.ModePenulisan, ProviderID: task.ProviderID,
+		ModelRef: task.ModelRef, ModeID: generationModeID(task.ModeID), ProviderID: task.ProviderID,
 		StartedAt: now, OriginalRunID: originalRunID,
 	}
-	if err := s.store.StartRetryTx(ctx, run, now); err != nil {
-		return nil, err
-	}
-	switch from {
-	case domain.GenerationAwaitingOutline:
-		err = s.store.ApproveGenerationOutline(ctx, task.ID, run.ID, now)
-	case domain.GenerationPaused, domain.GenerationFailed:
-		err = s.store.ResumeGenerationRun(ctx, task.ID, from, run.ID, now)
-	default:
-		err = domain.ErrIllegalTransition
-	}
-	if err != nil {
+	// The run row and the drafting transition commit atomically: a rejected
+	// transition leaves no orphaned queued run behind (R-12).
+	if err := s.store.StartGenerationRunTx(ctx, run, task.ID, from, now); err != nil {
 		return nil, err
 	}
 	task.CurrentRunID = run.ID
@@ -402,7 +504,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 			if task.Status == domain.GenerationPaused || task.Status == domain.GenerationCancelled ||
 				task.Status == domain.GenerationFailed {
 				s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
-					domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: "report stopped"})
+					domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(task.Status)})
 			} else {
 				s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCompleted,
 					domain.EventRunCompleted, domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunCompleted)})
@@ -428,8 +530,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 				return
 			}
 			s.emitResetSections(persistCtx, stream, run, task)
-			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
-				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: "report paused"})
+			s.finishGenerationStopped(persistCtx, stream, run, task)
 			return
 		}
 
@@ -476,8 +577,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 				return
 			}
 			s.emitResetSections(persistCtx, stream, run, task)
-			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
-				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: "report paused"})
+			s.finishGenerationStopped(persistCtx, stream, run, task)
 			return
 		}
 		// Startup recovery or a user action may have settled this run/task while
@@ -499,6 +599,12 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 
 		section.State = domain.SectionDone
 		section.Content = body.String()
+		// An empty model turn is a provider failure, not a finished section:
+		// committing it would mark the plan done while writing nothing.
+		if strings.TrimSpace(section.Content) == "" {
+			s.failGeneration(ctx, persistCtx, run, stream, taskID, errors.New("model returned an empty section"))
+			return
+		}
 		// Commit the finished paragraph as a real immutable version when an
 		// artifact service is configured, so later revisions (#87) append to
 		// the same artifact instead of creating an unrelated one.
@@ -516,13 +622,12 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		}
 		section.Version = 1
 		section.UpdatedAt = s.cfg.Now()
-		if err := s.store.UpdateGenerationSection(persistCtx, section); err != nil {
-			s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
-			return
-		}
 		task.Sections[index] = *section
 		if usage != nil {
 			task.UsedTokens += usage.InputTokens + usage.OutputTokens
+			// Record provider-reported Report tokens in usage_records against
+			// this run, like chat turns do via persistUsage.
+			s.persistUsage(persistCtx, run, usage, 0, 0)
 		} else {
 			task.UsedTokens += modes.EstimateSwitch([]domain.Message{{
 				Role: domain.RoleAssistant, Content: domain.TextContent(section.Content),
@@ -536,13 +641,54 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		}
 		task.ContinuitySummary = continuitySummary(task)
 		task.UpdatedAt = s.cfg.Now()
-		if err := s.store.UpdateGenerationTask(persistCtx, task); err != nil {
+		// Section completion and task progress commit together, guarded by
+		// the durable drafting state and run. A pause/cancel/resume that
+		// landed first rejects with ErrIllegalTransition: that is a normal
+		// stop, not a failure, so the run is cancelled without RunFailed.
+		progress := repositories.GenerationProgress{
+			UsedTokens: task.UsedTokens, ArtifactIDs: task.ArtifactIDs,
+			References: task.References, ContinuitySummary: task.ContinuitySummary,
+		}
+		if err := s.store.CommitFinishedSection(persistCtx, taskID, run.ID, section, progress, task.UpdatedAt); err != nil {
+			if errors.Is(err, domain.ErrIllegalTransition) {
+				if settled, loadErr := s.store.GetGenerationTask(persistCtx, taskID); loadErr == nil &&
+					(settled.Status == domain.GenerationPaused || settled.Status == domain.GenerationCancelled || settled.Status == domain.GenerationFailed) {
+					s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+						domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(settled.Status)})
+					return
+				}
+			}
 			s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 			return
 		}
 		s.emitGenerationSection(persistCtx, stream, run, task, section)
 		s.emitGenerationBudget(persistCtx, stream, run.ID, task.ID, task.BudgetTokens, task.UsedTokens, false)
 	}
+}
+
+// stoppedGenerationMessage names a settled stop accurately: a cancelled
+// report says cancelled, a paused one says paused, anything else stopped.
+func stoppedGenerationMessage(status domain.GenerationStatus) string {
+	switch status {
+	case domain.GenerationCancelled:
+		return "report cancelled"
+	case domain.GenerationPaused:
+		return "report paused"
+	default:
+		return "report stopped"
+	}
+}
+
+// finishGenerationStopped closes a run whose task settled (paused, cancelled
+// or failed) while the provider was still working. It is a normal stop, not
+// a failure: no RunFailed and no error surfaced.
+func (s *Service) finishGenerationStopped(ctx context.Context, stream *eventStream, run *domain.Run, task *domain.GenerationTask) {
+	message := stoppedGenerationMessage(task.Status)
+	if fresh, err := s.store.GetGenerationTask(ctx, task.ID); err == nil {
+		message = stoppedGenerationMessage(fresh.Status)
+	}
+	s.finishGenerationRun(ctx, stream, run.ID, domain.RunCancelled,
+		domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: message})
 }
 
 // continuitySummary reuses context.Summary's fixed shape from compaction so the

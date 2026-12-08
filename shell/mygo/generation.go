@@ -53,6 +53,18 @@ func (s *shellService) ListGenerationTasks(ctx context.Context, conversationID s
 	return s.bindings.ListGenerationTasks(ctx, conversationID)
 }
 
+func (s *shellService) ListAllGenerationTasks(ctx context.Context) ([]desktop.GenerationTaskDTO, error) {
+	return s.bindings.ListAllGenerationTasks(ctx)
+}
+
+func (s *shellService) DeleteGenerationTask(ctx context.Context, taskID string) error {
+	return s.bindings.DeleteGenerationTask(ctx, taskID)
+}
+
+func (s *shellService) ExtendBudget(ctx context.Context, taskID string, additionalTokens int64) (desktop.GenerationTaskDTO, error) {
+	return s.bindings.ExtendBudget(ctx, taskID, additionalTokens)
+}
+
 // Long-form editing and export are synchronous pass-throughs. Storage and the
 // immutable-version rules live in appsvc/artifacts, never in the shell (ADR-0002).
 

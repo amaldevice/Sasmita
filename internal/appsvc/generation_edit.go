@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"regexp"
 	"strings"
 
 	"github.com/amaldevice/sasmita/internal/artifacts"
@@ -36,7 +37,12 @@ func (s *Service) editableSection(
 	if err != nil {
 		return nil, nil, err
 	}
-	if !task.OutlineApproved || task.Status == domain.GenerationCancelled {
+	// Only finished work may be revised: a queued section belongs to the #86
+	// drafter, a drafting task is owned by its run goroutine, and a
+	// cancelled task is terminal. Letting an edit through in those states
+	// would race executeGeneration over UpdateGenerationTask.
+	if !task.OutlineApproved || task.Status == domain.GenerationCancelled ||
+		task.Status == domain.GenerationDrafting {
 		return nil, nil, domain.ErrIllegalTransition
 	}
 	for i := range task.Sections {
@@ -54,16 +60,18 @@ func (s *Service) editableSection(
 
 // draftSectionText asks the model for a section turn. The active context stays
 // bounded: the outline, a continuity summary, selected references and the
-// current section's requirements, never an earlier section's paragraphs.
+// current section's requirements, never an earlier section's paragraphs. The
+// returned Usage is provider-reported (nil when the provider sent none) so
+// callers can fold edit tokens into the task budget.
 func (s *Service) draftSectionText(
 	ctx context.Context, task *domain.GenerationTask, section *domain.ReportSection, directive string,
-) (string, error) {
+) (string, *model.Usage, error) {
 	provider, _, err := s.providerForRun(ctx, task.ProviderID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if provider == nil {
-		return "", ErrProviderUnavailable
+		return "", nil, ErrProviderUnavailable
 	}
 	history := generationHistory(task, section)
 	if text := strings.TrimSpace(directive); text != "" {
@@ -71,18 +79,22 @@ func (s *Service) draftSectionText(
 	}
 	request := (ctxlayout.Builder{}).Build(task.ConversationID, task.ModelRef, task.CurrentRunID, history)
 	var body strings.Builder
+	var usage *model.Usage
 	if err := provider.Stream(ctx, request, func(ev model.StreamEvent) {
-		if ev.Kind == model.EventTextDelta {
+		switch ev.Kind {
+		case model.EventTextDelta:
 			body.WriteString(ev.Text)
+		case model.EventUsage:
+			usage = ev.Usage
 		}
 	}); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	text := strings.TrimSpace(body.String())
 	if text == "" {
-		return "", errors.New("model returned an empty section")
+		return "", nil, errors.New("model returned an empty section")
 	}
-	return text, nil
+	return text, usage, nil
 }
 
 // saveSectionVersion writes content as a new immutable artifact version. The
@@ -120,22 +132,71 @@ func (s *Service) saveSectionVersion(ctx context.Context, section *domain.Report
 }
 
 // persistEditedSection commits the section and recomputes the derived
-// continuity summary from the task's finished sections.
+// continuity summary. The edit loaded its task snapshot before the LLM call,
+// so this merges into a freshly reloaded task: progress, references and
+// artifact IDs committed concurrently (e.g. an export marker) survive, and an
+// edit that lands after a settle is rejected instead of overwriting it.
 func (s *Service) persistEditedSection(
-	ctx context.Context, task *domain.GenerationTask, section *domain.ReportSection,
+	ctx context.Context, taskID string, section *domain.ReportSection, usedDelta int64,
 ) error {
-	for i := range task.Sections {
-		if task.Sections[i].ID == section.ID {
-			task.Sections[i] = *section
+	fresh, err := s.store.GetGenerationTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if !fresh.OutlineApproved || fresh.Status == domain.GenerationCancelled ||
+		fresh.Status == domain.GenerationDrafting {
+		return domain.ErrIllegalTransition
+	}
+	found := false
+	for i := range fresh.Sections {
+		if fresh.Sections[i].ID == section.ID {
+			fresh.Sections[i] = *section
+			found = true
 			break
 		}
 	}
+	if !found {
+		return domain.ErrNotFound
+	}
+	// The section row is still committed through its own transition-guarded
+	// write; a concurrent state change rejects here before the task moves.
 	if err := s.store.UpdateGenerationSection(ctx, section); err != nil {
 		return err
 	}
-	task.ContinuitySummary = continuitySummary(task)
-	task.UpdatedAt = s.cfg.Now()
-	return s.store.UpdateGenerationTask(ctx, task)
+	// Keep a section artifact this edit seeded (RewriteSelection on a section
+	// whose artifact predates versioning) without dropping references a
+	// concurrent write added.
+	if section.ArtifactID != "" {
+		known := false
+		for _, id := range fresh.ArtifactIDs {
+			if id == section.ArtifactID {
+				known = true
+				break
+			}
+		}
+		if !known {
+			fresh.ArtifactIDs = append(fresh.ArtifactIDs, section.ArtifactID)
+		}
+	}
+	fresh.UsedTokens += usedDelta
+	fresh.ContinuitySummary = continuitySummary(fresh)
+	fresh.UpdatedAt = s.cfg.Now()
+	if err := s.store.UpdateGenerationTask(ctx, fresh); err != nil {
+		return err
+	}
+	return nil
+}
+
+// recordEditUsage files provider-reported edit tokens into usage_records so a
+// Regenerate/Continue stays visible in Diagnostics like drafting does
+// (spec #175 pt.2, R-10). Edits run outside a generation run, so they are
+// attributed to the task's last run; without one there is nothing to attach
+// the row to and the tokens already landed in UsedTokens above.
+func (s *Service) recordEditUsage(ctx context.Context, task *domain.GenerationTask, editUsage *model.Usage) {
+	if editUsage == nil || task.CurrentRunID == "" {
+		return
+	}
+	s.persistUsage(ctx, &domain.Run{ID: task.CurrentRunID}, editUsage, 0, 0)
 }
 
 // ApproveSection records the writer's approval of the current version. It
@@ -164,7 +225,7 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 	}
 	directive := fmt.Sprintf("REGENERATE SECTION %d: %s\nWrite a fresh version that still meets the requirements.",
 		section.Position, section.Title)
-	content, err := s.draftSectionText(ctx, task, section, directive)
+	content, editUsage, err := s.draftSectionText(ctx, task, section, directive)
 	if err != nil {
 		return nil, err
 	}
@@ -176,9 +237,14 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 	section.Version = version
 	section.State = domain.SectionDone
 	section.UpdatedAt = s.cfg.Now()
-	if err := s.persistEditedSection(ctx, task, section); err != nil {
+	var usedDelta int64
+	if editUsage != nil {
+		usedDelta = editUsage.InputTokens + editUsage.OutputTokens
+	}
+	if err := s.persistEditedSection(ctx, task.ID, section, usedDelta); err != nil {
 		return nil, err
 	}
+	s.recordEditUsage(ctx, task, editUsage)
 	return section, nil
 }
 
@@ -223,7 +289,7 @@ func (s *Service) RewriteSelection(
 	section.Version = latest.Number
 	section.State = domain.SectionDone
 	section.UpdatedAt = s.cfg.Now()
-	if err := s.persistEditedSection(ctx, task, section); err != nil {
+	if err := s.persistEditedSection(ctx, task.ID, section, 0); err != nil {
 		return nil, err
 	}
 	return section, nil
@@ -243,11 +309,11 @@ func (s *Service) ContinueSection(
 	if text := strings.TrimSpace(instruction); text != "" {
 		directive += "\nWriter instruction: " + text
 	}
-	continuation, err := s.draftSectionText(ctx, task, section, directive)
+	continuation, editUsage, err := s.draftSectionText(ctx, task, section, directive)
 	if err != nil {
 		return nil, err
 	}
-	content := strings.TrimRight(section.Content, "\n") + " " + continuation
+	content := strings.TrimRight(section.Content, "\n") + "\n\n" + continuation
 	version, err := s.saveSectionVersion(ctx, section, content)
 	if err != nil {
 		return nil, err
@@ -256,9 +322,14 @@ func (s *Service) ContinueSection(
 	section.Version = version
 	section.State = domain.SectionDone
 	section.UpdatedAt = s.cfg.Now()
-	if err := s.persistEditedSection(ctx, task, section); err != nil {
+	var usedDelta int64
+	if editUsage != nil {
+		usedDelta = editUsage.InputTokens + editUsage.OutputTokens
+	}
+	if err := s.persistEditedSection(ctx, task.ID, section, usedDelta); err != nil {
 		return nil, err
 	}
+	s.recordEditUsage(ctx, task, editUsage)
 	return section, nil
 }
 
@@ -277,13 +348,13 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 	if err != nil {
 		return nil, err
 	}
-	exportID := ""
-	for _, ref := range task.ArtifactIDs {
-		if strings.HasPrefix(ref, reportExportMarker) {
-			exportID = strings.TrimPrefix(ref, reportExportMarker)
-			break
-		}
+	// Re-resolve the stable export against durable state: an export that
+	// committed concurrently already owns the history, so this call must
+	// version that artifact instead of forking a duplicate.
+	if fresh, err := s.store.GetGenerationTask(ctx, taskID); err == nil {
+		task = fresh
 	}
+	exportID := exportMarkerID(task.ArtifactIDs)
 	// Each export carries its own sequence marker so a second export of an
 	// unchanged report is still a distinct immutable version.
 	exportNumber := 1
@@ -303,10 +374,19 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 		if err != nil {
 			return nil, err
 		}
-		task.ArtifactIDs = append(task.ArtifactIDs, reportExportMarker+artifact.ID)
-		task.UpdatedAt = s.cfg.Now()
-		if err := s.store.UpdateGenerationTask(ctx, task); err != nil {
+		// Link the marker against a fresh snapshot: a concurrent edit may
+		// have moved the task since this call loaded it. If a concurrent
+		// export won first, its marker stands and the history stays single.
+		fresh, err := s.store.GetGenerationTask(ctx, taskID)
+		if err != nil {
 			return nil, err
+		}
+		if exportMarkerID(fresh.ArtifactIDs) == "" {
+			fresh.ArtifactIDs = append(fresh.ArtifactIDs, reportExportMarker+artifact.ID)
+			fresh.UpdatedAt = s.cfg.Now()
+			if err := s.store.UpdateGenerationTask(ctx, fresh); err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		artifact, err = editor.Rewrite(ctx, exportID, artifacts.RewriteInput{
@@ -326,7 +406,20 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 	}, nil
 }
 
-// renderReport is a plain, escaped HTML document. It records each section's
+// exportMarkerID returns the stable export artifact ID tagged inside a task's
+// artifact list, or "" when the report has never been exported.
+func exportMarkerID(ids []string) string {
+	for _, ref := range ids {
+		if strings.HasPrefix(ref, reportExportMarker) {
+			return strings.TrimPrefix(ref, reportExportMarker)
+		}
+	}
+	return ""
+}
+
+// renderReport is a plain, escaped HTML document. Each section body is split
+// on blank lines so every paragraph becomes its own block; a body without
+// blank lines still renders as a single block. It records each section's
 // version number so a reader can tell which immutable version was exported.
 func renderReport(task *domain.GenerationTask, exportNumber int) string {
 	var out strings.Builder
@@ -340,11 +433,188 @@ func renderReport(task *domain.GenerationTask, exportNumber int) string {
 		if section.State != domain.SectionDone && section.State != domain.SectionApproved {
 			continue
 		}
-		fmt.Fprintf(&out, "<section data-version=\"%d\"><h2>%d. %s</h2><p>",
+		fmt.Fprintf(&out, "<section data-version=\"%d\"><h2>%d. %s</h2>",
 			section.Version, section.Position, html.EscapeString(section.Title))
-		out.WriteString(html.EscapeString(section.Content))
-		out.WriteString("</p></section>")
+		out.WriteString(renderMarkdown(section.Content))
+		out.WriteString("</section>")
 	}
 	out.WriteString("</body></html>")
 	return out.String()
+}
+
+// renderMarkdown converts a model-written section body to safe HTML. Only a
+// small block subset is supported (headings, lists, fenced code, paragraphs)
+// with inline code/emphasis/links; everything unrecognized stays an escaped
+// paragraph, so we render structure without ever injecting raw HTML (R-13).
+func renderMarkdown(content string) string {
+	var out strings.Builder
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	flushList := func(kind string) {
+		if kind != "" {
+			out.WriteString("</" + kind + ">")
+		}
+	}
+	listKind := ""
+	inFence := false
+	var fence strings.Builder
+	para := func(text string) {
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			out.WriteString("<p>")
+			out.WriteString(renderInline(trimmed))
+			out.WriteString("</p>")
+		}
+	}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			if inFence {
+				out.WriteString("<pre><code>")
+				out.WriteString(html.EscapeString(fence.String()))
+				out.WriteString("</code></pre>")
+				fence.Reset()
+				inFence = false
+			} else {
+				inFence = true
+			}
+			continue
+		}
+		if inFence {
+			fence.WriteString(line)
+			fence.WriteString("\n")
+			continue
+		}
+		if trimmed == "" {
+			flushList(listKind)
+			listKind = ""
+			continue
+		}
+		if level, text, ok := parseHeading(trimmed); ok {
+			flushList(listKind)
+			listKind = ""
+			fmt.Fprintf(&out, "<h%d>", level)
+			out.WriteString(renderInline(text))
+			fmt.Fprintf(&out, "</h%d>", level)
+			continue
+		}
+		if text, ok := parseListItem(trimmed, "-*+"); ok {
+			if listKind != "ul" {
+				flushList(listKind)
+				out.WriteString("<ul>")
+				listKind = "ul"
+			}
+			out.WriteString("<li>")
+			out.WriteString(renderInline(text))
+			out.WriteString("</li>")
+			continue
+		}
+		if text, ok := parseListItem(trimmed, "123456789"); ok {
+			if listKind != "ol" {
+				flushList(listKind)
+				out.WriteString("<ol>")
+				listKind = "ol"
+			}
+			out.WriteString("<li>")
+			out.WriteString(renderInline(text))
+			out.WriteString("</li>")
+			continue
+		}
+		flushList(listKind)
+		listKind = ""
+		para(line)
+	}
+	flushList(listKind)
+	if inFence {
+		out.WriteString("<pre><code>")
+		out.WriteString(html.EscapeString(fence.String()))
+		out.WriteString("</code></pre>")
+	}
+	return out.String()
+}
+
+// parseHeading accepts "# " through "###### " prefixes.
+func parseHeading(line string) (int, string, bool) {
+	level := 0
+	for level < len(line) && line[level] == '#' && level < 6 {
+		level++
+	}
+	if level == 0 || level >= len(line) || line[level] != ' ' {
+		return 0, "", false
+	}
+	if text := strings.TrimSpace(line[level+1:]); text != "" {
+		return level, text, true
+	}
+	return 0, "", false
+}
+
+// parseListItem accepts unordered markers ("-*+") or an ordered "N. " prefix,
+// controlled by which marker set is passed: digit-led lines only match when
+// the caller passes the ordered set.
+func parseListItem(line, markers string) (string, bool) {
+	if line == "" {
+		return "", false
+	}
+	ordered := strings.ContainsAny(markers, "0123456789")
+	if !ordered {
+		if strings.ContainsRune(markers, rune(line[0])) {
+			if len(line) > 1 && line[1] == ' ' {
+				if text := strings.TrimSpace(line[2:]); text != "" {
+					return text, true
+				}
+			}
+		}
+		return "", false
+	}
+	i := 0
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	if i > 0 && i+1 < len(line) && line[i] == '.' && line[i+1] == ' ' {
+		if text := strings.TrimSpace(line[i+2:]); text != "" {
+			return text, true
+		}
+	}
+	return "", false
+}
+
+var (
+	inlineCodePattern  = regexp.MustCompile("`([^`\\n]+)`")
+	inlineBoldPattern  = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	inlineItalicPatter = regexp.MustCompile(`\*([^*]+)\*`)
+	inlineLinkPattern  = regexp.MustCompile(`\[([^\]]+)\]\(([^()\s]*(?:\([^()]*\)[^()\s]*)*)\)`)
+)
+
+// renderInline escapes raw HTML first, then applies inline code, emphasis and
+// http(s) links. Links with any other scheme render as plain text.
+func renderInline(text string) string {
+	escaped := html.EscapeString(text)
+	escaped = inlineCodePattern.ReplaceAllString(escaped, "<code>$1</code>")
+	escaped = inlineBoldPattern.ReplaceAllString(escaped, "<strong>$1</strong>")
+	escaped = inlineItalicPatter.ReplaceAllString(escaped, "<em>$1</em>")
+	return inlineLinkPattern.ReplaceAllStringFunc(escaped, func(match string) string {
+		parts := inlineLinkPattern.FindStringSubmatch(match)
+		if len(parts) != 3 {
+			return match
+		}
+		if !strings.HasPrefix(parts[2], "http://") && !strings.HasPrefix(parts[2], "https://") {
+			return parts[1]
+		}
+		return `<a href="` + parts[2] + `">` + parts[1] + `</a>`
+	})
+}
+
+// splitParagraphs cuts a section body on blank lines. A body without blank
+// lines is one paragraph; empty fragments from extra newlines are dropped so
+// they never become empty blocks.
+func splitParagraphs(content string) []string {
+	raw := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n\n")
+	out := make([]string, 0, len(raw))
+	for _, part := range raw {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return []string{strings.TrimSpace(content)}
+	}
+	return out
 }

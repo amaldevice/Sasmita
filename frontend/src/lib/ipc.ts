@@ -14,10 +14,11 @@ import reasoningReplay from '../fixtures/reasoning-events.json';
 import webSearchReplay from '../fixtures/websearch-events.json';
 import webSearchApprovalReplay from '../fixtures/websearch-approval-events.json';
 import { shellService } from '../mygo';
-import { i18n, isPlaceholderTitle } from './i18n.svelte';
+import { isPlaceholderTitle } from './i18n.svelte';
 import { isActiveStatus, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
+import { sortReportsNewest } from './reportScope';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
@@ -96,6 +97,12 @@ export interface IPC {
   cancelGeneration(taskId: string): Promise<void>;
   getGenerationTask(taskId: string): Promise<GenerationTask>;
   listGenerationTasks(conversationId: string): Promise<GenerationTask[]>;
+  /** Every report across chats plus standalone tasks, newest first (#175). */
+  listAllGenerationTasks(): Promise<GenerationTask[]>;
+  /** Remove one report task and its exports; a live draft is stopped first. */
+  deleteGenerationTask(taskId: string): Promise<void>;
+  /** Add tokens to a paused or failed task's budget so drafting can resume. */
+  extendBudget(taskId: string, additionalTokens: number): Promise<GenerationTask>;
   /** Settings › Data: usage and user-chosen backup/restore (#77). */
   getDataUsage(): Promise<DataUsage>;
   backupData(): Promise<BackupResult>;
@@ -165,8 +172,17 @@ const cancelGenerationBinding = bind<[string], void>(
 const getGenerationTaskBinding = bind<[string], GenerationTask>(
   'shellService.GetGenerationTask', (taskID: string) => [taskID],
 );
+const deleteGenerationTaskBinding = bind<[string], void>(
+  'shellService.DeleteGenerationTask', (taskID: string) => [taskID],
+);
+const extendBudgetBinding = bind<[string, number], GenerationTask>(
+  'shellService.ExtendBudget', (taskID: string, additionalTokens: number) => [taskID, additionalTokens],
+);
 const listGenerationTasksBinding = bind<[string], GenerationTask[]>(
   'shellService.ListGenerationTasks', (conversationID: string) => [conversationID],
+);
+const listAllGenerationTasksBinding = bind<[], GenerationTask[]>(
+  'shellService.ListAllGenerationTasks', () => [],
 );
 // Data commands are declared locally: generated mygo.ts is refreshed by
 // `mygo generate`, but the shell owns the native file dialogs.
@@ -328,8 +344,20 @@ export class MyGoIPC implements IPC {
     return getGenerationTaskBinding(taskId);
   }
 
+  async deleteGenerationTask(taskId: string): Promise<void> {
+    await deleteGenerationTaskBinding(taskId);
+  }
+
+  extendBudget(taskId: string, additionalTokens: number): Promise<GenerationTask> {
+    return extendBudgetBinding(taskId, additionalTokens);
+  }
+
   listGenerationTasks(conversationId: string): Promise<GenerationTask[]> {
     return listGenerationTasksBinding(conversationId);
+  }
+
+  listAllGenerationTasks(): Promise<GenerationTask[]> {
+    return listAllGenerationTasksBinding();
   }
 
   getDataUsage(): Promise<DataUsage> {
@@ -483,6 +511,24 @@ function fakeSendGate(req: StartRunRequest, media: Attachment[]): void {
   if (refused.length > 0) {
     throw new Error(`media_unsupported model=${model.id} modalities=${refused.join(',')}`);
   }
+}
+
+/**
+ * Derives outline items from a prompt alone, mirroring the Go seam where an
+ * empty outline is planned from the prompt. One item per non-empty line; a
+ * single-line prompt splits on sentence ends. Capped so a pasted paragraph
+ * never becomes dozens of sections.
+ */
+function outlineFromPrompt(prompt: string): { id: string; title: string; requirements: string }[] {
+  let parts = prompt.split('\n').map((part) => part.trim()).filter((part) => part !== '');
+  if (parts.length <= 1) {
+    parts = prompt.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter((part) => part !== '');
+  }
+  return parts.slice(0, 8).map((title, i) => ({
+    id: `o${i + 1}`,
+    title: title.length > 80 ? `${title.slice(0, 77)}…` : title,
+    requirements: '',
+  }));
 }
 
 /**
@@ -914,12 +960,21 @@ export class FakeIPC implements IPC {
 
   async startGeneration(req: StartGenerationRequest): Promise<GenerationTask> {
     const now = new Date().toISOString();
-    const outline = req.outline.map((item, i) => ({
-      id: item.id || `o${i + 1}`, title: item.title, requirements: item.requirements ?? '',
-    }));
+    let outline = (req.outline ?? []).map((item, i) => ({
+      id: item.id || `o${i + 1}`, title: (item.title ?? '').trim(), requirements: item.requirements ?? '',
+    })).filter((item) => item.title !== '');
+    if (outline.length === 0) {
+      const prompt = (req.prompt ?? '').trim();
+      // Mirrors the Go seam: an empty outline is planned from the prompt, and
+      // a report with neither outline nor prompt is rejected with the same
+      // stable error text the Go service returns.
+      if (!prompt) throw new Error('generation task needs an outline');
+      outline = outlineFromPrompt(prompt);
+    }
     const task: GenerationTask = {
       id: `gen-${Date.now()}`,
       conversationId: req.conversationId,
+      projectId: req.projectId,
       title: req.title || 'Report',
       modelRef: req.modelRef ?? '',
       providerId: req.providerId,
@@ -1014,6 +1069,38 @@ export class FakeIPC implements IPC {
       .map((task) => structuredClone(task));
   }
 
+  async listAllGenerationTasks(): Promise<GenerationTask[]> {
+    return sortReportsNewest(this.state.generations).map((task) => structuredClone(task));
+  }
+
+  async deleteGenerationTask(taskId: string): Promise<void> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    if (task.currentRunId) {
+      try {
+        await this.cancelRun(task.currentRunId);
+      } catch {
+        // A run that already settled needs no stop; the task still deletes.
+      }
+    }
+    this.state.reportExports = this.state.reportExports.filter((item) => item.artifactId !== `export-${taskId}`);
+    this.state.generations = this.state.generations.filter((item) => item.id !== taskId);
+    this.save();
+  }
+
+  async extendBudget(taskId: string, additionalTokens: number): Promise<GenerationTask> {
+    const task = this.state.generations.find((item) => item.id === taskId);
+    if (!task) throw new Error(`generation task ${taskId} not found`);
+    // Same guards as the Go seam: only a paused or failed task can grow, and
+    // the increment must be a positive number.
+    if (task.status !== 'paused' && task.status !== 'failed') throw new Error('illegal run transition');
+    if (!Number.isFinite(additionalTokens) || additionalTokens <= 0) throw new Error('invalid argument');
+    task.budgetTokens = Math.min(task.budgetTokens + Math.floor(additionalTokens), 128_000);
+    task.updatedAt = new Date().toISOString();
+    this.save();
+    return structuredClone(task);
+  }
+
   async getDataUsage(): Promise<DataUsage> {
     return structuredClone(this.state.data.usage);
   }
@@ -1100,7 +1187,8 @@ export class FakeIPC implements IPC {
   async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
     if (!old || section.content.split(old).length - 1 !== 1) {
-      throw new Error(i18n.t('rewriteSelectionMismatch'));
+      // Same stable text as the Go artifact edit gate, so seam-2 copy matches.
+      throw new Error('old text not found; include a longer unique context');
     }
     this.appendSectionVersion(section, section.content.replace(old, next));
     this.save();
@@ -1108,8 +1196,10 @@ export class FakeIPC implements IPC {
 
   async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
-    const tail = instruction.trim() ? ` Lanjutan: ${instruction.trim()}.` : ' Lanjutan bagian ini.';
-    this.appendSectionVersion(section, `${section.content}${tail}`);
+    // Same blank-line join as the Go service: two paragraphs, never one
+    // fused run-on line.
+    const tail = instruction.trim() ? `Lanjutan: ${instruction.trim()}.` : 'Lanjutan bagian ini.';
+    this.appendSectionVersion(section, `${section.content}\n\n${tail}`);
     this.save();
   }
 
@@ -1160,6 +1250,34 @@ export class FakeIPC implements IPC {
     void (async () => {
       for (const section of task.sections) {
         if (controller.cancelled || task.status === 'cancelled' || task.status === 'paused') break;
+        // Mirrors the Go budget gate: a task that reached its budget pauses
+        // with an exhausted budget event instead of drafting another section.
+        if (task.usedTokens >= task.budgetTokens) {
+          for (const pending of task.sections) {
+            if (pending.state === 'drafting') pending.state = 'queued';
+          }
+          task.status = 'paused';
+          this.save();
+          this.emitReportEvent(runId, snapshot, {
+            runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.budget',
+            timestamp: new Date().toISOString(),
+            payload: {
+              version: 1, taskId: task.id, budgetTokens: task.budgetTokens,
+              usedTokens: task.usedTokens, estimated: true, exhausted: true,
+            },
+          }, onEvent);
+          snapshot.status = 'completed';
+          const budgetRecord = this.state.runs.find((item) => item.runId === runId);
+          if (budgetRecord) budgetRecord.status = snapshot.status;
+          this.emitReportEvent(runId, snapshot, {
+            runId, seq: latestSeq(snapshot.events) + 1, type: 'run.completed',
+            timestamp: new Date().toISOString(), payload: { version: 1, status: 'completed' },
+          }, onEvent);
+          this.controllers.delete(runId);
+          this.listeners.delete(runId);
+          this.save();
+          return;
+        }
         if (section.state === 'done' || section.state === 'approved') continue;
         section.state = 'drafting';
         this.save();
@@ -1201,7 +1319,23 @@ export class FakeIPC implements IPC {
         await new Promise((resolve) => setTimeout(resolve, this.reportStepMs()));
       }
       if (!controller.cancelled) {
-        task.status = task.status === 'cancelled' ? 'cancelled' : 'completed';
+        // A stale loop must never overwrite a settle that landed while it was
+        // in flight: only a still-drafting task completes here. A paused or
+        // cancelled task keeps its state and its run settles as cancelled.
+        if (task.status !== 'drafting') {
+          snapshot.status = 'cancelled';
+          const settled = this.state.runs.find((item) => item.runId === runId);
+          if (settled) settled.status = snapshot.status;
+          this.emitReportEvent(runId, snapshot, {
+            runId, seq: latestSeq(snapshot.events) + 1, type: 'run.cancelled',
+            timestamp: new Date().toISOString(), payload: { version: 1, message: task.status },
+          }, onEvent);
+          this.controllers.delete(runId);
+          this.listeners.delete(runId);
+          this.save();
+          return;
+        }
+        task.status = 'completed';
         snapshot.status = task.status;
         const record = this.state.runs.find((item) => item.runId === runId);
         if (record) record.status = snapshot.status;
