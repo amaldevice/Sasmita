@@ -25,6 +25,8 @@
   import Connections from './lib/Connections.svelte';
   import WebSearchSettings from './lib/WebSearchSettings.svelte';
   import Diagnostics from './lib/Diagnostics.svelte';
+  import BugReportDialog from './lib/BugReportDialog.svelte';
+  import type { BugReport } from './lib/bugreport';
   import {
     capabilityOf,
     createConnectionIPC,
@@ -140,6 +142,50 @@
   let badges = $state<Record<string, SidebarBadge>>({});
   const seenRuns = new Set<string>();
   let badgesSeeded = false;
+  // In-app bug report (#176): the dialog loads the safe diagnostics payload
+  // on open and stays local state until closed.
+  let bugReportData = $state<BugReport | null>(null);
+  let bugReportOpen = $state(false);
+
+  async function openBugReport() {
+    if (!ipc) return;
+    try {
+      bugReportData = await ipc.getBugReport();
+      bugReportOpen = true;
+    } catch {
+      bugReportData = null;
+      bugReportOpen = false;
+    }
+  }
+
+  function closeBugReport() {
+    bugReportOpen = false;
+  }
+
+  async function openGitHubIssue(url: string) {
+    await ipc?.openExternalURL(url);
+  }
+
+  async function copyDiagnostics(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Clipboard API is unavailable (permissions, insecure context):
+      // fall back to a selected textarea + execCommand.
+    }
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    try {
+      document.execCommand('copy');
+    } finally {
+      document.body.removeChild(area);
+    }
+  }
   let interrupted = $derived.by(() => {
     const stale = runs.find(
       (record) => record.conversationId === selectedId && record.status === 'interrupted',
@@ -1784,7 +1830,14 @@
           {/if}
 
           {#if run.error}
-            <p class="error" data-testid="run-error">{run.error}</p>
+            <p class="error" data-testid="run-error">{run.error}
+              <button
+                type="button"
+                class="link-button"
+                data-testid="report-bug-from-run-error"
+                onclick={() => void openBugReport()}
+              >{i18n.t('reportBug')}</button>
+            </p>
           {/if}
         </div>
       </div>
@@ -1915,6 +1968,7 @@
         onSelectProvider={(id) => void selectProfile(id)}
         onSelectModel={(id) => selectChoice('model', id)}
         onExtendBudget={(req) => extendReportBudget(req)}
+        onBugReport={() => void openBugReport()}
       />
     {:else}
       <section class="view" data-testid="settings-view">
@@ -1962,6 +2016,14 @@
           >{showDiagnostics ? i18n.t('close') : i18n.t('open')}</button>
         </div>
         {#if showDiagnostics}<Diagnostics />{/if}
+        <div class="setting-row">
+          <span>{i18n.t('bugReport')}</span>
+          <button
+            class="setting-button"
+            data-testid="open-bug-report"
+            onclick={() => void openBugReport()}
+          >{i18n.t('reportBug')}</button>
+        </div>
         <div class="setting-row">
           <span>{i18n.t('providerConnections')}</span>
           <button
@@ -2075,6 +2137,14 @@
   {#if showOnboarding}
     <Onboarding onDone={() => { completeOnboarding(); dispatch({ type: 'COMPLETE_ONBOARDING' }); void refreshConnections(); }} />
   {/if}
+  {#if bugReportOpen && bugReportData}
+    <BugReportDialog
+      report={bugReportData}
+      onClose={closeBugReport}
+      onOpenGitHub={(url) => openGitHubIssue(url)}
+      onCopy={(text) => copyDiagnostics(text)}
+    />
+  {/if}
 </div>
 
 <style>
@@ -2152,6 +2222,16 @@
   .reading-column[data-view='baca'] .answer-title { font-size: 42px; }
 
   .error { color: var(--danger); }
+  .error .link-button {
+    margin-left: 8px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+  }
   .dock { flex: none; width: min(720px, 100% - 48px); margin: 0 auto; padding-bottom: 18px; }
   .dock[data-view='baca'] { width: min(1040px, 100% - 48px); }
   .notice { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
