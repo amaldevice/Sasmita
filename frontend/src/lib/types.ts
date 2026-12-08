@@ -198,7 +198,28 @@ export interface Project {
   id: string;
   name: string;
   rootUri: string;
+  /** Optional brief the model receives as context (ticket #177). */
+  instructions: string;
+  /** Card counts for the workspace view (ticket #178). */
+  conversationCount: number;
+  documentCount: number;
   createdAt: string;
+  updatedAt: string;
+}
+
+/** One reference document of a project: metadata only, never content. */
+export interface ProjectDocument {
+  id: string;
+  projectId: string;
+  relPath: string;
+  format: string;
+  title: string;
+  sizeBytes: number;
+  /** indexed | no_text_layer | skipped | error */
+  status: string;
+  errorMessage?: string;
+  partCount: number;
+  indexedAt: string;
   updatedAt: string;
 }
 
