@@ -227,6 +227,12 @@ func (s *Store) generationSectionArtifactIDs(ctx context.Context, tx *sql.Tx, pr
 		return nil, err
 	}
 	defer rows.Close()
+	return collectBareGenerationIDs(rows)
+}
+
+// collectBareGenerationIDs drains single-column artifact_id rows into a set,
+// skipping blanks and non-ID values through the shared normalizer.
+func collectBareGenerationIDs(rows *sql.Rows) (map[string]bool, error) {
 	out := make(map[string]bool)
 	for rows.Next() {
 		var raw string

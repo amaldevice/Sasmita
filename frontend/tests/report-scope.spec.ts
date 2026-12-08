@@ -3,6 +3,7 @@ import {
   forgetReportUI,
   initialReportUI,
   nextReportSeq,
+  reportScopeKey,
   reportUIFor,
   setReportActing,
   setReportCreating,
@@ -10,6 +11,8 @@ import {
   setReportError,
   setReportNotice,
   setReportRunActive,
+  sortReportsNewest,
+  standaloneReportScope,
 } from '../src/lib/reportScope';
 
 /** R-03: every conversation owns its report controller UI. A failure, notice
@@ -63,4 +66,32 @@ test('report notice keeps the export artifact id', () => {
   states = setReportNotice(states, 'conv-a', 'plain');
   expect(reportUIFor(states, 'conv-a').notice).toBe('plain');
   expect(reportUIFor(states, 'conv-a').exportArtifactId).toBe('export-x');
+});
+
+/** R-03 fix: standalone tasks get a per-task scope; the pre-task form and
+ *  chat-linked tasks keep the conversation (or standalone) scope. */
+test('report scope key isolates standalone tasks', () => {
+  expect(reportScopeKey('conv-a', { id: 't1', conversationId: 'conv-a' })).toBe('conv-a');
+  expect(reportScopeKey('', null)).toBe(standaloneReportScope);
+  expect(reportScopeKey('', { id: 't1', conversationId: '' })).toBe('report:t1');
+  expect(reportScopeKey('', { id: 't2', conversationId: '' })).toBe('report:t2');
+  expect(reportScopeKey('conv-a', { id: 't3', conversationId: '' })).toBe('report:t3');
+
+  let states = {};
+  states = setReportError(states, 'report:t1', 'boom');
+  expect(reportUIFor(states, 'report:t2')).toEqual(initialReportUI());
+  expect(reportUIFor(states, standaloneReportScope)).toEqual(initialReportUI());
+  expect(reportUIFor(states, 'report:t1').error).toBe('boom');
+});
+
+/** Spec pt.1: the standalone history lists every report — chat-linked and
+ *  standalone — newest first, while the scoped list stays per chat. */
+test('report history sorts newest-first with a stable tie-break', () => {
+  const tasks = [
+    { id: 't1', updatedAt: '2026-01-01T00:00:00.000Z' },
+    { id: 't3', updatedAt: '2026-01-01T00:00:00.000Z' },
+    { id: 't2', updatedAt: '2026-01-02T00:00:00.000Z' },
+  ];
+  expect(sortReportsNewest(tasks).map((task) => task.id)).toEqual(['t2', 't3', 't1']);
+  expect(tasks.map((task) => task.id)).toEqual(['t1', 't3', 't2']);
 });

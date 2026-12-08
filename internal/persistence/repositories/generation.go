@@ -223,6 +223,31 @@ func (s *Store) ListAllGenerationTasks(ctx context.Context) ([]domain.Generation
 	return s.generationTasksByIDs(ctx, ids)
 }
 
+// GenerationSectionArtifactIDs returns the set of artifact IDs owned by
+// report sections. Section bodies are report internals: ListArtifacts drops
+// these IDs so version artifacts never clutter the ArtifactLibrary, while
+// export artifacts (tagged export: in the task row, never in sections) stay
+// listed (R-13).
+func (s *Store) GenerationSectionArtifactIDs(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT DISTINCT artifact_id FROM generation_sections WHERE artifact_id <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id != "" {
+			out[id] = true
+		}
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) generationTasksByIDs(ctx context.Context, ids []string) ([]domain.GenerationTask, error) {
 	out := make([]domain.GenerationTask, 0, len(ids))
 	for _, id := range ids {

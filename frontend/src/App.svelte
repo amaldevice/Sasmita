@@ -42,12 +42,14 @@
   import {
     forgetReportUI,
     nextReportSeq,
+    reportScopeKey,
     reportUIFor,
     setReportActing,
     setReportCreating,
     setReportEditBusy,
     setReportError,
     setReportNotice,
+    standaloneReportScope,
     setReportRunActive,
     type ReportUIStates,
   } from './lib/reportScope';
@@ -124,14 +126,6 @@
   // The reducers stay pure in reportScope.ts; this is the one mutable copy,
   // exactly like `lifecycles` and `ChatRuns`.
   let reportUIs = $state<ReportUIStates>({});
-  let reportUI = $derived(reportUIFor(reportUIs, selectedId));
-  let reportError = $derived(reportUI.error);
-  let reportNotice = $derived(reportUI.notice);
-  let reportEditBusy = $derived(reportUI.editBusy);
-  let reportRunActive = $derived(reportUI.runActive);
-  let reportCreating = $derived(reportUI.creating);
-  let reportActing = $derived(reportUI.acting);
-  let reportExportArtifactId = $derived(reportUI.exportArtifactId);
   // The report view selects among this conversation's tasks; '' means the
   // "new report" form even while older tasks exist (T3 R-09).
   let reportSelection = $state<Record<string, string>>({});
@@ -180,6 +174,18 @@
   let reportBudgetExhausted = $derived(
     activeReport?.status === 'paused' && (activeReport?.usedTokens ?? 0) >= (activeReport?.budgetTokens ?? 0),
   );
+  // The visible report owns the projection: a chat-linked task reads its
+  // conversation's scope, a standalone task its per-task scope, and the
+  // pre-task form the standalone scope — never a bare selectedId (R-03).
+  let reportScope = $derived(reportScopeKey(selectedId, activeReport));
+  let reportUI = $derived(reportUIFor(reportUIs, reportScope));
+  let reportError = $derived(reportUI.error);
+  let reportNotice = $derived(reportUI.notice);
+  let reportEditBusy = $derived(reportUI.editBusy);
+  let reportRunActive = $derived(reportUI.runActive);
+  let reportCreating = $derived(reportUI.creating);
+  let reportActing = $derived(reportUI.acting);
+  let reportExportArtifactId = $derived(reportUI.exportArtifactId);
   // Section/export artifacts are report internals, not library items: hide the
   // section bodies and export markers from the ArtifactLibrary (T3 R-13).
   let hiddenReportArtifactIds = $derived.by(() => {
@@ -528,21 +534,26 @@
 
   async function refreshReports(conversationId = selectedId) {
     const client = ipc;
-    if (!client || !conversationId) return;
+    if (!client) return;
+    // An empty conversation means the standalone view: list every report
+    // (spec #175 pt.1, #169 decision 1). The scope follows the same rule.
+    const scope = conversationId || standaloneReportScope;
     // Claim a sequence first: a slow earlier response must not wipe a newer
     // list, and an IPC failure must surface instead of blanking (T3 R-07).
-    reportUIs = nextReportSeq(reportUIs, conversationId);
-    const seq = reportUIFor(reportUIs, conversationId).seq;
+    reportUIs = nextReportSeq(reportUIs, scope);
+    const seq = reportUIFor(reportUIs, scope).seq;
     let tasks: GenerationTask[];
     try {
-      tasks = await client.listGenerationTasks(conversationId);
+      tasks = conversationId
+        ? await client.listGenerationTasks(conversationId)
+        : await client.listAllGenerationTasks();
     } catch (cause) {
-      if (reportUIFor(reportUIs, conversationId).seq !== seq) return;
-      reportUIs = setReportError(reportUIs, conversationId, cause instanceof Error ? cause.message : String(cause));
+      if (reportUIFor(reportUIs, scope).seq !== seq) return;
+      reportUIs = setReportError(reportUIs, scope, cause instanceof Error ? cause.message : String(cause));
       return;
     }
-    if (reportUIFor(reportUIs, conversationId).seq !== seq) return;
-    if (conversationId !== selectedId) return;
+    if (reportUIFor(reportUIs, scope).seq !== seq) return;
+    if ((selectedId || standaloneReportScope) !== scope) return;
     generationTasks = tasks;
     for (const task of tasks) {
       if (task.currentRunId) knownReportRunIds.add(task.currentRunId);
@@ -801,16 +812,20 @@
   // list and populate the scoped report error/notice. They never reach a
   // ChatRun, so a failed draft cannot surface as a chat error (T3 R-02).
   function applyReportEvent(conversationId: string, event: RunEvent): void {
+    // Standalone tasks own no conversation: resolve the per-task scope from
+    // the run handle so error/notice/run flags land on the visible report.
+    const task = generationTasks.find((item) => item.currentRunId === event.runId);
+    const scope = reportScopeKey(conversationId, task ?? null);
     const payload = (event.payload ?? {}) as { message?: unknown; exhausted?: unknown };
     if (event.type === 'generation.budget' && payload.exhausted === true) {
-      reportUIs = setReportNotice(reportUIs, conversationId, i18n.t('reportBudgetExhausted'));
+      reportUIs = setReportNotice(reportUIs, scope, i18n.t('reportBudgetExhausted'));
     }
     if (event.type === 'run.failed') {
       const message = typeof payload.message === 'string' && payload.message ? payload.message : 'run failed';
-      reportUIs = setReportError(reportUIs, conversationId, message);
-      reportUIs = setReportRunActive(reportUIs, conversationId, false);
+      reportUIs = setReportError(reportUIs, scope, message);
+      reportUIs = setReportRunActive(reportUIs, scope, false);
     } else if (event.type === 'run.cancelled' || event.type === 'run.completed') {
-      reportUIs = setReportRunActive(reportUIs, conversationId, false);
+      reportUIs = setReportRunActive(reportUIs, scope, false);
     }
     void refreshReports(conversationId);
   }
@@ -1139,12 +1154,13 @@
     budgetTokens: number;
   };
 
-  // Creates are scoped to the visible conversation and report success back so
+  // Creates are scoped to the visible report scope and report success back so
   // the form resets only after the task exists (T3 R-09). A missing provider
   // is refused up front; there is no 'gpt-test' fallback in the report path.
+  // With no chat selected the task is standalone (conversationId '').
   async function createReport(req: ReportCreateRequest): Promise<boolean> {
-    const owner = selectedId;
-    if (!ipc || !owner) return false;
+    const owner = selectedId || standaloneReportScope;
+    if (!ipc) return false;
     if (!providerId) {
       reportUIs = setReportError(reportUIs, owner, i18n.t('connectProviderFirst'));
       return false;
@@ -1153,7 +1169,7 @@
     reportUIs = setReportError(reportUIs, owner, '');
     try {
       await ipc.startGeneration({
-        conversationId: owner,
+        conversationId: selectedId,
         projectId: req.projectId || undefined,
         title: req.title,
         prompt: req.prompt,
@@ -1162,7 +1178,7 @@
         modelRef: modelId || undefined,
         providerId,
       });
-      await refreshReports(owner);
+      await refreshReports(selectedId);
       return true;
     } catch (cause) {
       reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
@@ -1177,7 +1193,7 @@
   function draftReport(action: 'approve' | 'resume') {
     const task = activeReport;
     if (!ipc || !task) return;
-    const owner = task.conversationId || selectedId;
+    const owner = reportScopeKey(selectedId, task);
     reportUIs = setReportRunActive(reportUIs, owner, true);
     reportUIs = setReportError(reportUIs, owner, '');
     const pending = action === 'approve'
@@ -1202,7 +1218,7 @@
   async function settleReport(kind: 'pause' | 'cancel') {
     const task = activeReport;
     if (!ipc || !task) return;
-    const owner = task.conversationId || selectedId;
+    const owner = reportScopeKey(selectedId, task);
     if (reportUIFor(reportUIs, owner).acting) return;
     reportUIs = setReportActing(reportUIs, owner, true);
     reportUIs = setReportError(reportUIs, owner, '');
@@ -1245,35 +1261,41 @@
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
-    void reportEdit(() => client.approveSection(task.id, sectionId));
+    void reportEdit(() => client.approveSection(task.id, sectionId), reportScopeKey(selectedId, task));
   }
 
   function regenerateReportSection(sectionId: string) {
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
-    void reportEdit(() => client.regenerateSection(task.id, sectionId));
+    void reportEdit(() => client.regenerateSection(task.id, sectionId), reportScopeKey(selectedId, task));
   }
 
   function rewriteReportSection(req: { sectionId: string; old: string; next: string }) {
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
-    void reportEdit(() => client.rewriteSelection(task.id, req.sectionId, req.old, req.next));
+    void reportEdit(
+      () => client.rewriteSelection(task.id, req.sectionId, req.old, req.next),
+      reportScopeKey(selectedId, task),
+    );
   }
 
   function continueReportSection(req: { sectionId: string; instruction: string }) {
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
-    void reportEdit(() => client.continueSection(task.id, req.sectionId, req.instruction));
+    void reportEdit(
+      () => client.continueSection(task.id, req.sectionId, req.instruction),
+      reportScopeKey(selectedId, task),
+    );
   }
 
   function exportReport() {
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
-    const owner = task.conversationId || selectedId;
+    const owner = reportScopeKey(selectedId, task);
     void reportEdit(
       async () => {
         const result = await client.exportReport(task.id);
@@ -1289,7 +1311,7 @@
   }
 
   function openReportExport() {
-    const id = reportUIFor(reportUIs, selectedId).exportArtifactId;
+    const id = reportUI.exportArtifactId;
     if (id) void openArtifactById(id);
   }
 
@@ -1300,7 +1322,8 @@
   async function deleteReport(taskId: string) {
     const client = ipc;
     if (!client) return;
-    const owner = selectedId;
+    const task = generationTasks.find((item) => item.id === taskId);
+    const owner = reportScopeKey(selectedId, task ?? null);
     try {
       await client.deleteGenerationTask(taskId);
       await refreshReports(owner);
@@ -1312,7 +1335,8 @@
   function extendReportBudget(req: { taskId: string; additionalTokens: number }) {
     const client = ipc;
     if (!client) return;
-    const owner = selectedId;
+    const task = generationTasks.find((item) => item.id === req.taskId);
+    const owner = reportScopeKey(selectedId, task ?? null);
     void reportEdit(async () => {
       await client.extendBudget(req.taskId, req.additionalTokens);
       await refreshReports(owner);

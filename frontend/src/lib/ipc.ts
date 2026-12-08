@@ -18,6 +18,7 @@ import { isPlaceholderTitle } from './i18n.svelte';
 import { isActiveStatus, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
+import { sortReportsNewest } from './reportScope';
 import { usageFromEvents } from './usage';
 import { parseUIBlock } from './uiblocks';
 import type {
@@ -96,6 +97,8 @@ export interface IPC {
   cancelGeneration(taskId: string): Promise<void>;
   getGenerationTask(taskId: string): Promise<GenerationTask>;
   listGenerationTasks(conversationId: string): Promise<GenerationTask[]>;
+  /** Every report across chats plus standalone tasks, newest first (#175). */
+  listAllGenerationTasks(): Promise<GenerationTask[]>;
   /** Remove one report task and its exports; a live draft is stopped first. */
   deleteGenerationTask(taskId: string): Promise<void>;
   /** Add tokens to a paused or failed task's budget so drafting can resume. */
@@ -177,6 +180,9 @@ const extendBudgetBinding = bind<[string, number], GenerationTask>(
 );
 const listGenerationTasksBinding = bind<[string], GenerationTask[]>(
   'shellService.ListGenerationTasks', (conversationID: string) => [conversationID],
+);
+const listAllGenerationTasksBinding = bind<[], GenerationTask[]>(
+  'shellService.ListAllGenerationTasks', () => [],
 );
 // Data commands are declared locally: generated mygo.ts is refreshed by
 // `mygo generate`, but the shell owns the native file dialogs.
@@ -348,6 +354,10 @@ export class MyGoIPC implements IPC {
 
   listGenerationTasks(conversationId: string): Promise<GenerationTask[]> {
     return listGenerationTasksBinding(conversationId);
+  }
+
+  listAllGenerationTasks(): Promise<GenerationTask[]> {
+    return listAllGenerationTasksBinding();
   }
 
   getDataUsage(): Promise<DataUsage> {
@@ -1057,6 +1067,10 @@ export class FakeIPC implements IPC {
     return this.state.generations
       .filter((task) => task.conversationId === conversationId)
       .map((task) => structuredClone(task));
+  }
+
+  async listAllGenerationTasks(): Promise<GenerationTask[]> {
+    return sortReportsNewest(this.state.generations).map((task) => structuredClone(task));
   }
 
   async deleteGenerationTask(taskId: string): Promise<void> {

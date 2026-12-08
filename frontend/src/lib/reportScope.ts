@@ -40,8 +40,37 @@ export function initialReportUI(): ReportUI {
 
 export type ReportUIStates = Record<string, ReportUI>;
 
+/** Standalone scope for the report view when no chat is selected. */
+export const standaloneReportScope = 'standalone';
+
+/** Newest-first report order with an id tie-break so same-millisecond
+ *  siblings list deterministically (spec #175 pt.1 history). */
+export function sortReportsNewest<T extends { updatedAt?: string | null; id?: string | null }>(
+  tasks: T[],
+): T[] {
+  const stamp = (task: T): string => task.updatedAt ?? '';
+  const tie = (task: T): string => task.id ?? '';
+  return [...tasks].sort((a, b) =>
+    stamp(a) === stamp(b) ? (tie(a) < tie(b) ? 1 : -1) : stamp(a) < stamp(b) ? 1 : -1,
+  );
+}
+
 export function reportUIFor(states: ReportUIStates, conversationId: string): ReportUI {
   return states[conversationId] ?? initialReportUI();
+}
+
+/**
+ * Scope key for report UI state. Chat-linked reports share their
+ * conversation's projection; a standalone task (no conversation) gets a
+ * per-task key so its error/notice/run flags never leak into (or out of)
+ * another report, and the pre-task form uses the standalone scope (R-03).
+ */
+export function reportScopeKey(
+  conversationId: string,
+  task?: { id: string; conversationId: string } | null,
+): string {
+  if (task && !task.conversationId) return `report:${task.id}`;
+  return conversationId || standaloneReportScope;
 }
 
 function patchReportUI(
