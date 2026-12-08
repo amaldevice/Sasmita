@@ -274,6 +274,7 @@ func appConfig(provider model.ModelProvider, modelRef, artifactsDir string, arti
 		Provider:            provider,
 		DefaultModel:        modelRef,
 		EnableTools:         true,
+		EnableSkills:        true,
 		ArtifactsDir:        artifactsDir,
 		Artifacts:           artifactService,
 		InputBudgetTokens:   inputBudgetTokens,

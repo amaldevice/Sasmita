@@ -17,6 +17,11 @@ type NoteInput struct {
 	// reference-document list. Instructions stay a tail note, never part of
 	// the static system instruction (ADR-0001, ticket #177).
 	Project []string
+	// Skills carries progressive-disclosure lines (ticket #179): first the
+	// available-skills catalog, then one <skill_content> block per active
+	// skill. Empty skills emit nothing, so skill-less runs keep
+	// byte-identical wire bytes to before.
+	Skills []string
 }
 
 // NoteBuilder emits context-note deltas. The date has day precision and is
@@ -37,7 +42,7 @@ func NewNoteBuilder() *NoteBuilder { return &NoteBuilder{} }
 func (b *NoteBuilder) Next(now time.Time, in NoteInput) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	lines := b.deltas(now, in.Workspace, in.Attachments, in.Memory, in.Project)
+	lines := b.deltas(now, in.Workspace, in.Attachments, in.Memory, in.Project, in.Skills)
 	b.previousDate, b.previous, b.hasPrevious = now.Format("2006-01-02"), cloneNote(in), true
 	return join(lines)
 }
@@ -62,7 +67,7 @@ func (b *NoteBuilder) Observe(now time.Time, note string) string {
 }
 
 // deltas is called with the mutex held.
-func (b *NoteBuilder) deltas(now time.Time, workspace, attachments, memory, project []string) []string {
+func (b *NoteBuilder) deltas(now time.Time, workspace, attachments, memory, project, skills []string) []string {
 	date := now.Format("2006-01-02")
 	var lines []string
 	if !b.hasPrevious || b.previousDate != date {
@@ -72,6 +77,7 @@ func (b *NoteBuilder) deltas(now time.Time, workspace, attachments, memory, proj
 	lines = append(lines, changed("attachment", b.previous.Attachments, attachments)...)
 	lines = append(lines, changed("memory", b.previous.Memory, memory)...)
 	lines = append(lines, changed("project", b.previous.Project, project)...)
+	lines = append(lines, changed("skills", b.previous.Skills, skills)...)
 	return lines
 }
 
@@ -118,5 +124,14 @@ func cloneNote(in NoteInput) NoteInput {
 		Attachments: append([]string(nil), in.Attachments...),
 		Memory:      append([]string(nil), in.Memory...),
 		Project:     append([]string(nil), in.Project...),
+		Skills:      append([]string(nil), in.Skills...),
 	}
+}
+
+// resetSkills forgets the emitted skill lines so the next turn re-emits the
+// catalog and active <skill_content> blocks. Compaction drops the turns that
+// carried them, so without this the model would silently lose the active
+// skills (ticket #179). Called with the mutex held via NoteRegistry.
+func (b *NoteBuilder) resetSkills() {
+	b.previous.Skills = nil
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/onboarding"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/secrets"
+	"github.com/amaldevice/sasmita/internal/skills"
 	"github.com/amaldevice/sasmita/internal/usage"
 )
 
@@ -169,6 +170,7 @@ type StartRunRequestDTO struct {
 	ProviderID     string   `json:"providerId,omitempty"`
 	Attachments    []string `json:"attachments,omitempty"`
 	MediaIDs       []string `json:"mediaIds,omitempty"`
+	SkillIDs       []string `json:"skillIds,omitempty"`
 }
 
 // RunHandleDTO is a Go-side binding handle. A shell adapter drains Events into
@@ -243,6 +245,47 @@ type ArtifactDTO struct {
 	RuntimeVersion string               `json:"runtimeVersion"`
 	Status         string               `json:"status"`
 	Versions       []ArtifactVersionDTO `json:"versions"`
+}
+
+// SkillSummaryDTO is one row of the skill catalog: Tier 1 metadata only,
+// never the body. The UI uses it for the "/" autocomplete and chips.
+type SkillSummaryDTO struct {
+	Name                   string `json:"name"`
+	Description            string `json:"description"`
+	Source                 string `json:"source"`
+	DisableModelInvocation bool   `json:"disableModelInvocation"`
+	Internal               bool   `json:"internal"`
+}
+
+// SkillDetailDTO is one full skill pack for the drawer (Varian A): metadata
+// plus the SKILL.md body. AllowedTools is a UI hint only; policy never reads
+// it.
+type SkillDetailDTO struct {
+	Name                   string   `json:"name"`
+	Description            string   `json:"description"`
+	Source                 string   `json:"source"`
+	Body                   string   `json:"body"`
+	Dir                    string   `json:"dir"`
+	AllowedTools           []string `json:"allowedTools,omitempty"`
+	Tags                   []string `json:"tags,omitempty"`
+	Version                string   `json:"version,omitempty"`
+	Author                 string   `json:"author,omitempty"`
+	DisableModelInvocation bool     `json:"disableModelInvocation"`
+	Internal               bool     `json:"internal"`
+}
+
+// SkillListDTO is the scan outcome: visible skills plus the untrusted project
+// roots the UI prompts for and any load warnings.
+type SkillListDTO struct {
+	Skills     []SkillSummaryDTO `json:"skills"`
+	NeedsTrust []string          `json:"needsTrust,omitempty"`
+	Warnings   []string          `json:"warnings,omitempty"`
+}
+
+// SkillSettingsDTO mirrors the source switch and the trust gate.
+type SkillSettingsDTO struct {
+	IncludeGlobalAgents bool     `json:"includeGlobalAgents"`
+	TrustedRoots        []string `json:"trustedRoots,omitempty"`
 }
 
 // Bindings is the typed IPC surface exposed to the frontend.
@@ -334,6 +377,25 @@ type Bindings interface {
 	GetDataUsage(ctx context.Context) (DataUsageDTO, error)
 	BackupData(ctx context.Context, path string) (BackupResultDTO, error)
 	RestoreData(ctx context.Context, path string) (RestoreResultDTO, error)
+	// Skill commands back the "/" picker, chips, drawer and settings (#179).
+	// ListSkills scans user and trusted project trees; untrusted roots
+	// surface in NeedsTrust for the trust prompt.
+	ListSkills(ctx context.Context) (SkillListDTO, error)
+	// GetSkill returns one full pack including the SKILL.md body.
+	GetSkill(ctx context.Context, name string) (SkillDetailDTO, error)
+	// SaveSkill creates or replaces ~/.sasmita/skills/<name>/SKILL.md.
+	SaveSkill(ctx context.Context, name, content string) (SkillDetailDTO, error)
+	// DeleteSkill removes a ~/.sasmita/skills pack; project trees are never
+	// deleted from here.
+	DeleteSkill(ctx context.Context, name string) error
+	// GetSkillSettings returns the global .agents toggle and trust set.
+	GetSkillSettings(ctx context.Context) (SkillSettingsDTO, error)
+	// SetSkillsIncludeGlobalAgents flips scanning of ~/.agents/skills.
+	SetSkillsIncludeGlobalAgents(ctx context.Context, include bool) error
+	// TrustSkillRoot approves one absolute project folder for scanning.
+	TrustSkillRoot(ctx context.Context, root string) error
+	// UntrustSkillRoot drops a folder from the trust set.
+	UntrustSkillRoot(ctx context.Context, root string) error
 }
 
 // Service adapts the application service to the typed bindings. It is shared
@@ -570,6 +632,102 @@ func (s *Service) DeleteProjectDocument(ctx context.Context, documentID string) 
 	return s.svc.DeleteProjectDocument(ctx, documentID)
 }
 
+// ListSkills scans the user trees and trusted project trees for the "/"
+// picker and settings. Summaries carry no body; the drawer loads one pack
+// through GetSkill.
+func (s *Service) ListSkills(ctx context.Context) (SkillListDTO, error) {
+	report, err := s.svc.ListSkills(ctx)
+	if err != nil {
+		return SkillListDTO{}, err
+	}
+	out := SkillListDTO{
+		Skills:     make([]SkillSummaryDTO, 0, len(report.Skills)),
+		NeedsTrust: append([]string(nil), report.NeedsTrust...),
+		Warnings:   append([]string(nil), report.LoadWarnings...),
+	}
+	for _, e := range report.Skills {
+		out.Skills = append(out.Skills, SkillSummaryDTO{
+			Name: e.Name, Description: e.Description, Source: string(e.Source),
+			DisableModelInvocation: e.DisableModelInvocation, Internal: e.Internal,
+		})
+	}
+	sortSkillSummaries(out.Skills)
+	return out, nil
+}
+
+// GetSkill returns one full pack including the SKILL.md body for the drawer.
+func (s *Service) GetSkill(ctx context.Context, name string) (SkillDetailDTO, error) {
+	entry, err := s.svc.GetSkill(ctx, name)
+	if err != nil {
+		return SkillDetailDTO{}, err
+	}
+	return skillDetailDTO(entry), nil
+}
+
+// SaveSkill creates or replaces a user-level pack and returns it.
+func (s *Service) SaveSkill(ctx context.Context, name, content string) (SkillDetailDTO, error) {
+	saved, err := s.svc.SaveSkill(ctx, name, content)
+	if err != nil {
+		return SkillDetailDTO{}, err
+	}
+	entry, err := s.svc.GetSkill(ctx, saved.Name)
+	if err != nil {
+		return SkillDetailDTO{}, err
+	}
+	return skillDetailDTO(entry), nil
+}
+
+// DeleteSkill removes a user-level pack.
+func (s *Service) DeleteSkill(ctx context.Context, name string) error {
+	return s.svc.DeleteSkill(ctx, name)
+}
+
+// GetSkillSettings returns the source toggle and the trusted roots.
+func (s *Service) GetSkillSettings(ctx context.Context) (SkillSettingsDTO, error) {
+	settings, err := s.svc.GetSkillSettings(ctx)
+	if err != nil {
+		return SkillSettingsDTO{}, err
+	}
+	return SkillSettingsDTO{
+		IncludeGlobalAgents: settings.IncludeGlobalAgents,
+		TrustedRoots:        append([]string(nil), settings.TrustedRoots...),
+	}, nil
+}
+
+// SetSkillsIncludeGlobalAgents flips scanning of the shared ~/.agents tree.
+func (s *Service) SetSkillsIncludeGlobalAgents(ctx context.Context, include bool) error {
+	return s.svc.SetSkillsIncludeGlobalAgents(ctx, include)
+}
+
+// TrustSkillRoot approves one absolute project folder for skill scanning.
+func (s *Service) TrustSkillRoot(ctx context.Context, root string) error {
+	return s.svc.TrustSkillRoot(ctx, root)
+}
+
+// UntrustSkillRoot drops a project folder from the trust set.
+func (s *Service) UntrustSkillRoot(ctx context.Context, root string) error {
+	return s.svc.UntrustSkillRoot(ctx, root)
+}
+
+func skillDetailDTO(e skills.Entry) SkillDetailDTO {
+	return SkillDetailDTO{
+		Name: e.Name, Description: e.Description, Source: string(e.Source),
+		Body: e.Body, Dir: e.Dir,
+		AllowedTools: append([]string(nil), e.AllowedTools...),
+		Tags:         append([]string(nil), e.Tags...),
+		Version:      e.Version, Author: e.Author,
+		DisableModelInvocation: e.DisableModelInvocation, Internal: e.Internal,
+	}
+}
+
+func sortSkillSummaries(in []SkillSummaryDTO) {
+	for i := 1; i < len(in); i++ {
+		for j := i; j > 0 && in[j].Name < in[j-1].Name; j-- {
+			in[j], in[j-1] = in[j-1], in[j]
+		}
+	}
+}
+
 func projectDocumentDTO(d repositories.ProjectDocument) ProjectDocumentDTO {
 	return ProjectDocumentDTO{
 		ID: d.ID, ProjectID: d.ProjectID, RelPath: d.RelPath, Format: d.Format,
@@ -588,6 +746,7 @@ func (s *Service) StartRun(ctx context.Context, req StartRunRequestDTO) (RunHand
 		ProviderID:     req.ProviderID,
 		Attachments:    req.Attachments,
 		MediaIDs:       req.MediaIDs,
+		SkillIDs:       req.SkillIDs,
 	})
 	if err != nil {
 		return RunHandleDTO{}, err

@@ -500,6 +500,53 @@ export interface SearchResultDTO {
   snippet: string;
 }
 
+/**
+ * SkillDetailDTO is one full skill pack for the drawer (Varian A): metadata
+ * plus the SKILL.md body. AllowedTools is a UI hint only; policy never reads
+ * it.
+ */
+export interface SkillDetailDTO {
+  name: string;
+  description: string;
+  source: string;
+  body: string;
+  dir: string;
+  allowedTools?: string[];
+  tags?: string[];
+  version?: string;
+  author?: string;
+  disableModelInvocation: boolean;
+  internal: boolean;
+}
+
+/**
+ * SkillListDTO is the scan outcome: visible skills plus the untrusted project
+ * roots the UI prompts for and any load warnings.
+ */
+export interface SkillListDTO {
+  skills: SkillSummaryDTO[];
+  needsTrust?: string[];
+  warnings?: string[];
+}
+
+/** SkillSettingsDTO mirrors the source switch and the trust gate. */
+export interface SkillSettingsDTO {
+  includeGlobalAgents: boolean;
+  trustedRoots?: string[];
+}
+
+/**
+ * SkillSummaryDTO is one row of the skill catalog: Tier 1 metadata only,
+ * never the body. The UI uses it for the "/" autocomplete and chips.
+ */
+export interface SkillSummaryDTO {
+  name: string;
+  description: string;
+  source: string;
+  disableModelInvocation: boolean;
+  internal: boolean;
+}
+
 export interface StartGenerationRequestDTO {
   conversationId?: string;
   projectId?: string;
@@ -520,6 +567,7 @@ export interface StartRunRequestDTO {
   providerId?: string;
   attachments?: string[];
   mediaIds?: string[];
+  skillIds?: string[];
 }
 
 export interface SwitchEstimateDTO {
@@ -677,6 +725,7 @@ export const shellService = {
   deleteProject: bind<[string], void>("shellService.DeleteProject", (projectID: string) => [projectID]),
   deleteProjectDocument: bind<[string], void>("shellService.DeleteProjectDocument", (documentID: string) => [documentID]),
   deleteProviderProfile: bind<[string], void>("shellService.DeleteProviderProfile", (id: string) => [id]),
+  deleteSkill: bind<[string], void>("shellService.DeleteSkill", (name: string) => [name]),
   deleteUserMode: bind<[string], void>("shellService.DeleteUserMode", (id: string) => [id]),
   detectLocalEndpoints: bind<[], LocalEndpoint[]>("shellService.DetectLocalEndpoints", () => []),
   detectSearXNG: bind<[], boolean>("shellService.DetectSearXNG", () => []),
@@ -700,6 +749,8 @@ export const shellService = {
   getGenerationTask: bind<[string], GenerationTaskDTO>("shellService.GetGenerationTask", (taskID: string) => [taskID]),
   getProject: bind<[string], ProjectDTO>("shellService.GetProject", (projectID: string) => [projectID]),
   getRunSnapshot: bind<[string], RunSnapshotDTO>("shellService.GetRunSnapshot", (runID: string) => [runID]),
+  getSkill: bind<[string], SkillDetailDTO>("shellService.GetSkill", (name: string) => [name]),
+  getSkillSettings: bind<[], SkillSettingsDTO>("shellService.GetSkillSettings", () => []),
   /**
    * UI blocks fetch large datasets through this bounded, read-only API instead
    * of receiving them in the prompt.
@@ -742,6 +793,12 @@ export const shellService = {
   listProviderProfiles: bind<[], ProviderProfileDTO[]>("shellService.ListProviderProfiles", () => []),
   listRecentConversations: bind<[string, number], ConversationPageDTO>("shellService.ListRecentConversations", (cursor: string, limit: number) => [cursor, limit]),
   listRuns: bind<[string], RunDTO[]>("shellService.ListRuns", (conversationID: string) => [conversationID]),
+  /**
+   * Skill commands. Every call crosses desktop.Bindings; the shell owns no skill
+   * state of its own (ticket #179). Declared here so the generated TypeScript
+   * client exposes the "/" picker, drawer and settings commands.
+   */
+  listSkills: bind<[], SkillListDTO>("shellService.ListSkills", () => []),
   listWebSearchProviders: bind<[], WebSearchProviderDTO[]>("shellService.ListWebSearchProviders", () => []),
   moveConversation: bind<[string, string], ConversationDTO>("shellService.MoveConversation", (conversationID: string, projectID: string) => [conversationID, projectID]),
   /**
@@ -787,8 +844,10 @@ export const shellService = {
   /** ResumeRun continues an interrupted run as a new attempt tied to the original. */
   resumeRun: bind<[string, Channel<RunEvent>], string>("shellService.ResumeRun", (runID: string, events: Channel<RunEvent>) => [runID, events]),
   rewriteSelection: bind<[RewriteSelectionRequestDTO], ReportSectionDTO>("shellService.RewriteSelection", (req: RewriteSelectionRequestDTO) => [req]),
+  saveSkill: bind<[string, string], SkillDetailDTO>("shellService.SaveSkill", (name: string, content: string) => [name, content]),
   saveUIState: bind<[string, string, unknown], void>("shellService.SaveUIState", (runID: string, blockID: string, patch: unknown) => [runID, blockID, patch]),
   searchConversations: bind<[string, number], SearchResultDTO[]>("shellService.SearchConversations", (query: string, limit: number) => [query, limit]),
+  setSkillsIncludeGlobalAgents: bind<[boolean], void>("shellService.SetSkillsIncludeGlobalAgents", (include: boolean) => [include]),
   setWebSearchEnabled: bind<[boolean], void>("shellService.SetWebSearchEnabled", (enabled: boolean) => [enabled]),
   /**
    * StartGeneration only creates and plans a task; no run exists until the user
@@ -800,6 +859,8 @@ export const shellService = {
   testConnection: bind<[string], ConnectionResultDTO>("shellService.TestConnection", (profileID: string) => [profileID]),
   testMCPServer: bind<[string], MCPTestResultDTO>("shellService.TestMCPServer", (id: string) => [id]),
   testWebSearchProvider: bind<[string], ConnectionResultDTO>("shellService.TestWebSearchProvider", (id: string) => [id]),
+  trustSkillRoot: bind<[string], void>("shellService.TrustSkillRoot", (root: string) => [root]),
+  untrustSkillRoot: bind<[string], void>("shellService.UntrustSkillRoot", (root: string) => [root]),
   updateProject: bind<[string, string, string, string], ProjectDTO>("shellService.UpdateProject", (projectID: string, name: string, rootURI: string, instructions: string) => [projectID, name, rootURI, instructions]),
   updateProviderProfile: bind<[UpdateProviderProfileRequestDTO], ProviderProfileDTO>("shellService.UpdateProviderProfile", (req: UpdateProviderProfileRequestDTO) => [req]),
   updateUserMode: bind<[string, ModeInputDTO], ModeDTO>("shellService.UpdateUserMode", (id: string, req: ModeInputDTO) => [id, req]),
