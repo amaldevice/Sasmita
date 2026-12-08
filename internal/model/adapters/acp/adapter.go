@@ -150,6 +150,15 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		}
 		systemPrompt = ""
 	}
+	// Image parts on the final user turn are resolved through the media store
+	// into temporary files for acp-stdio transports only. CLI transports have
+	// no image forwarding, so they never receive the files. Cleanup runs
+	// unconditionally once the turn drains, so no image bytes linger on disk.
+	images, cleanupImages, err := resolveACPImages(req.Messages, req.Media, caps.Transport == omniflowacp.TransportACPStdio)
+	if err != nil {
+		return err
+	}
+	defer cleanupImages()
 	session, err := a.Inner.InitSession(ctx, omniflowacp.SessionOptions{
 		WorkDir: workDir,
 		Model:   effectiveModel(req.Model, a.ModelID),
@@ -181,6 +190,7 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		SystemPrompt:    systemPrompt,
 		WorkDir:         workDir,
 		Model:           effectiveModel(req.Model, a.ModelID),
+		Images:          images,
 		ApprovalHandler: handler,
 	})
 	if err != nil {
@@ -316,6 +326,106 @@ func serializeTranscript(messages []model.Message) (systemPrompt, prompt string)
 		turns = append(turns, role+": "+text)
 	}
 	return strings.Join(systems, "\n\n"), strings.Join(turns, "\n\n")
+}
+
+// resolveACPImages materializes image parts from the final user turn into
+// temporary files for acp-stdio transports. It returns nil without touching
+// the media store for CLI transports (which do not forward images) or when
+// the turn carries none. Images with no media source fail closed so user data
+// is never silently dropped. Cleanup deletes every file it created and is
+// safe to defer unconditionally.
+func resolveACPImages(messages []model.Message, media model.MediaSource, forward bool) ([]string, func(), error) {
+	noop := func() {}
+	if !forward {
+		return nil, noop, nil
+	}
+	ids := finalUserImageIDs(messages)
+	if len(ids) == 0 {
+		return nil, noop, nil
+	}
+	if media == nil {
+		return nil, noop, fmt.Errorf("image parts have no media source")
+	}
+	var paths []string
+	cleanup := func() {
+		for _, p := range paths {
+			_ = os.Remove(p)
+		}
+	}
+	fail := func(err error) ([]string, func(), error) {
+		cleanup()
+		paths = nil
+		return nil, func() {}, err
+	}
+	for _, id := range ids {
+		data, mime, err := media.MediaBytes(id)
+		if err != nil {
+			return fail(err)
+		}
+		f, err := os.CreateTemp("", "sasmita-acp-image-*"+acpImageExt(mime))
+		if err != nil {
+			return fail(err)
+		}
+		path := f.Name()
+		if _, err := f.Write(data); err != nil {
+			_ = f.Close()
+			_ = os.Remove(path)
+			return fail(err)
+		}
+		if err := f.Close(); err != nil {
+			_ = os.Remove(path)
+			return fail(err)
+		}
+		paths = append(paths, path)
+	}
+	return paths, cleanup, nil
+}
+
+// finalUserImageIDs returns the media IDs of image blocks on the final user
+// turn, in block order. Only the latest user message is forwarded: earlier
+// turns are already part of the transcript history the agent has seen.
+func finalUserImageIDs(messages []model.Message) []string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		role := strings.TrimSpace(messages[i].Role)
+		if role == "" {
+			role = "user"
+		}
+		if role != "user" {
+			continue
+		}
+		var ids []string
+		for _, raw := range messages[i].Blocks {
+			var probe struct {
+				Type    string `json:"type"`
+				MediaID string `json:"mediaId"`
+			}
+			if json.Unmarshal(raw, &probe) != nil {
+				continue
+			}
+			if strings.TrimSpace(probe.Type) == "image" && strings.TrimSpace(probe.MediaID) != "" {
+				ids = append(ids, strings.TrimSpace(probe.MediaID))
+			}
+		}
+		return ids
+	}
+	return nil
+}
+
+// acpImageExt maps an image MIME type to a temp-file extension so external
+// agents can sniff the format. Unknown types get a neutral extension.
+func acpImageExt(mime string) string {
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	default:
+		return ".bin"
+	}
 }
 
 // effectiveModel returns the model ID to forward, or "" to omit it. Synthetic
