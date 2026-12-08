@@ -238,6 +238,40 @@ export interface StartRunRequest {
   providerId?: string;
   attachments?: string[];
   mediaIds?: string[];
+  /** Explicitly activated custom skills for this turn (the "/" picker and chips). */
+  skillIds?: string[];
+}
+
+/** One row of the custom-skill catalog: Tier 1 metadata only, never the body. */
+export interface SkillSummary {
+  name: string;
+  description: string;
+  source: string;
+  disableModelInvocation: boolean;
+  internal: boolean;
+}
+
+/** One full skill pack for the drawer: metadata plus the SKILL.md body. */
+export interface SkillDetail extends SkillSummary {
+  body: string;
+  dir: string;
+  allowedTools?: string[];
+  tags?: string[];
+  version?: string;
+  author?: string;
+}
+
+/** Scan outcome: visible skills plus roots awaiting trust and load warnings. */
+export interface SkillList {
+  skills: SkillSummary[];
+  needsTrust?: string[];
+  warnings?: string[];
+}
+
+/** Source switch and trust gate. */
+export interface SkillSettings {
+  includeGlobalAgents: boolean;
+  trustedRoots?: string[];
 }
 
 // Mirrors domain.RunEvent in internal/domain/events.go. Tags are fixed by TAD §14.2.
