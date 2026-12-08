@@ -64,8 +64,11 @@ func (s *Service) activeContext(ctx context.Context, conversationID, modeID stri
 
 // mediaAcceptance derives the media kinds a target wire format can carry. An
 // undeclared provider keeps every part (pre-switch behaviour); both known
-// adapters carry images (#66, #67). A target that declares another kind cannot
-// accept media, so the active context stands in with a one-line note.
+// adapters carry images (#66, #67). An ACP agent carries images only: audio
+// and video degrade to one-line Active context notes, matching the send gate's
+// refusal of modalities the selected model cannot accept. A target that
+// declares another kind cannot accept media, so the active context stands in
+// with a one-line note.
 func mediaAcceptance(kind domain.ProviderKind) modes.MediaAcceptance {
 	switch kind {
 	case "":
@@ -79,6 +82,9 @@ func mediaAcceptance(kind domain.ProviderKind) modes.MediaAcceptance {
 		}
 	case domain.ProviderAnthropicCompatible:
 		// Anthropic-compatible models accept images only (#67, #68).
+		return func(mediaKind string) bool { return mediaKind == "image" }
+	case domain.ProviderACP:
+		// ACP agents receive images as files; audio and video become notes.
 		return func(mediaKind string) bool { return mediaKind == "image" }
 	default:
 		return func(string) bool { return false }
