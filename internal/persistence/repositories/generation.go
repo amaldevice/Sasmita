@@ -17,7 +17,7 @@ import (
 
 const generationTaskColumns = `id, conversation_id, title, prompt, model_ref, provider_id, status, outline_json,
 	outline_approved, budget_tokens, used_tokens, continuity_summary, references_json,
-	artifact_ids_json, current_run_id, project_id, created_at, updated_at`
+	artifact_ids_json, current_run_id, project_id, mode_id, created_at, updated_at`
 
 const generationSectionColumns = `id, task_id, outline_id, position, title, requirements,
 	state, content, artifact_id, version, created_at, updated_at`
@@ -58,12 +58,12 @@ func (s *Store) CreateGenerationTaskTx(ctx context.Context, task *domain.Generat
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO generation_tasks(`+generationTaskColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO generation_tasks(`+generationTaskColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		task.ID, nullableID(task.ConversationID), task.Title, task.Prompt, task.ModelRef, task.ProviderID, string(task.Status),
 		encodeOutline(task.Outline), genBoolInt(task.OutlineApproved),
 		task.BudgetTokens, task.UsedTokens, task.ContinuitySummary,
 		encodeStrings(task.References), encodeStrings(task.ArtifactIDs), task.CurrentRunID,
-		task.ProjectID,
+		task.ProjectID, task.ModeID,
 		stamp(task.CreatedAt), stamp(task.UpdatedAt),
 	); err != nil {
 		return err
@@ -124,7 +124,7 @@ func scanGenerationTask(row *sql.Row) (*domain.GenerationTask, error) {
 	var approved int
 	if err := row.Scan(&task.ID, &conversation, &task.Title, &task.Prompt, &task.ModelRef, &task.ProviderID, &status,
 		&outline, &approved, &task.BudgetTokens, &task.UsedTokens, &task.ContinuitySummary,
-		&references, &artifacts, &task.CurrentRunID, &task.ProjectID, &created, &updated); err != nil {
+		&references, &artifacts, &task.CurrentRunID, &task.ProjectID, &task.ModeID, &created, &updated); err != nil {
 		return nil, err
 	}
 	task.ConversationID = conversation.String
@@ -368,6 +368,148 @@ func (s *Store) UpdateGenerationTask(ctx context.Context, task *domain.Generatio
 	// Sections are committed only through UpdateGenerationSection, the
 	// per-section durability boundary. Upserting them here would let a stale
 	// in-memory copy overwrite a finished section.
+	return tx.Commit()
+}
+
+// GenerationProgress is the task-level derivation of one finished section:
+// the tokens it cost and the references it produced. Status and run ownership
+// are never carried here; the commit guards those itself.
+type GenerationProgress struct {
+	UsedTokens        int64
+	ArtifactIDs       []string
+	References        []string
+	ContinuitySummary string
+}
+
+// CommitFinishedSection marks one section done and folds its progress into the
+// task in a single transaction, guarded by status = 'drafting' AND
+// current_run_id = ?. A pause, cancel or resume that lands first makes this
+// return ErrIllegalTransition with nothing written, so the drafting goroutine
+// can stop cleanly instead of failing the run over a settled task.
+func (s *Store) CommitFinishedSection(ctx context.Context, taskID, runID string, section *domain.ReportSection, progress GenerationProgress, updatedAt time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var status, currentRunID string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status, current_run_id FROM generation_tasks WHERE id = ?`, taskID,
+	).Scan(&status, &currentRunID); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	if domain.GenerationStatus(status) != domain.GenerationDrafting || currentRunID != runID {
+		return domain.ErrIllegalTransition
+	}
+	var current string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT state FROM generation_sections WHERE id = ?`, section.ID,
+	).Scan(&current); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	if !domain.SectionState(current).CanTransitionTo(section.State) {
+		return domain.ErrIllegalTransition
+	}
+	section.UpdatedAt = updatedAt
+	if _, err := tx.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(*section)...); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE generation_tasks SET used_tokens = ?, continuity_summary = ?,
+			references_json = ?, artifact_ids_json = ?, updated_at = ?
+		 WHERE id = ?`,
+		progress.UsedTokens, progress.ContinuitySummary,
+		encodeStrings(progress.References), encodeStrings(progress.ArtifactIDs),
+		stamp(updatedAt), taskID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// StartGenerationRunTx inserts a drafting attempt's run row and moves the task
+// to drafting in a single transaction (R-12). A rejected transition writes
+// nothing, so no orphaned queued run is left behind.
+func (s *Store) StartGenerationRunTx(ctx context.Context, run *domain.Run, taskID string, from domain.GenerationStatus, updatedAt time.Time) error {
+	if run.ID == "" {
+		return domain.ErrIllegalTransition
+	}
+	var approveOutline bool
+	switch from {
+	case domain.GenerationAwaitingOutline:
+		approveOutline = true
+	case domain.GenerationPaused, domain.GenerationFailed:
+		// Resume path: the task is already approved.
+	default:
+		return domain.ErrIllegalTransition
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var currentStatus, currentRunID string
+	var approved int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status, current_run_id, outline_approved FROM generation_tasks WHERE id = ?`, taskID,
+	).Scan(&currentStatus, &currentRunID, &approved); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	durable := domain.GenerationStatus(currentStatus)
+	if durable != from || !durable.CanTransitionTo(domain.GenerationDrafting) {
+		return domain.ErrIllegalTransition
+	}
+	if approveOutline {
+		if approved != 0 {
+			return domain.ErrIllegalTransition
+		}
+	} else if approved == 0 {
+		return domain.ErrIllegalTransition
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id)
+		 VALUES(?,?,?,?,?,?,?,?,NULL,?)`,
+		run.ID, nullableID(run.ConversationID), string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID),
+	); err != nil {
+		return err
+	}
+	// A standalone Report run has no conversation to touch.
+	if run.ConversationID != "" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE conversations SET updated_at = ? WHERE id = ?`, stamp(updatedAt), run.ConversationID,
+		); err != nil {
+			return err
+		}
+	}
+	set := []string{"status = ?", "updated_at = ?", "current_run_id = ?"}
+	args := []any{string(domain.GenerationDrafting), stamp(updatedAt), run.ID}
+	if approveOutline {
+		set = append(set, "outline_approved = ?")
+		args = append(args, 1)
+	}
+	args = append(args, taskID)
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE generation_tasks SET `+strings.Join(set, ", ")+` WHERE id = ?`, args...,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE generation_sections SET state = ?, updated_at = ? WHERE task_id = ? AND state = ?`,
+		string(domain.SectionQueued), stamp(updatedAt), taskID, string(domain.SectionDrafting),
+	); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"regexp"
+	"strings"
 
 	"github.com/amaldevice/sasmita/internal/domain"
 )
@@ -136,22 +137,32 @@ func (s *Store) DeleteConversation(ctx context.Context, id string) (Conversation
 	return cleanup, tx.Commit()
 }
 
+// generationExportMarker tags the stable export artifact reference inside a
+// task's artifact list (see appsvc reportExportMarker). It is repeated here so
+// the persistence layer can decode bare IDs without importing the service.
+const generationExportMarker = "export:"
+
 // referencedArtifacts collects artifact IDs from the conversation's canonical
 // history, its run events and its generation tasks. Passing other=true asks
 // for references from every other conversation instead, which keeps shared
-// artifacts alive.
+// artifacts alive. History and run events carry artifact:// URLs; the
+// generation tables store bare IDs (the export reference tagged with
+// "export:"), so those columns are decoded directly instead of
+// pattern-matched.
 func (s *Store) referencedArtifacts(ctx context.Context, tx *sql.Tx, conversationID string, other bool) (map[string]bool, error) {
-	op := "="
-	if other {
-		op = "<>"
+	pred := func(col string) string {
+		if other {
+			// Standalone Reports and runs own no conversation (NULL): they
+			// are never owned by a chat, but they still protect artifacts
+			// they reference when another conversation is deleted.
+			return `(` + col + ` <> ? OR ` + col + ` IS NULL)`
+		}
+		return col + ` = ?`
 	}
 	queries := []string{
-		`SELECT content_json FROM messages WHERE conversation_id ` + op + ` ?`,
+		`SELECT content_json FROM messages WHERE ` + pred(`conversation_id`),
 		`SELECT e.payload_json FROM run_events e
-		 JOIN runs r ON r.id = e.run_id WHERE r.conversation_id ` + op + ` ?`,
-		`SELECT artifact_ids_json FROM generation_tasks WHERE conversation_id ` + op + ` ?`,
-		`SELECT s.artifact_id FROM generation_sections s
-		 JOIN generation_tasks t ON t.id = s.task_id WHERE t.conversation_id ` + op + ` ?`,
+		 JOIN runs r ON r.id = e.run_id WHERE ` + pred(`r.conversation_id`),
 	}
 	out := make(map[string]bool)
 	for _, query := range queries {
@@ -165,7 +176,84 @@ func (s *Store) referencedArtifacts(ctx context.Context, tx *sql.Tx, conversatio
 			return nil, err
 		}
 	}
+	if ids, err := s.generationArtifactIDs(ctx, tx, pred(`conversation_id`), conversationID); err != nil {
+		return nil, err
+	} else {
+		for id := range ids {
+			out[id] = true
+		}
+	}
+	if ids, err := s.generationSectionArtifactIDs(ctx, tx, pred(`t.conversation_id`), conversationID); err != nil {
+		return nil, err
+	} else {
+		for id := range ids {
+			out[id] = true
+		}
+	}
 	return out, nil
+}
+
+// generationArtifactIDs decodes the bare artifact IDs of generation_tasks,
+// stripping the export marker that tags the stable export artifact.
+func (s *Store) generationArtifactIDs(ctx context.Context, tx *sql.Tx, predicate, conversationID string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT artifact_ids_json FROM generation_tasks WHERE `+predicate, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]bool)
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		for _, id := range decodeGenStrings(raw) {
+			if bare, ok := bareGenerationArtifactID(id); ok {
+				out[bare] = true
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
+// generationSectionArtifactIDs reads the bare artifact IDs of finished report
+// sections directly; sections never store artifact:// URLs.
+func (s *Store) generationSectionArtifactIDs(ctx context.Context, tx *sql.Tx, predicate, conversationID string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT s.artifact_id FROM generation_sections s
+		 JOIN generation_tasks t ON t.id = s.task_id WHERE `+predicate, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]bool)
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if bare, ok := bareGenerationArtifactID(raw); ok {
+			out[bare] = true
+		}
+	}
+	return out, rows.Err()
+}
+
+// bareGenerationArtifactID normalizes one stored generation artifact
+// reference to its bare ID: the export marker and any artifact:// scheme are
+// stripped, and empty entries are skipped.
+func bareGenerationArtifactID(ref string) (string, bool) {
+	id := strings.TrimSpace(ref)
+	id = strings.TrimPrefix(id, generationExportMarker)
+	id = strings.TrimPrefix(id, "artifact://")
+	if i := strings.IndexAny(id, "/#?"); i >= 0 {
+		id = id[:i]
+	}
+	if id == "" {
+		return "", false
+	}
+	return id, true
 }
 
 func scanArtifactRefs(rows *sql.Rows, out map[string]bool) error {
