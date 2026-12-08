@@ -394,6 +394,13 @@ func parseTruth(s string) bool {
 	return false
 }
 
+// InvalidNameReason reports why a skill name breaks the kebab-case convention
+// (lowercase alphanumeric plus interior single dashes). Empty means valid.
+// Save paths reuse the parser's rule so written packs always scan back.
+func InvalidNameReason(name string) string {
+	return invalidNameReason(name)
+}
+
 // invalidNameReason reports why a skill name breaks the kebab-case convention
 // (lowercase alphanumeric plus interior single dashes). Empty means valid.
 func invalidNameReason(name string) string {
