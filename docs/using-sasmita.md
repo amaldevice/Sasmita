@@ -23,6 +23,7 @@ This is a guide to the interface. For a checkable list of shipped capabilities, 
 - Built-in tools include a calculator, bounded project/attachment file reader, conversation/file search, and artifact writers. Meta-tools `find_tools` and `call_tool` let the model reach other enabled tools under the same policy.
 - Risky actions pause at an approval card: **Allow once**, **Always allow in this project**, or **Deny**. The decision is bound to the exact arguments and revalidated on resume after restart.
 - A cancelled run stops streaming; a run interrupted by quitting the app offers Continue.
+- ACP agent profiles answer through an external subscription CLI instead of Sasmita's built-in tools: its tool steps appear on the timeline as already executed, and each permission request pauses at an approval card offering **Allow once** or **Deny** only. `acp-stdio` agents support interactive approval, attached images, and token usage; `cli` agents run headless without them. ACP turns never use prompt caching, sessions are ephemeral (a crash replays the turn from history), and long-form Reports are unavailable with an ACP profile.
 
 ## Settings and diagnostics
 
