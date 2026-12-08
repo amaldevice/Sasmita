@@ -210,6 +210,12 @@ func decodeAttachments(raw string) []string {
 // UpdateRunStatus persists a transition only when TAD §8.3 allows it. A
 // terminal or recovered/interrupted state is never overwritten silently.
 func (s *Store) UpdateRunStatus(ctx context.Context, runID string, status domain.RunStatus, finishedAt *time.Time) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.updateRunStatusOnce(ctx, runID, status, finishedAt)
+	})
+}
+
+func (s *Store) updateRunStatusOnce(ctx context.Context, runID string, status domain.RunStatus, finishedAt *time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -274,6 +280,18 @@ func (s *Store) GetRun(ctx context.Context, id string) (*domain.Run, error) {
 // AppendRunEvent assigns the next monotonic sequence number inside a
 // transaction and returns the fully populated event for immediate IPC delivery.
 func (s *Store) AppendRunEvent(ctx context.Context, runID, eventType string, payload json.RawMessage) (domain.RunEvent, error) {
+	var out domain.RunEvent
+	err := withBusyRetry(ctx, 20, func() error {
+		ev, err := s.appendRunEventOnce(ctx, runID, eventType, payload)
+		if err == nil {
+			out = ev
+		}
+		return err
+	})
+	return out, err
+}
+
+func (s *Store) appendRunEventOnce(ctx context.Context, runID, eventType string, payload json.RawMessage) (domain.RunEvent, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.RunEvent{}, err

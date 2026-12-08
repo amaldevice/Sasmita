@@ -322,6 +322,12 @@ func generationSectionArgs(section domain.ReportSection) []any {
 // durability boundary: the next section is only drafted after this call
 // returns, and the durable state decides whether the transition is legal.
 func (s *Store) UpdateGenerationSection(ctx context.Context, section *domain.ReportSection) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.updateGenerationSectionOnce(ctx, section)
+	})
+}
+
+func (s *Store) updateGenerationSectionOnce(ctx context.Context, section *domain.ReportSection) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -349,10 +355,12 @@ func (s *Store) UpdateGenerationSection(ctx context.Context, section *domain.Rep
 // It is used when only the sections settle, e.g. a cancelled execution context
 // whose task was already paused by PauseGeneration.
 func (s *Store) ResetDraftingSections(ctx context.Context, taskID string, updatedAt time.Time) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE generation_sections SET state = ?, updated_at = ? WHERE task_id = ? AND state = ?`,
-		string(domain.SectionQueued), stamp(updatedAt), taskID, string(domain.SectionDrafting))
-	return err
+	return withBusyRetry(ctx, 20, func() error {
+		_, err := s.db.ExecContext(ctx,
+			`UPDATE generation_sections SET state = ?, updated_at = ? WHERE task_id = ? AND state = ?`,
+			string(domain.SectionQueued), stamp(updatedAt), taskID, string(domain.SectionDrafting))
+		return err
+	})
 }
 
 // UpdateGenerationTask persists task-level progress: budget usage, the
@@ -412,6 +420,12 @@ type GenerationProgress struct {
 // return ErrIllegalTransition with nothing written, so the drafting goroutine
 // can stop cleanly instead of failing the run over a settled task.
 func (s *Store) CommitFinishedSection(ctx context.Context, taskID, runID string, section *domain.ReportSection, progress GenerationProgress, updatedAt time.Time) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.commitFinishedSectionOnce(ctx, taskID, runID, section, progress, updatedAt)
+	})
+}
+
+func (s *Store) commitFinishedSectionOnce(ctx context.Context, taskID, runID string, section *domain.ReportSection, progress GenerationProgress, updatedAt time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -463,6 +477,12 @@ func (s *Store) CommitFinishedSection(ctx context.Context, taskID, runID string,
 // to drafting in a single transaction (R-12). A rejected transition writes
 // nothing, so no orphaned queued run is left behind.
 func (s *Store) StartGenerationRunTx(ctx context.Context, run *domain.Run, taskID string, from domain.GenerationStatus, updatedAt time.Time) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.startGenerationRunTxOnce(ctx, run, taskID, from, updatedAt)
+	})
+}
+
+func (s *Store) startGenerationRunTxOnce(ctx context.Context, run *domain.Run, taskID string, from domain.GenerationStatus, updatedAt time.Time) error {
 	if run.ID == "" {
 		return domain.ErrIllegalTransition
 	}
@@ -617,6 +637,12 @@ type generationTransition struct {
 // the derived writes with it, so the task, approval, run and section states can
 // never disagree after a crash between statements.
 func (s *Store) transitionGeneration(ctx context.Context, taskID string, tr generationTransition) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.transitionGenerationOnce(ctx, taskID, tr)
+	})
+}
+
+func (s *Store) transitionGenerationOnce(ctx context.Context, taskID string, tr generationTransition) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
