@@ -69,6 +69,10 @@ type Config struct {
 	Approvals *runtime.ApprovalCoordinator
 	// Artifacts opts the service into Tier 2 artifact commands and tools (#28).
 	Artifacts *artifacts.Service
+	// EnableSkills opts the service into the custom SKILL.md activation tools
+	// (activate_skill, read_skill_resource, #179). A false value keeps the
+	// seam nil so frozen tool lists and golden request bytes stay unchanged.
+	EnableSkills bool
 	// ProjectDocsDir is the managed base for per-project reference files
 	// (<AppData>/projects). Document import fails closed when empty (#177).
 	ProjectDocsDir string
@@ -240,14 +244,23 @@ func New(store *repositories.Store, cfg Config) *Service {
 	var gen *genui.Store
 	var disc *discovery.Service
 	var registry *tools.Registry
+	var skillSeam *skillLookupSeam
 	if cfg.Agent == nil {
 		if cfg.EnableTools {
+			if cfg.EnableSkills {
+				skillSeam = &skillLookupSeam{}
+			}
+			var skillLookup tools.SkillLookup
+			if skillSeam != nil {
+				skillLookup = skillSeam
+			}
 			registry = tools.New(tools.Config{
 				ArtifactsDir: cfg.ArtifactsDir, WorkspaceRoots: cfg.WorkspaceRoots,
 				AttachedFiles: cfg.AttachedFiles, OutputCap: cfg.ToolOutputCap,
 				Search: store, NewID: cfg.NewID, Artifacts: cfg.Artifacts,
 				WebSearch: cfg.WebSearch, WebSearchUsage: cfg.WebSearchUsage,
 				ProjectDocs: projectDocSearchAdapter{store: store},
+				Skills:      skillLookup,
 			})
 			// Tier 1 GenUI reuses #22's registry and tool engine. The host store
 			// keeps validated specs out of the prompt and out of tool results.
@@ -291,7 +304,7 @@ func New(store *repositories.Store, cfg Config) *Service {
 			limited[id] = true
 		}
 	}
-	return &Service{
+	svc := &Service{
 		store:   store,
 		cfg:     cfg,
 		builder: builder,
@@ -315,6 +328,10 @@ func New(store *repositories.Store, cfg Config) *Service {
 		modeResolver:   modes.NewResolver(userModeLister(store)),
 		limitedSupport: limited,
 	}
+	if skillSeam != nil {
+		skillSeam.svc = svc
+	}
+	return svc
 }
 
 func randomID() string {

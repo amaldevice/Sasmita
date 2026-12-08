@@ -84,6 +84,10 @@ type Config struct {
 	// search_project_docs unregistered so existing unit tests and frozen
 	// request bytes stay unchanged (ADR-0001, ADR-0003).
 	ProjectDocs ProjectDocSearcher
+	// Skills is the custom SKILL.md pack seam (ticket #179). A nil value
+	// keeps activate_skill and read_skill_resource unregistered so existing
+	// unit tests and frozen request bytes stay unchanged.
+	Skills SkillLookup
 }
 
 // Result is a normalized tool outcome. Oversized output never leaves the
@@ -137,6 +141,10 @@ func New(cfg Config) *Registry {
 	r.register(webSearchTool{svc: cfg.WebSearch, budget: newWebSearchBudget(), usage: cfg.WebSearchUsage})
 	if cfg.ProjectDocs != nil {
 		r.register(projectDocsTool{search: cfg.ProjectDocs})
+	}
+	if cfg.Skills != nil {
+		r.register(activateSkillTool{lookup: cfg.Skills})
+		r.register(readSkillResourceTool{lookup: cfg.Skills})
 	}
 	r.register(artifactTool{artifacts: r.artifacts})
 	if cfg.Artifacts != nil {

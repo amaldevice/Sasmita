@@ -98,6 +98,7 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 	var args struct {
 		Path      string `json:"path"`
 		Name      string `json:"name"`
+		Skill     string `json:"skill"`
 		ID        string `json:"id"`
 		Overwrite bool   `json:"overwrite"`
 		Command   string `json:"command"`
@@ -177,6 +178,26 @@ func (e *Engine) Evaluate(req Request, hasGrant bool) Decision {
 		return decisionWith(Allow, "validated declarative block", "Menampilkan visual", "blok UI di percakapan ini", "Spesifikasi divalidasi; komponen asing atau rusak ditolak menjadi teks.")
 	case "load_skill":
 		return decisionWith(Allow, "bounded catalog read", "Membaca keterampilan", "katalog keterampilan proyek", "Hanya membaca petunjuk; tidak menjalankan kode atau mengubah berkas.")
+	case "activate_skill":
+		// Bounded Tier 2 activation of one custom SKILL.md pack (#179). The
+		// tool itself resolves the name against the trusted skill index and
+		// fails closed on unknown or project-invisible names; allowed-tools
+		// from the pack never widens the Mode toolset or scope.
+		name := strings.TrimSpace(args.Name)
+		if name == "" {
+			return decisionWith(Deny, "name is required", "Membaca keterampilan", "(tidak ada skill)", "Tidak ada skill yang akan dibaca.")
+		}
+		return decisionWith(Allow, "bounded skill read", "Membaca keterampilan", name, "Hanya membaca instruksi skill; tidak menjalankan kode atau mengubah berkas.")
+	case "read_skill_resource":
+		// Bounded Tier 3 read inside the skill directory (#179). Containment
+		// (references/scripts/assets, anti-symlink) is enforced by the tool;
+		// policy only gates the required arguments here.
+		skill := strings.TrimSpace(args.Skill)
+		path := strings.TrimSpace(args.Path)
+		if skill == "" || path == "" {
+			return decisionWith(Deny, "skill and path are required", "Membaca berkas skill", "(tidak ada berkas)", "Tidak ada berkas skill yang akan dibaca.")
+		}
+		return decisionWith(Allow, "bounded skill resource read", "Membaca berkas skill", skill+"/"+path, "Hanya membaca satu berkas Tier 3 di dalam direktori skill; berkas tidak diubah.")
 	case "find_tools":
 		return decisionWith(Allow, "local index read", "Mencari tool", "indeks tool lokal", "Hanya membaca nama, deskripsi dan schema; tidak mengubah daftar tool.")
 	case "call_tool":
