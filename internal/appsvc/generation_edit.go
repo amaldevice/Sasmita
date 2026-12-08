@@ -296,7 +296,7 @@ func (s *Service) ContinueSection(
 	if err != nil {
 		return nil, err
 	}
-	content := strings.TrimRight(section.Content, "\n") + " " + continuation
+	content := strings.TrimRight(section.Content, "\n") + "\n\n" + continuation
 	version, err := s.saveSectionVersion(ctx, section, content)
 	if err != nil {
 		return nil, err
@@ -398,7 +398,9 @@ func exportMarkerID(ids []string) string {
 	}
 	return ""
 }
-// renderReport is a plain, escaped HTML document. It records each section's
+// renderReport is a plain, escaped HTML document. Each section body is split
+// on blank lines so every paragraph becomes its own block; a body without
+// blank lines still renders as a single block. It records each section's
 // version number so a reader can tell which immutable version was exported.
 func renderReport(task *domain.GenerationTask, exportNumber int) string {
 	var out strings.Builder
@@ -412,11 +414,32 @@ func renderReport(task *domain.GenerationTask, exportNumber int) string {
 		if section.State != domain.SectionDone && section.State != domain.SectionApproved {
 			continue
 		}
-		fmt.Fprintf(&out, "<section data-version=\"%d\"><h2>%d. %s</h2><p>",
+		fmt.Fprintf(&out, "<section data-version=\"%d\"><h2>%d. %s</h2>",
 			section.Version, section.Position, html.EscapeString(section.Title))
-		out.WriteString(html.EscapeString(section.Content))
-		out.WriteString("</p></section>")
+		for _, paragraph := range splitParagraphs(section.Content) {
+			out.WriteString("<p>")
+			out.WriteString(html.EscapeString(paragraph))
+			out.WriteString("</p>")
+		}
+		out.WriteString("</section>")
 	}
 	out.WriteString("</body></html>")
 	return out.String()
+}
+
+// splitParagraphs cuts a section body on blank lines. A body without blank
+// lines is one paragraph; empty fragments from extra newlines are dropped so
+// they never become empty blocks.
+func splitParagraphs(content string) []string {
+	raw := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n\n")
+	out := make([]string, 0, len(raw))
+	for _, part := range raw {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return []string{strings.TrimSpace(content)}
+	}
+	return out
 }

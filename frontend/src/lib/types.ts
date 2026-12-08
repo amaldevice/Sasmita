@@ -47,6 +47,7 @@ export interface ReportSection {
 export interface GenerationTask {
   id: string;
   conversationId: string;
+  projectId?: string;
   title: string;
   modelRef: string;
   providerId?: string;
@@ -66,6 +67,7 @@ export interface GenerationTask {
 
 export interface StartGenerationRequest {
   conversationId: string;
+  projectId?: string;
   title: string;
   prompt?: string;
   outline: OutlineItem[];
