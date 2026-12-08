@@ -1,10 +1,9 @@
 module github.com/amaldevice/sasmita
 
-go 1.27.0
-
-toolchain go1.27.3
+go 1.27.3
 
 require (
+	github.com/Omniflow-id/Omniflow-ACP v0.2.0
 	github.com/cloudwego/eino v0.9.23
 	github.com/evanw/esbuild v0.25.12
 	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa

@@ -9,15 +9,19 @@ import (
 
 // ProviderKind selects the wire format an adapter speaks. Each profile carries
 // its own base URL; credentials live in the OS keychain (TAD §13.3, §15.6).
+// Kind "acp" names an external ACP agent (Omniflow-ACP) instead of an HTTP
+// endpoint: it carries an adapter name or custom command plus an optional
+// model, with no base URL or API key.
 type ProviderKind string
 
 const (
 	ProviderOpenAICompatible    ProviderKind = "openai-compatible"
 	ProviderAnthropicCompatible ProviderKind = "anthropic-compatible"
+	ProviderACP                 ProviderKind = "acp"
 )
 
 func (k ProviderKind) Valid() bool {
-	return k == ProviderOpenAICompatible || k == ProviderAnthropicCompatible
+	return k == ProviderOpenAICompatible || k == ProviderAnthropicCompatible || k == ProviderACP
 }
 
 // AuthScheme names the header that carries a profile's API key. Empty means
@@ -83,6 +87,9 @@ type ProviderProfile struct {
 	// Auth and Headers shape the request; neither holds a credential.
 	Auth      AuthScheme
 	Headers   map[string]string
+	ACPAdapter string
+	ACPCommand string
+	ACPModel   string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -97,6 +104,9 @@ type AddProviderProfileRequest struct {
 	APIKey      string            `json:"apiKey"`
 	Auth        AuthScheme        `json:"auth"`
 	Headers     map[string]string `json:"headers"`
+	ACPAdapter  string            `json:"acpAdapter"`
+	ACPCommand  string            `json:"acpCommand"`
+	ACPModel    string            `json:"acpModel"`
 }
 
 // UpdateProviderProfileRequest carries an empty APIKey when the credential is
@@ -110,6 +120,9 @@ type UpdateProviderProfileRequest struct {
 	APIKey      string            `json:"apiKey"`
 	Auth        *AuthScheme       `json:"auth"`
 	Headers     map[string]string `json:"headers"`
+	ACPAdapter  string            `json:"acpAdapter"`
+	ACPCommand  string            `json:"acpCommand"`
+	ACPModel    string            `json:"acpModel"`
 }
 
 // ConnectionResult is a plain-language outcome for Test connection.

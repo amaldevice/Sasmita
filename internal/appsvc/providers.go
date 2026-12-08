@@ -58,14 +58,39 @@ func validBaseURL(raw string) bool {
 }
 
 func validateProfile(kind domain.ProviderKind, displayName, baseURL string, auth domain.AuthScheme, headers map[string]string) error {
-	if !kind.Valid() || strings.TrimSpace(displayName) == "" || !validBaseURL(baseURL) || !auth.Valid() {
+	if !kind.Valid() || strings.TrimSpace(displayName) == "" || !auth.Valid() {
 		return domain.ErrInvalidArgument
 	}
-	return domain.ValidateProviderHeaders(headers)
+	if err := domain.ValidateProviderHeaders(headers); err != nil {
+		return err
+	}
+	if kind == domain.ProviderACP {
+		if strings.TrimSpace(baseURL) != "" {
+			return domain.ErrInvalidArgument
+		}
+		return nil
+	}
+	if !validBaseURL(baseURL) {
+		return domain.ErrInvalidArgument
+	}
+	return nil
+}
+
+func validateACPFields(kind domain.ProviderKind, acpAdapter, acpCommand string) error {
+	if kind != domain.ProviderACP {
+		return nil
+	}
+	if strings.TrimSpace(acpAdapter) == "" && strings.TrimSpace(acpCommand) == "" {
+		return domain.ErrInvalidArgument
+	}
+	return nil
 }
 
 func (s *ProviderService) AddProviderProfile(ctx context.Context, req domain.AddProviderProfileRequest) (*domain.ProviderProfile, error) {
 	if err := validateProfile(req.Kind, req.DisplayName, req.BaseURL, req.Auth, req.Headers); err != nil {
+		return nil, err
+	}
+	if err := validateACPFields(req.Kind, req.ACPAdapter, req.ACPCommand); err != nil {
 		return nil, err
 	}
 	id := s.cfg.NewID()
@@ -82,6 +107,7 @@ func (s *ProviderService) AddProviderProfile(ctx context.Context, req domain.Add
 		ID: id, Kind: req.Kind, DisplayName: req.DisplayName,
 		BaseURL: strings.TrimSpace(req.BaseURL), SecretRef: ref,
 		Auth: req.Auth, Headers: req.Headers,
+		ACPAdapter: strings.TrimSpace(req.ACPAdapter), ACPCommand: strings.TrimSpace(req.ACPCommand), ACPModel: strings.TrimSpace(req.ACPModel),
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.store.CreateProviderProfile(ctx, p); err != nil {
@@ -114,6 +140,26 @@ func (s *ProviderService) UpdateProviderProfile(ctx context.Context, req domain.
 	if err := validateProfile(kind, req.DisplayName, req.BaseURL, auth, headers); err != nil {
 		return nil, err
 	}
+	acpAdapter, acpCommand, acpModel := p.ACPAdapter, p.ACPCommand, p.ACPModel
+	if kind == domain.ProviderACP {
+		// Empty strings keep the stored value; callers clear by switching kind.
+		if strings.TrimSpace(req.ACPAdapter) != "" || strings.TrimSpace(req.ACPCommand) != "" || strings.TrimSpace(req.ACPModel) != "" {
+			if req.ACPAdapter != "" {
+				acpAdapter = req.ACPAdapter
+			}
+			if req.ACPCommand != "" {
+				acpCommand = req.ACPCommand
+			}
+			if req.ACPModel != "" {
+				acpModel = req.ACPModel
+			}
+		} else if p.Kind != domain.ProviderACP {
+			// Switching to acp without naming an adapter or command is rejected.
+		}
+		if err := validateACPFields(kind, acpAdapter, acpCommand); err != nil {
+			return nil, err
+		}
+	}
 	if req.APIKey != "" {
 		if err := s.cfg.Secrets.Put(ctx, p.SecretRef, req.APIKey); err != nil {
 			return nil, err
@@ -121,6 +167,7 @@ func (s *ProviderService) UpdateProviderProfile(ctx context.Context, req domain.
 	}
 	p.Kind, p.DisplayName, p.Auth, p.Headers = kind, req.DisplayName, auth, headers
 	p.BaseURL, p.UpdatedAt = strings.TrimSpace(req.BaseURL), s.cfg.Now()
+	p.ACPAdapter, p.ACPCommand, p.ACPModel = acpAdapter, acpCommand, acpModel
 	if err := s.store.UpdateProviderProfile(ctx, p); err != nil {
 		return nil, err
 	}
@@ -163,6 +210,7 @@ func (s *ProviderService) adapterFor(ctx context.Context, p *domain.ProviderProf
 	return s.cfg.NewAdapter(adapters.Config{
 		Kind: string(p.Kind), BaseURL: p.BaseURL, APIKey: key, ProviderID: "profile-" + p.ID,
 		Auth: string(p.Auth), Headers: p.Headers,
+		ACPAdapter: p.ACPAdapter, ACPCommand: p.ACPCommand, ACPModel: p.ACPModel,
 	})
 }
 
@@ -206,6 +254,9 @@ func (s *ProviderService) probe(ctx context.Context, p *domain.ProviderProfile) 
 	adapter, err := s.adapterFor(ctx, p)
 	if err != nil {
 		return err
+	}
+	if checker, ok := adapter.(interface{ Doctor(context.Context) error }); ok && p.Kind == domain.ProviderACP {
+		return checker.Doctor(ctx)
 	}
 	lister, ok := adapter.(model.ModelLister)
 	if !ok {

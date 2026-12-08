@@ -7,6 +7,7 @@ import "context"
 const (
 	ProviderOpenAICompatible    = "openai-compatible"
 	ProviderAnthropicCompatible = "anthropic-compatible"
+	ProviderACP                 = "acp"
 )
 
 // CapabilityState keeps "unknown" distinct from "not supported". Capabilities
