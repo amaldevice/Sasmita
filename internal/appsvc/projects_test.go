@@ -149,7 +149,6 @@ func TestImportBinaryTextIsRefused(t *testing.T) {
 	}
 }
 
-// Project CRUD validates names and preserves chats on delete.
 func TestProjectCRUDPreservesChats(t *testing.T) {
 	svc, _ := newProjectService(t)
 	ctx := t.Context()

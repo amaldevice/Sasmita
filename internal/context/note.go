@@ -13,6 +13,10 @@ type NoteInput struct {
 	Workspace   []string
 	Attachments []string
 	Memory      []string
+	// Project carries the active project's brief: name, instructions and
+	// reference-document list. Instructions stay a tail note, never part of
+	// the static system instruction (ADR-0001, ticket #177).
+	Project []string
 }
 
 // NoteBuilder emits context-note deltas. The date has day precision and is
@@ -33,7 +37,7 @@ func NewNoteBuilder() *NoteBuilder { return &NoteBuilder{} }
 func (b *NoteBuilder) Next(now time.Time, in NoteInput) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	lines := b.deltas(now, in.Workspace, in.Attachments, in.Memory)
+	lines := b.deltas(now, in.Workspace, in.Attachments, in.Memory, in.Project)
 	b.previousDate, b.previous, b.hasPrevious = now.Format("2006-01-02"), cloneNote(in), true
 	return join(lines)
 }
@@ -58,7 +62,7 @@ func (b *NoteBuilder) Observe(now time.Time, note string) string {
 }
 
 // deltas is called with the mutex held.
-func (b *NoteBuilder) deltas(now time.Time, workspace, attachments, memory []string) []string {
+func (b *NoteBuilder) deltas(now time.Time, workspace, attachments, memory, project []string) []string {
 	date := now.Format("2006-01-02")
 	var lines []string
 	if !b.hasPrevious || b.previousDate != date {
@@ -67,7 +71,18 @@ func (b *NoteBuilder) deltas(now time.Time, workspace, attachments, memory []str
 	lines = append(lines, changed("workspace", b.previous.Workspace, workspace)...)
 	lines = append(lines, changed("attachment", b.previous.Attachments, attachments)...)
 	lines = append(lines, changed("memory", b.previous.Memory, memory)...)
+	lines = append(lines, changed("project", b.previous.Project, project)...)
 	return lines
+}
+
+// projectDelta diffs project brief lines without the date line; the brief
+// joins whatever note the run already carries. Called with the mutex held via
+// NoteRegistry.ProjectDelta.
+func (b *NoteBuilder) projectDelta(lines []string) string {
+	fresh := changed("project", b.previous.Project, lines)
+	b.previous.Project = append([]string(nil), lines...)
+	b.hasPrevious = true
+	return join(fresh)
 }
 
 func join(lines []string) string {
@@ -102,5 +117,6 @@ func cloneNote(in NoteInput) NoteInput {
 		Workspace:   append([]string(nil), in.Workspace...),
 		Attachments: append([]string(nil), in.Attachments...),
 		Memory:      append([]string(nil), in.Memory...),
+		Project:     append([]string(nil), in.Project...),
 	}
 }

@@ -80,6 +80,10 @@ type Config struct {
 	// websearch tool registered but returns a typed config error when called.
 	WebSearch      WebSearchService
 	WebSearchUsage WebSearchUsageRecorder
+	// ProjectDocs is the project knowledge index seam. A nil value keeps
+	// search_project_docs unregistered so existing unit tests and frozen
+	// request bytes stay unchanged (ADR-0001, ADR-0003).
+	ProjectDocs ProjectDocSearcher
 }
 
 // Result is a normalized tool outcome. Oversized output never leaves the
@@ -131,6 +135,9 @@ func New(cfg Config) *Registry {
 	})
 	r.register(calculator{})
 	r.register(webSearchTool{svc: cfg.WebSearch, budget: newWebSearchBudget(), usage: cfg.WebSearchUsage})
+	if cfg.ProjectDocs != nil {
+		r.register(projectDocsTool{search: cfg.ProjectDocs})
+	}
 	r.register(artifactTool{artifacts: r.artifacts})
 	if cfg.Artifacts != nil {
 		registerArtifactTools(r, cfg.Artifacts)
