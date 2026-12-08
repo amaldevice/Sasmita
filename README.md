@@ -93,7 +93,7 @@ Want to contribute? Read these first:
 | If you want to… | Read |
 |---|---|
 | Follow repository conventions (issues, triage, domain docs) | [Agent conventions](docs/agents/) |
-| Review design and locked decisions | [DESIGN.md](DESIGN.md), [TAD v0.3](SASMITA_TAD_v0.3.0.md), and [ADRs](docs/adr/) |
+| Review design and locked decisions | [DESIGN.md](DESIGN.md), [TAD v0.3](docs/SASMITA_TAD_v0.3.0.md), and [ADRs](docs/adr/) |
 | See what is still open | [Development gaps](docs/development.md) |
 
 ## Privacy and data
