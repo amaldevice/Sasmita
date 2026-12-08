@@ -90,6 +90,23 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		}
 		request := l.builder.Build(l.req.ConversationID, l.req.ModelRef, l.req.RunID, l.working)
 		request.WorkDir = agentWorkDir(l.req.ScopeRoots)
+		// Bridge synchronous external-agent permission requests to the same
+		// approval coordinator that gates built-in tools. The broker captures
+		// this run's context, so a cancel unblocks the transport readLoop.
+		request.ApprovalBroker = &acpApprovalBroker{
+			gate:           l.engine.cfg.Approvals,
+			runCtx:         ctx,
+			runID:          l.req.RunID,
+			checkpointID:   l.checkpointID(),
+			conversationID: l.req.ConversationID,
+			mode:           l.req.Mode,
+			projectID:      l.req.ProjectID,
+			scopeRoots:     l.req.ScopeRoots,
+			allowedToolIDs: l.req.AllowedToolIDs,
+			enforceToolset: l.req.EnforceToolset,
+			saveCheckpoint: l.saveCheckpoint,
+			emit:           emit,
+		}
 		var calls []model.ToolCall
 		var blocks []json.RawMessage
 		var text strings.Builder
@@ -120,6 +137,19 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			case model.EventToolUse:
 				if ev.ToolCall != nil {
 					calls = append(calls, *ev.ToolCall)
+				}
+			case model.EventToolObserved:
+				// An external agent acted on its own side: surface the step on
+				// the timeline without adding to calls or invoking Sasmita's
+				// built-in tool registry (dispatchCalls).
+				if ev.ToolCall != nil {
+					emit(domain.AgentSignal{
+						Kind: domain.AgentToolExecuted,
+						Tool: domain.ToolActivity{
+							CallID: ev.ToolCall.ID, Name: ev.ToolCall.Name,
+							Input: ev.ToolCall.Input, Egress: "local", Executed: true,
+						},
+					})
 				}
 			case model.EventContentBlocks:
 				blocks = append(blocks, ev.ContentBlocks...)

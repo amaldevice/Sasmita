@@ -1,6 +1,7 @@
 import { bind, Channel, isMyGo } from 'mygo-runtime';
 import { parseSkillMd } from './skills';
 import approvalReplay from '../fixtures/approval-events.json';
+import acpApprovalReplay from '../fixtures/acp-approval-events.json';
 import artifactReviseReplay from '../fixtures/artifact-revise.json';
 import queryReplay from '../fixtures/query-table-events.json';
 import replay from '../fixtures/run-events.json';
@@ -1779,6 +1780,8 @@ export class FakeIPC implements IPC {
         ? visualReplay
         : params.get('approval') === '1'
           ? approvalReplay
+          : params.get('acp') === 'approval'
+            ? acpApprovalReplay
           : params.get('query') === '1'
             ? queryReplay
             : params.get('tools') === '1'
