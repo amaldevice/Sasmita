@@ -9,13 +9,14 @@ import (
 	"github.com/amaldevice/sasmita/internal/model"
 )
 
-const profileColumns = `id, provider_id, display_name, base_url, secret_ref, auth, headers_json, created_at, updated_at`
+const profileColumns = `id, provider_id, display_name, base_url, secret_ref, auth, headers_json, acp_adapter, acp_command, acp_model, created_at, updated_at`
 
 func (s *Store) CreateProviderProfile(ctx context.Context, p *domain.ProviderProfile) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO provider_profiles(`+profileColumns+`)
-		 VALUES(?,?,?,?,?,?,?,?,?)`,
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 		p.ID, string(p.Kind), p.DisplayName, p.BaseURL, p.SecretRef, string(p.Auth), encodeHeaders(p.Headers),
+		p.ACPAdapter, p.ACPCommand, p.ACPModel,
 		stamp(p.CreatedAt), stamp(p.UpdatedAt))
 	return err
 }
@@ -25,7 +26,7 @@ type rowScanner interface{ Scan(dest ...any) error }
 func scanProfile(row rowScanner) (*domain.ProviderProfile, error) {
 	var p domain.ProviderProfile
 	var kind, auth, headers, created, updated string
-	if err := row.Scan(&p.ID, &kind, &p.DisplayName, &p.BaseURL, &p.SecretRef, &auth, &headers, &created, &updated); err != nil {
+	if err := row.Scan(&p.ID, &kind, &p.DisplayName, &p.BaseURL, &p.SecretRef, &auth, &headers, &p.ACPAdapter, &p.ACPCommand, &p.ACPModel, &created, &updated); err != nil {
 		return nil, err
 	}
 	p.Kind, p.Auth, p.Headers = domain.ProviderKind(kind), domain.AuthScheme(auth), decodeHeaders(headers)
@@ -63,9 +64,10 @@ func (s *Store) ListProviderProfiles(ctx context.Context) ([]domain.ProviderProf
 func (s *Store) UpdateProviderProfile(ctx context.Context, p *domain.ProviderProfile) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE provider_profiles SET provider_id = ?, display_name = ?, base_url = ?, secret_ref = ?,
-		 auth = ?, headers_json = ?, updated_at = ?
+		 auth = ?, headers_json = ?, acp_adapter = ?, acp_command = ?, acp_model = ?, updated_at = ?
 		 WHERE id = ?`,
 		string(p.Kind), p.DisplayName, p.BaseURL, p.SecretRef, string(p.Auth), encodeHeaders(p.Headers),
+		p.ACPAdapter, p.ACPCommand, p.ACPModel,
 		stamp(p.UpdatedAt), p.ID)
 	if err != nil {
 		return err

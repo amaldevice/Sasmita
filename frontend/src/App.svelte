@@ -576,7 +576,7 @@
     providerId = profiles[0]?.id ?? '';
     if (providerId) {
       models = await safe(() => connections.listModels(providerId), []);
-      modelId = models[0]?.id ?? 'gpt-test';
+      modelId = models[0]?.id ?? '';
     }
     if (shouldShowOnboarding()) dispatch({ type: 'SHOW_ONBOARDING' });
     conversations = recent.items;
@@ -1230,7 +1230,7 @@
     const modalities = raw
       .split(',')
       .filter((m): m is Modality => m === 'image' || m === 'audio' || m === 'video');
-    const selected = models.find((model) => model.id === (modelId || 'gpt-test'));
+    const selected = models.find((model) => model.id === (modelId || ''));
     const candidates = models
       .filter((model) => model.id !== selected?.id)
       .filter((model) => modalities.every((m) => capabilityOf(model, m) === 'supported'))
@@ -1291,12 +1291,15 @@
   }
 
   // A provider switch changes the adapter for the next run, not just the model.
+  // Model loading never throws: an ACP adapter that cannot list keeps an empty
+  // model identity instead of falling back to a synthetic placeholder.
   async function selectProfile(id: string) {
     providerId = id;
     dispatch({ type: 'CLEAR_NOTICE' });
     models = [];
+    modelId = '';
     if (!id || !connectionIPC) return;
-    models = await connectionIPC.listModels(id);
+    models = await safe(() => connectionIPC!.listModels(id), []);
     modelId = models[0]?.id ?? '';
   }
 
@@ -1326,7 +1329,7 @@
       return;
     }
     dispatch({ type: 'CLEAR_NOTICE' });
-    const refs = modelId || 'gpt-test';
+    const refs = modelId || '';
     const model = models.find((item) => item.id === refs);
     const media = attachments.filter(
       (item): item is Attachment & { kind: Modality } => item.kind !== 'document',

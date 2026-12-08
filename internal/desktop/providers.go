@@ -20,6 +20,9 @@ type ProviderProfileDTO struct {
 	BaseURL     string            `json:"baseUrl"`
 	Auth        string            `json:"auth"`
 	Headers     map[string]string `json:"headers"`
+	ACPAdapter  string            `json:"acpAdapter"`
+	ACPCommand  string            `json:"acpCommand"`
+	ACPModel    string            `json:"acpModel"`
 	CreatedAt   time.Time         `json:"createdAt"`
 	UpdatedAt   time.Time         `json:"updatedAt"`
 }
@@ -31,6 +34,9 @@ type AddProviderProfileRequestDTO struct {
 	APIKey      string            `json:"apiKey"`
 	Auth        string            `json:"auth"`
 	Headers     map[string]string `json:"headers"`
+	ACPAdapter  string            `json:"acpAdapter"`
+	ACPCommand  string            `json:"acpCommand"`
+	ACPModel    string            `json:"acpModel"`
 }
 
 // UpdateProviderProfileRequestDTO: a nil Auth or Headers keeps the stored value.
@@ -42,6 +48,9 @@ type UpdateProviderProfileRequestDTO struct {
 	APIKey      string            `json:"apiKey"`
 	Auth        *string           `json:"auth"`
 	Headers     map[string]string `json:"headers"`
+	ACPAdapter  string            `json:"acpAdapter"`
+	ACPCommand  string            `json:"acpCommand"`
+	ACPModel    string            `json:"acpModel"`
 }
 
 type CapabilitiesDTO struct {
@@ -73,6 +82,7 @@ func (s *Service) AddProviderProfile(ctx context.Context, req AddProviderProfile
 		Kind: domain.ProviderKind(req.Kind), DisplayName: req.DisplayName,
 		BaseURL: req.BaseURL, APIKey: req.APIKey,
 		Auth: domain.AuthScheme(req.Auth), Headers: req.Headers,
+		ACPAdapter: req.ACPAdapter, ACPCommand: req.ACPCommand, ACPModel: req.ACPModel,
 	})
 	if err != nil {
 		return ProviderProfileDTO{}, err
@@ -103,6 +113,7 @@ func (s *Service) UpdateProviderProfile(ctx context.Context, req UpdateProviderP
 		ID: req.ID, Kind: domain.ProviderKind(req.Kind), DisplayName: req.DisplayName,
 		BaseURL: req.BaseURL, APIKey: req.APIKey,
 		Auth: authPtr(req.Auth), Headers: req.Headers,
+		ACPAdapter: req.ACPAdapter, ACPCommand: req.ACPCommand, ACPModel: req.ACPModel,
 	})
 	if err != nil {
 		return ProviderProfileDTO{}, err
@@ -170,6 +181,7 @@ func providerProfileDTO(p domain.ProviderProfile) ProviderProfileDTO {
 	return ProviderProfileDTO{
 		ID: p.ID, Kind: string(p.Kind), DisplayName: p.DisplayName,
 		BaseURL: p.BaseURL, Auth: string(p.Auth), Headers: p.Headers,
+		ACPAdapter: p.ACPAdapter, ACPCommand: p.ACPCommand, ACPModel: p.ACPModel,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 }

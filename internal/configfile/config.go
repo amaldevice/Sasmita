@@ -98,6 +98,12 @@ type Provider struct {
 	Auth string `json:"auth"`
 	// Headers are extra, non-secret request headers.
 	Headers map[string]string `json:"headers"`
+	// ACPAdapter names a registered Omniflow-ACP adapter; ACPCommand is an
+	// explicit executable wrapped as a generic acp-stdio adapter; ACPModel is
+	// the optional default model for kind "acp".
+	ACPAdapter string `json:"acpAdapter"`
+	ACPCommand string `json:"acpCommand"`
+	ACPModel   string `json:"acpModel"`
 }
 
 type Model struct {
@@ -160,7 +166,14 @@ func Load(path string) (*File, error) {
 		if !domain.ProviderKind(provider.Kind).Valid() {
 			return nil, fmt.Errorf("provider %s: unknown kind %q", id, provider.Kind)
 		}
-		if strings.TrimSpace(provider.BaseURL) == "" {
+		if domain.ProviderKind(provider.Kind) == domain.ProviderACP {
+			if strings.TrimSpace(provider.BaseURL) != "" {
+				return nil, fmt.Errorf("provider %s: baseUrl must be empty for kind acp", id)
+			}
+			if strings.TrimSpace(provider.ACPAdapter) == "" && strings.TrimSpace(provider.ACPCommand) == "" {
+				return nil, fmt.Errorf("provider %s: acpAdapter or acpCommand is required for kind acp", id)
+			}
+		} else if strings.TrimSpace(provider.BaseURL) == "" {
 			return nil, fmt.Errorf("provider %s: baseUrl is empty", id)
 		}
 		if !domain.AuthScheme(provider.Auth).Valid() {
@@ -381,6 +394,9 @@ func Seed(ctx context.Context, file *File, store *repositories.Store, keyStore s
 			SecretRef:   provider.SecretRef,
 			Auth:        domain.AuthScheme(provider.Auth),
 			Headers:     provider.Headers,
+			ACPAdapter:  strings.TrimSpace(provider.ACPAdapter),
+			ACPCommand:  strings.TrimSpace(provider.ACPCommand),
+			ACPModel:    strings.TrimSpace(provider.ACPModel),
 			CreatedAt:   stamp,
 			UpdatedAt:   stamp,
 		}

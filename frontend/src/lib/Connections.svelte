@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
+    KNOWN_ACP_ADAPTERS,
+    acpTransportOf,
     createConnectionIPC,
     parseHeaderLines,
     type AuthScheme,
@@ -27,6 +29,11 @@
   let apiKey = $state('');
   let auth = $state<AuthScheme>('');
   let headerText = $state('');
+  let acpAdapter = $state('');
+  let acpCommand = $state('');
+  let acpModel = $state('');
+
+  const acpTransport = $derived(acpTransportOf(acpAdapter));
 
   function capabilityLabel(state: string): string {
     if (state === 'supported') return i18n.t('capabilitySupported');
@@ -57,7 +64,20 @@
 
   async function save() {
     error = '';
-    if (!name.trim() || !baseUrl.trim()) {
+    if (!name.trim()) {
+      error = i18n.t('fillRequired');
+      return;
+    }
+    if (kind === 'acp') {
+      if (!acpAdapter.trim() && !acpCommand.trim()) {
+        error = i18n.t('acpAdapterMissing');
+        return;
+      }
+      if (baseUrl.trim()) {
+        error = i18n.t('acpBaseUrlForbidden');
+        return;
+      }
+    } else if (!baseUrl.trim()) {
       error = i18n.t('fillRequired');
       return;
     }
@@ -70,10 +90,13 @@
       const created = await ipc.addProfile({
         kind,
         displayName: name.trim(),
-        baseUrl: baseUrl.trim(),
-        apiKey,
-        auth,
-        headers,
+        baseUrl: kind === 'acp' ? '' : baseUrl.trim(),
+        apiKey: kind === 'acp' ? '' : apiKey,
+        auth: kind === 'acp' ? '' : auth,
+        headers: kind === 'acp' ? {} : headers,
+        acpAdapter: kind === 'acp' ? acpAdapter.trim() : '',
+        acpCommand: kind === 'acp' ? acpCommand.trim() : '',
+        acpModel: kind === 'acp' ? acpModel.trim() : '',
       });
       profiles = [...profiles, created];
       name = '';
@@ -81,6 +104,9 @@
       apiKey = '';
       auth = '';
       headerText = '';
+      acpAdapter = '';
+      acpCommand = '';
+      acpModel = '';
       select(created.id);
       onChanged?.();
     } catch (cause) {
@@ -132,32 +158,62 @@
       <label for="profile-name">{i18n.t('name')}</label>
       <input id="profile-name" data-testid="profile-name" bind:value={name} />
       <label for="profile-kind">{i18n.t('kind')}</label>
-      <select id="profile-kind" bind:value={kind}>
+      <select id="profile-kind" data-testid="profile-kind" bind:value={kind}>
         <option value="anthropic-compatible">Anthropic-compatible</option>
         <option value="openai-compatible">OpenAI-compatible</option>
+        <option value="acp">ACP (subscription CLI / stdio agent)</option>
       </select>
-      <label for="profile-base-url">Base URL</label>
-      <input id="profile-base-url" data-testid="profile-base-url" bind:value={baseUrl} />
-      <label for="profile-api-key">{i18n.t('apiKey')}</label>
-      <input id="profile-api-key" data-testid="profile-api-key" type="password" bind:value={apiKey} aria-describedby="profile-api-key-hint" />
-      <p id="profile-api-key-hint" class="hint">{i18n.t('apiKeyOptional')}</p>
-      <label for="profile-auth">{i18n.t('authScheme')}</label>
-      <select id="profile-auth" data-testid="profile-auth" bind:value={auth}>
-        <option value="">{i18n.t('authDefault')}</option>
-        <option value="bearer">Authorization: Bearer</option>
-        <option value="x-api-key">x-api-key</option>
-        <option value="api-key">api-key (Azure OpenAI)</option>
-      </select>
-      <label for="profile-headers">{i18n.t('extraHeaders')}</label>
-      <textarea
-        id="profile-headers"
-        data-testid="profile-headers"
-        rows="3"
-        placeholder="HTTP-Referer: https://sasmita.app"
-        bind:value={headerText}
-        aria-describedby="profile-headers-hint"
-      ></textarea>
-      <p id="profile-headers-hint" class="hint">{i18n.t('extraHeadersHint')}</p>
+      {#if kind === 'acp'}
+        <label for="profile-acp-adapter">{i18n.t('acpAdapter')}</label>
+        <input
+          id="profile-acp-adapter"
+          data-testid="profile-acp-adapter"
+          bind:value={acpAdapter}
+          list="acp-adapter-suggestions"
+          placeholder="codex-acp"
+        />
+        <datalist id="acp-adapter-suggestions">
+          {#each KNOWN_ACP_ADAPTERS as suggestion (suggestion.name)}
+            <option value={suggestion.name}>{suggestion.name} ({suggestion.transport})</option>
+          {/each}
+        </datalist>
+        {#if acpAdapter.trim()}
+          <p class="hint" data-testid="acp-transport-badge">
+            transport: {acpTransport}
+            {#if acpTransport === 'acp-stdio'} · {i18n.t('acpStdioNote')}{:else if acpTransport === 'cli'} · {i18n.t('acpCliNote')}{/if}
+          </p>
+        {:else}
+          <p class="hint">{i18n.t('acpAdapterHint')}</p>
+        {/if}
+        <label for="profile-acp-command">{i18n.t('acpCommand')}</label>
+        <input id="profile-acp-command" data-testid="profile-acp-command" bind:value={acpCommand} placeholder="/opt/homebrew/bin/codex-acp" />
+        <p class="hint">{i18n.t('acpCommandHint')}</p>
+        <label for="profile-acp-model">{i18n.t('acpModel')}</label>
+        <input id="profile-acp-model" data-testid="profile-acp-model" bind:value={acpModel} placeholder="optional model id" />
+      {:else}
+        <label for="profile-base-url">Base URL</label>
+        <input id="profile-base-url" data-testid="profile-base-url" bind:value={baseUrl} />
+        <label for="profile-api-key">{i18n.t('apiKey')}</label>
+        <input id="profile-api-key" data-testid="profile-api-key" type="password" bind:value={apiKey} aria-describedby="profile-api-key-hint" />
+        <p id="profile-api-key-hint" class="hint">{i18n.t('apiKeyOptional')}</p>
+        <label for="profile-auth">{i18n.t('authScheme')}</label>
+        <select id="profile-auth" data-testid="profile-auth" bind:value={auth}>
+          <option value="">{i18n.t('authDefault')}</option>
+          <option value="bearer">Authorization: Bearer</option>
+          <option value="x-api-key">x-api-key</option>
+          <option value="api-key">api-key (Azure OpenAI)</option>
+        </select>
+        <label for="profile-headers">{i18n.t('extraHeaders')}</label>
+        <textarea
+          id="profile-headers"
+          data-testid="profile-headers"
+          rows="3"
+          placeholder="HTTP-Referer: https://sasmita.app"
+          bind:value={headerText}
+          aria-describedby="profile-headers-hint"
+        ></textarea>
+        <p id="profile-headers-hint" class="hint">{i18n.t('extraHeadersHint')}</p>
+      {/if}
       <button type="button" data-testid="save-profile" onclick={() => void save()}>{i18n.t('saveProfile')}</button>
       {#if error}<p class="form-error">{error}</p>{/if}
     </div>
