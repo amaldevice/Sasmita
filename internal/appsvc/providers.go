@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/model/adapters"
+	acpadapter "github.com/amaldevice/sasmita/internal/model/adapters/acp"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/secrets"
 )
@@ -250,6 +252,81 @@ func (s *ProviderService) ListModels(ctx context.Context, profileID string) ([]m
 	return out, nil
 }
 
+// acpCatalog is the connectable-agent table behind Settings › Connections
+// presets and the chat picker. Names and binaries mirror the Omniflow-ACP
+// default registry; Sasmita keeps its own copy because the registry exposes
+// only names and capabilities, not binaries. Subscription agents (Codex,
+// Claude Code, Antigravity, …) authenticate inside their own binary under
+// the user's login — Sasmita never performs or stores that sign-in.
+var acpCatalog = []domain.ACPAgentCatalogEntry{
+	{Name: "codex-acp", DisplayName: "Codex (ChatGPT subscription)", Binary: "codex-acp", Transport: "acp-stdio"},
+	{Name: "claude", DisplayName: "Claude Code", Binary: "claude", Transport: "cli"},
+	{Name: "agy-acp", DisplayName: "Antigravity (subscription)", Binary: "agy", Transport: "acp-stdio"},
+	{Name: "gemini", DisplayName: "Gemini CLI (API key)", Binary: "gemini", Transport: "acp-stdio"},
+	{Name: "commandcode-acp", DisplayName: "Command Code", Binary: "cmd", Transport: "acp-stdio"},
+	{Name: "codex", DisplayName: "Codex CLI", Binary: "codex", Transport: "cli"},
+	{Name: "agy", DisplayName: "Antigravity CLI", Binary: "agy", Transport: "cli"},
+	{Name: "commandcode", DisplayName: "Command Code CLI", Binary: "cmd", Transport: "cli"},
+	{Name: "opencode-acp", DisplayName: "OpenCode (ACP)", Binary: "opencode", Transport: "acp-stdio"},
+	{Name: "cursor", DisplayName: "Cursor", Binary: "cursor-agent", Transport: "acp-stdio"},
+	{Name: "cline", DisplayName: "Cline", Binary: "cline", Transport: "acp-stdio"},
+	{Name: "qwen", DisplayName: "Qwen Code", Binary: "qwen", Transport: "acp-stdio"},
+	{Name: "goose", DisplayName: "Goose", Binary: "goose", Transport: "acp-stdio"},
+	{Name: "kimi", DisplayName: "Kimi", Binary: "kimi", Transport: "acp-stdio"},
+	{Name: "grok-acp", DisplayName: "Grok (ACP)", Binary: "grok", Transport: "acp-stdio"},
+	{Name: "dsh-acp", DisplayName: "DSH (ACP)", Binary: "dsh", Transport: "acp-stdio"},
+	{Name: "opencode", DisplayName: "OpenCode", Binary: "opencode", Transport: "cli"},
+	{Name: "grok", DisplayName: "Grok", Binary: "grok", Transport: "cli"},
+	{Name: "dsh", DisplayName: "DSH", Binary: "dsh", Transport: "cli"},
+	{Name: "omp", DisplayName: "Oh My Pi", Binary: "omp", Transport: "cli"},
+	{Name: "pi", DisplayName: "Pi", Binary: "pi", Transport: "cli"},
+}
+
+// ListACPAgentCatalog returns every connectable ACP agent with its install
+// state on this machine. Detection is a PATH lookup (after the same login
+// PATH augmentation adapter resolution uses); nothing is spawned, so listing
+// agents never starts an agent process.
+func (s *ProviderService) ListACPAgentCatalog(ctx context.Context) ([]domain.ACPAgentCatalogEntry, error) {
+	acpadapter.EnsureLoginPATH()
+	out := make([]domain.ACPAgentCatalogEntry, 0, len(acpCatalog))
+	for _, entry := range acpCatalog {
+		entry.Installed, entry.Path = acpBinaryInstalled(entry)
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+func acpBinaryInstalled(entry domain.ACPAgentCatalogEntry) (bool, string) {
+	if path, err := exec.LookPath(entry.Binary); err == nil {
+		return true, path
+	}
+	// Cursor ships both cursor-agent and agent on PATH.
+	if entry.Name == "cursor" {
+		if path, err := exec.LookPath("agent"); err == nil {
+			return true, path
+		}
+	}
+	return false, ""
+}
+
+// acpBinaryName names the binary a profile would run, for plain-language
+// install/sign-in hints. A custom command names itself; a known adapter
+// names its catalog binary; anything else falls back to the adapter name.
+func acpBinaryName(p *domain.ProviderProfile) string {
+	if fields := strings.Fields(strings.TrimSpace(p.ACPCommand)); len(fields) > 0 {
+		return fields[0]
+	}
+	for _, entry := range acpCatalog {
+		if strings.EqualFold(entry.Name, strings.TrimSpace(p.ACPAdapter)) {
+			return entry.Binary
+		}
+	}
+	if name := strings.TrimSpace(p.ACPAdapter); name != "" {
+		return name
+	}
+	return "the ACP agent"
+}
+
 func (s *ProviderService) probe(ctx context.Context, p *domain.ProviderProfile) error {
 	adapter, err := s.adapterFor(ctx, p)
 	if err != nil {
@@ -276,16 +353,24 @@ func (s *ProviderService) TestConnection(ctx context.Context, profileID string) 
 	err = s.probe(ctx, p)
 	switch {
 	case err == nil:
-		return domain.ConnectionResult{OK: true, Message: fmt.Sprintf("Connected to %s.", p.DisplayName)}, nil
+		return domain.ConnectionResult{OK: true, Code: domain.ConnectionOK, Message: fmt.Sprintf("Connected to %s.", p.DisplayName)}, nil
 	case errors.Is(err, model.ErrUnauthorized):
-		return domain.ConnectionResult{OK: false, Message: fmt.Sprintf("The API key was rejected by %s. Check the key and try again.", p.DisplayName)}, nil
+		return domain.ConnectionResult{OK: false, Code: domain.ConnectionUnauthorized, Message: fmt.Sprintf("The API key was rejected by %s. Check the key and try again.", p.DisplayName)}, nil
 	case errors.Is(err, model.ErrUnreachable):
 		host := p.BaseURL
 		if u, parseErr := url.Parse(p.BaseURL); parseErr == nil && u.Host != "" {
 			host = u.Host
 		}
-		return domain.ConnectionResult{OK: false, Message: fmt.Sprintf("Could not reach %s. Check the base URL and your network.", host)}, nil
+		return domain.ConnectionResult{OK: false, Code: domain.ConnectionUnreachable, Message: fmt.Sprintf("Could not reach %s. Check the base URL and your network.", host)}, nil
+	case errors.Is(err, acpadapter.ErrACPMissingBinary):
+		binary := acpBinaryName(p)
+		return domain.ConnectionResult{OK: false, Code: domain.ConnectionACPMissingBin, Message: fmt.Sprintf("%s is not installed or not on PATH (looking for %s). Install it, then sign in by running it once in a terminal.", p.DisplayName, binary)}, nil
+	case errors.Is(err, acpadapter.ErrACPAdapterUnknown):
+		return domain.ConnectionResult{OK: false, Code: domain.ConnectionACPUnknown, Message: fmt.Sprintf("Unknown ACP adapter %q for %s. Pick a known agent or set a custom command.", strings.TrimSpace(p.ACPAdapter), p.DisplayName)}, nil
+	case errors.Is(err, acpadapter.ErrACPNotReady):
+		binary := acpBinaryName(p)
+		return domain.ConnectionResult{OK: false, Code: domain.ConnectionACPNotReady, Message: fmt.Sprintf("%s is installed but not signed in or not responding. Sign in by running `%s` once in a terminal, then test again. (%s)", p.DisplayName, binary, strings.TrimSpace(err.Error()))}, nil
 	default:
-		return domain.ConnectionResult{OK: false, Message: fmt.Sprintf("%s returned an error: %s", p.DisplayName, strings.TrimSpace(err.Error()))}, nil
+		return domain.ConnectionResult{OK: false, Code: domain.ConnectionError, Message: fmt.Sprintf("%s returned an error: %s", p.DisplayName, strings.TrimSpace(err.Error()))}, nil
 	}
 }

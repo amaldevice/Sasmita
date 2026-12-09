@@ -512,6 +512,11 @@ func NewWithInner(inner omniflowacp.Adapter, acpModel string) Adapter {
 	return Adapter{Inner: inner, ModelID: strings.TrimSpace(acpModel)}
 }
 
+// EnsureLoginPATH augments PATH from the user's login shell (see
+// ensureLoginPATH). Exported so connection settings can resolve agent
+// binaries the same way adapter resolution does.
+func EnsureLoginPATH() { ensureLoginPATH() }
+
 var loginPATHOnce sync.Once
 
 // ensureLoginPATH augments exec PATH with the user's login-shell PATH on macOS

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -322,6 +324,87 @@ func TestTestConnectionPlainLanguageOutcomes(t *testing.T) {
 				t.Fatalf("result leaked the key: %+v", result)
 			}
 		})
+	}
+}
+
+// The catalog is the connect-preset source of truth: registry names with
+// the binary each would run, and install state from a PATH lookup. Listing
+// agents must never spawn one.
+func TestACPAgentCatalogDetectsInstalledBinaries(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dummy executables on PATH need a POSIX shell environment")
+	}
+	binDir := t.TempDir()
+	for _, name := range []string{"codex-acp", "claude"} {
+		path := filepath.Join(binDir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir)
+
+	svc, _, _ := newProviderService(t)
+	catalog, err := svc.ListACPAgentCatalog(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]domain.ACPAgentCatalogEntry, len(catalog))
+	for _, entry := range catalog {
+		byName[entry.Name] = entry
+		if entry.Installed && entry.Path == "" {
+			t.Fatalf("installed entry %q has no path: %+v", entry.Name, entry)
+		}
+	}
+	for _, name := range []string{"codex-acp", "claude", "agy-acp", "gemini", "commandcode-acp"} {
+		if _, ok := byName[name]; !ok {
+			t.Fatalf("catalog missing %q (have %d entries)", name, len(catalog))
+		}
+	}
+	if got := byName["codex-acp"]; !got.Installed || got.Transport != "acp-stdio" || !strings.HasSuffix(got.Path, "codex-acp") {
+		t.Fatalf("codex-acp entry = %+v, want installed acp-stdio", got)
+	}
+	if got := byName["claude"]; !got.Installed || got.Transport != "cli" {
+		t.Fatalf("claude entry = %+v, want installed cli", got)
+	}
+}
+
+// A missing ACP binary and an unknown adapter name get stable codes the
+// settings UI localizes, with the binary named in the fallback message.
+func TestTestConnectionACPCodes(t *testing.T) {
+	ctx := context.Background()
+
+	svc, _, _ := newProviderService(t)
+	missing, err := svc.AddProviderProfile(ctx, domain.AddProviderProfileRequest{
+		Kind: domain.ProviderACP, DisplayName: "Missing Agent",
+		ACPCommand: "/nonexistent/sasmita-test-acp-binary",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.TestConnection(ctx, missing.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.OK || result.Code != domain.ConnectionACPMissingBin {
+		t.Fatalf("missing binary result = %+v, want code %q", result, domain.ConnectionACPMissingBin)
+	}
+	if !strings.Contains(result.Message, "/nonexistent/sasmita-test-acp-binary") {
+		t.Fatalf("missing binary message should name the binary: %+v", result)
+	}
+
+	svc, _, _ = newProviderService(t)
+	unknown, err := svc.AddProviderProfile(ctx, domain.AddProviderProfileRequest{
+		Kind: domain.ProviderACP, DisplayName: "Typo Agent", ACPAdapter: "no-such-agent-xyz",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = svc.TestConnection(ctx, unknown.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.OK || result.Code != domain.ConnectionACPUnknown {
+		t.Fatalf("unknown adapter result = %+v, want code %q", result, domain.ConnectionACPUnknown)
 	}
 }
 
