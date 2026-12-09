@@ -26,10 +26,16 @@
   const copy = $derived(onboardingCopy[i18n.locale]);
   let step = $state<'welcome' | 'api'>('welcome');
   let endpoints = $state<LocalEndpoint[]>([]);
-  let agents = $state<ACPAgent[]>([]);
+  let allAgents = $state<ACPAgent[]>([]);
+  const agents = $derived(allAgents.filter((entry) => entry.installed));
+  const FEATURED_ACP = ['codex-acp', 'claude', 'agy-acp', 'gemini', 'commandcode-acp'];
+  const missingAgents = $derived(
+    allAgents.filter((entry) => !entry.installed && FEATURED_ACP.includes(entry.name)),
+  );
   let agentResult = $state<ConnectionResult | null>(null);
   let agentBinary = $state('');
   let agentBusy = $state(false);
+  let terminalLaunched = $state(false);
   let kind = $state<ProviderKind>('openai-compatible');
   let name = $state('');
   let baseUrl = $state('');
@@ -42,9 +48,26 @@
     void onboarding.detectLocalEndpoints().then((found) => { endpoints = found; });
     void connections
       .listACPAgentCatalog()
-      .then((catalog) => { agents = catalog.filter((entry) => entry.installed); })
-      .catch(() => { agents = []; });
+      .then((catalog) => { allAgents = catalog; })
+      .catch(() => { allAgents = []; });
   });
+
+  // Guided terminal step: Sasmita opens Terminal on the agent's own fixed
+  // install/sign-in command; credentials never pass through Sasmita.
+  async function launchAgentStep(entry: ACPAgent, action: string) {
+    try {
+      await connections.launchACPTerminal(entry.name, action);
+      terminalLaunched = true;
+    } catch (cause) {
+      agentBinary = entry.binary;
+      agentResult = { ok: false, message: cause instanceof Error ? cause.message : String(cause) };
+    }
+  }
+
+  async function recheckAgents() {
+    allAgents = await connections.listACPAgentCatalog().catch(() => allAgents);
+    terminalLaunched = false;
+  }
 
   // Sasmita never signs the user in: the agent keeps its own login, created
   // once in a terminal. Connecting only saves the profile and runs Doctor.
@@ -136,11 +159,16 @@
         <h2>{copy.agentsDetected}</h2>
         <div class="endpoints">
           {#each agents as agent (agent.name)}
-            <button type="button" class="endpoint" data-testid="detected-acp-agent" disabled={agentBusy} onclick={() => void connectAgent(agent)}>
-              <span class="endpoint-name">{agent.displayName}</span>
-              <span class="num endpoint-url">{agent.path ?? agent.binary} · {agent.transport}</span>
-              <span class="endpoint-note">{copy.agentsNote}</span>
-            </button>
+            <div class="endpoint-row">
+              <button type="button" class="endpoint" data-testid="detected-acp-agent" disabled={agentBusy} onclick={() => void connectAgent(agent)}>
+                <span class="endpoint-name">{agent.displayName}</span>
+                <span class="num endpoint-url">{agent.path ?? agent.binary} · {agent.transport}</span>
+                <span class="endpoint-note">{copy.agentsNote}</span>
+              </button>
+              {#if agent.signInCommand}
+                <button type="button" class="quiet endpoint-action" data-testid="onboarding-acp-signin" data-agent={agent.name} onclick={() => void launchAgentStep(agent, 'signin')}>{copy.signInAgent}</button>
+              {/if}
+            </div>
           {/each}
         </div>
         {#if agentResult}
@@ -153,6 +181,31 @@
             </div>
           {/if}
         {/if}
+      {/if}
+
+      {#if missingAgents.length > 0}
+        <h2>{copy.agentsMissing}</h2>
+        <div class="endpoints">
+          {#each missingAgents as agent (agent.name)}
+            <div class="endpoint-row">
+              <div class="endpoint endpoint-static">
+                <span class="endpoint-name">{agent.displayName}</span>
+                <span class="num endpoint-url">{agent.binary} · {agent.transport}</span>
+              </div>
+              {#if agent.installCommand}
+                <button type="button" class="quiet endpoint-action" data-testid="onboarding-acp-install" data-agent={agent.name} onclick={() => void launchAgentStep(agent, 'install')}>{copy.installAgent}</button>
+              {:else if agent.docsURL}
+                <button type="button" class="quiet endpoint-action" data-testid="onboarding-acp-install" data-agent={agent.name} onclick={() => void connections.openExternalURL(agent.docsURL!)}>{copy.installAgent}</button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if terminalLaunched}
+        <p class="note" data-testid="onboarding-terminal-hint">
+          {copy.terminalHint}
+          <button type="button" class="quiet" data-testid="onboarding-acp-recheck" onclick={() => void recheckAgents()}>{copy.recheckAgents}</button>
+        </p>
       {/if}
 
       {#if endpoints.length > 0}
@@ -258,6 +311,11 @@
     text-align: left;
   }
   .endpoint:hover:not(:disabled) { border-color: var(--line-strong); background: var(--raise); }
+  .endpoint-row { display: flex; gap: 8px; align-items: stretch; }
+  .endpoint-row .endpoint { flex: 1; }
+  .endpoint-static { cursor: default; }
+  .endpoint-static:hover { border-color: var(--line); background: var(--surface); }
+  .endpoint-action { flex: none; height: auto; padding: 0 14px; }
   .endpoint-name { font-weight: 600; }
   .endpoint-url { color: var(--mute); font-size: 12px; }
   .endpoint-note { color: var(--mute); font-size: 12px; }

@@ -124,6 +124,13 @@ test('ACP presets fill the form; a missing binary is disabled and localized', as
   await expect(page.getByTestId('acp-preset-agy-acp')).toBeDisabled();
   await expect(page.getByTestId('acp-preset-agy-acp')).toContainText('Belum terinstall (agy)');
 
+  // Not-installed agents offer the guided terminal install instead of a
+  // dead preset; the hint tells the user to come back and re-check.
+  await page.getByTestId('acp-install-agy-acp').click();
+  await expect(page.getByTestId('acp-terminal-hint')).toBeVisible();
+  await page.getByTestId('acp-recheck').click();
+  await expect(page.getByTestId('acp-terminal-hint')).toHaveCount(0);
+
   await page.getByTestId('acp-preset-codex-acp').click();
   await expect(page.getByTestId('profile-name')).toHaveValue('Codex (ChatGPT subscription)');
   await expect(page.getByTestId('profile-acp-adapter')).toHaveValue('codex-acp');
@@ -134,6 +141,14 @@ test('ACP presets fill the form; a missing binary is disabled and localized', as
   await expect(page.getByTestId('profile-row').last()).toContainText('ACP: codex-acp');
   await page.getByTestId('test-connection').click();
   await expect(page.getByTestId('connection-result')).toContainText('Connected');
+
+  // Guided sign-in opens the agent's own terminal flow; checking again
+  // reloads the model list the signed-in agent reports.
+  await page.getByTestId('acp-signin-codex-acp').click();
+  await expect(page.getByTestId('acp-terminal-hint')).toBeVisible();
+  await page.getByTestId('acp-recheck').click();
+  await expect(page.getByTestId('model-row')).toHaveCount(1);
+  await expect(page.getByTestId('model-row').first()).toContainText('default');
 
   // A manually typed adapter whose binary is missing fails with the binary
   // named, in the UI locale (ID here), not the raw Go message.

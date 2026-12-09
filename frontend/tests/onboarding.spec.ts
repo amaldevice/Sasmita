@@ -105,6 +105,14 @@ test('an installed ACP agent connects from welcome without Sasmita signing in', 
   await expect(agents.first()).toContainText('Codex');
   await expect(agents.first()).toContainText('tidak menyimpan kredensial');
 
+  // Featured agents that are not installed offer guided terminal install.
+  const installs = page.getByTestId('onboarding-acp-install');
+  await expect(installs).toHaveCount(2);
+  await page.locator('[data-testid="onboarding-acp-install"][data-agent="agy-acp"]').click();
+  await expect(page.getByTestId('onboarding-terminal-hint')).toBeVisible();
+  await page.getByTestId('onboarding-acp-recheck').click();
+  await expect(page.getByTestId('onboarding-terminal-hint')).toHaveCount(0);
+
   await agents.first().click();
   await expect(page.getByTestId('agent-result')).toContainText('Connected');
   await page.getByTestId('agent-continue').click();
