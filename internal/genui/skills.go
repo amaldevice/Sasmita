@@ -11,9 +11,12 @@ var skillDocs = map[string]string{
 		`"dataRef" and the host's bounded fetch. Column headers are the labels. ` +
 		`Max 200 inline rows; paginate or use an artifact beyond that. ` +
 		`No colour-box legend; keep numbers in monospace.`,
-	"mermaid": `mermaid: "source" holds validated diagram text (for example A[Start] --> B[End]) ` +
-		`or use "dataRef". Nodes carry direct text labels. No arbitrary HTML or scripts. ` +
-		`Keep it small; load a heavy diagram renderer only when needed.`,
+	"mermaid": `mermaid: "source" holds Mermaid flowchart text, one edge per line, for example ` +
+		`"graph LR\\nA[Start] --> B{Valid?}\\nB -->|Yes| C[End]". An optional first line may declare ` +
+		`"graph" or "flowchart" with direction LR, TD or TB. Node shapes: [rect], (rounded), ` +
+		`{diamond decision}, ((circle)). Chain edges with --> and add optional |label| edge labels; ` +
+		`branches and back-edges are supported. Keep labels short plain text, one statement per line, ` +
+		`no HTML or scripts; the host renders it as a themed SVG flowchart.`,
 	"kpi": `kpi: "values" is an array of {label, value} metrics, or use "dataRef". ` +
 		`Render label and value at the same typographic weight in one sentence-like row. ` +
 		`Do not use a big number above a small label. State the unit with the value.`,
