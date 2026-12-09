@@ -312,7 +312,7 @@ export class FakeConnectionIPC implements ConnectionIPC {
     // switcher is usable immediately after onboarding (#139). ACP profiles fall
     // back to the configured model or a safe "default" sentinel, never gpt-test.
     const fallbackModel =
-      input.kind === 'acp' ? input.acpModel.trim() || 'default' : 'model-default';
+      input.kind === 'acp' ? (input.acpModel ?? '').trim() || 'default' : 'model-default';
     this.state.models[profile.id] = [
       {
         id: fallbackModel,
@@ -370,8 +370,8 @@ export class FakeConnectionIPC implements ConnectionIPC {
       };
     }
     const profile = this.load().profiles.find((item) => item.id === profileId);
-    if (profile?.kind === 'acp' && !profile.acpCommand.trim()) {
-      const entry = FAKE_ACP_CATALOG.find((item) => item.name === profile.acpAdapter.trim().toLowerCase());
+    if (profile?.kind === 'acp' && !(profile.acpCommand ?? '').trim()) {
+      const entry = FAKE_ACP_CATALOG.find((item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase());
       if (!entry) {
         return { ok: false, code: 'acp_unknown_adapter', message: `Unknown ACP adapter ${profile.acpAdapter}.` };
       }

@@ -370,8 +370,8 @@
   // disabled in the picker (like Orqestra's installed-only agent list).
   // Custom commands and unknown catalogs stay selectable: we cannot tell.
   function acpMissingEntry(profile: ProviderProfile): ACPAgent | undefined {
-    if (profile.kind !== 'acp' || profile.acpCommand.trim()) return undefined;
-    const entry = acpCatalog.find((item) => item.name === profile.acpAdapter.trim().toLowerCase());
+    if (profile.kind !== 'acp' || (profile.acpCommand ?? '').trim()) return undefined;
+    const entry = acpCatalog.find((item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase());
     return entry && !entry.installed ? entry : undefined;
   }
   // Before sending, name the remote provider beside attached media (TAD §15).
@@ -591,7 +591,7 @@
     providerId = profiles[0]?.id ?? '';
     if (providerId) {
       models = await safe(() => connections.listModels(providerId), []);
-      const wanted = profiles.find((item) => item.id === providerId)?.acpModel.trim() ?? '';
+      const wanted = (profiles.find((item) => item.id === providerId)?.acpModel ?? '').trim();
       modelId = wanted && models.some((item) => item.id === wanted) ? wanted : models[0]?.id ?? '';
     }
     if (shouldShowOnboarding()) dispatch({ type: 'SHOW_ONBOARDING' });
@@ -1344,7 +1344,7 @@
       return;
     }
     // A profile's configured ACP model wins over the first listed model.
-    const wanted = profiles.find((item) => item.id === id)?.acpModel.trim() ?? '';
+    const wanted = (profiles.find((item) => item.id === id)?.acpModel ?? '').trim();
     modelId = wanted && models.some((item) => item.id === wanted) ? wanted : models[0]?.id ?? '';
   }
 

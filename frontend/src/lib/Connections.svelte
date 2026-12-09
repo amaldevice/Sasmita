@@ -50,10 +50,10 @@
 
   function profileBinary(profile: ProviderProfile | undefined): string {
     if (!profile) return '';
-    const command = profile.acpCommand.trim().split(/\s+/)[0];
+    const command = (profile.acpCommand ?? '').trim().split(/\s+/)[0];
     if (command) return command;
-    const entry = acpCatalog.find((item) => item.name === profile.acpAdapter.trim().toLowerCase());
-    return entry?.binary ?? profile.acpAdapter.trim();
+    const entry = acpCatalog.find((item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase());
+    return entry?.binary ?? (profile.acpAdapter ?? '').trim();
   }
 
   function signInHint(entry: ACPAgent): string {
