@@ -74,7 +74,7 @@
   .field {
 
     position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
-    animation: fade-in 300ms var(--ease-out) both;
+    animation: fade-in 280ms var(--ease-out) both;
   }
   .dots {
     position: absolute; inset: 0;

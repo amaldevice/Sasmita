@@ -65,16 +65,21 @@ test('backdrop click dismisses the modal without activating what is behind it', 
   await expect(page.getByTestId('data-panel')).toHaveCount(0);
 });
 
-test('navigating away from Settings clears an open modal', async ({ page }) => {
+test('closing then navigating away from Settings is a real user path', async ({ page }) => {
   await page.goto('/?fake=1');
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('open-mcp').click();
   await expect(page.getByTestId('settings-modal').getByTestId('mcp-panel')).toBeVisible();
 
-  // A modal owns the pointer, so drive the nav handler the way NAVIGATE does.
-  await page.getByTestId('nav-search').evaluate((el) => (el as HTMLElement).click());
+  // A modal owns the pointer, so a user closes it first (real close button),
+  // then navigates with a normal click — never a synthetic el.click().
+  await page.getByTestId('settings-modal-close').click();
+  await expect(page.getByTestId('settings-modal')).toHaveCount(0);
+
+  await page.getByTestId('nav-search').click();
   await expect(page.getByTestId('settings-modal')).toHaveCount(0);
   await expect(page.getByTestId('mcp-panel')).toHaveCount(0);
+  await expect(page.getByTestId('search-view')).toBeVisible();
 });
 
 test('settings rows and the composer skills trigger carry real line icons', async ({ page }) => {

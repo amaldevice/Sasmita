@@ -53,6 +53,18 @@ test('exactly one overlay is open and onboarding blocks settings panels', () => 
   expect(s.overlay).toEqual({ kind: 'none', panel: null });
 });
 
+test('NAVIGATE blanks the settings overlay for every panel', () => {
+  for (const panel of ['diagnostics', 'connections', 'websearch', 'mcp', 'modes', 'data'] as const) {
+    for (const view of ['chat', 'search', 'baca'] as const) {
+      let s = reduceShell(initialShellState(), { type: 'NAVIGATE', view: 'settings' });
+      s = reduceShell(s, { type: 'TOGGLE_SETTINGS', panel });
+      expect(s.overlay).toEqual({ kind: 'settings', panel });
+      s = reduceShell(s, { type: 'NAVIGATE', view });
+      expect(s.overlay).toEqual({ kind: 'none', panel: null });
+    }
+  }
+});
+
 test('panel status and artifact never contradict, and close is idempotent', () => {
   let s = reduceShell(initialShellState(), { type: 'OPEN_PANEL', artifact });
   expect(s.panel).toMatchObject({ status: 'side', artifact, collapsedBeforePanel: false });

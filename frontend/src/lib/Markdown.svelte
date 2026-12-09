@@ -127,7 +127,9 @@
     background: rgba(179, 155, 255, .1); color: var(--accent);
     font: 11px var(--mono); vertical-align: super; line-height: 1;
   }
+  @media (hover: hover) and (pointer: fine) {
   .cite:hover { background: var(--accent); color: var(--ground); }
+  }
   .art-chip {
     display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px 1px 6px;
     border-radius: 7px; border: 1px solid rgba(179, 155, 255, .45);
@@ -135,6 +137,8 @@
     font: 0.86em var(--mono); vertical-align: baseline;
     transition: background-color 120ms var(--ease-out);
   }
+  @media (hover: hover) and (pointer: fine) {
   .art-chip:hover { background: rgba(179, 155, 255, .22); }
+  }
   .chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 </style>

@@ -58,7 +58,7 @@
               rx="6"
             />
           {/if}
-          <text class="node-label" x={node.x} y={node.y}>{node.label}</text>
+          <text class="node-label" x={node.x} y={node.y}>{#each node.labelLines as line, i (i)}<tspan x={node.x} dy={i === 0 ? -((node.labelLines.length - 1) * 8) : 16}>{line}</tspan>{/each}</text>
         </g>
       {/each}
     </svg>

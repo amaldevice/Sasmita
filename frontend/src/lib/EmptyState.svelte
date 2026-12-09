@@ -52,7 +52,9 @@
     text-align: left; animation: rise 280ms var(--ease-out) backwards;
     transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), transform 150ms var(--ease-out);
   }
+  @media (hover: hover) and (pointer: fine) {
   .card:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface); }
+  }
   .card-icon {
     width: 34px; height: 34px; flex: none; display: grid; place-items: center;
     border-radius: 10px; background: var(--violet-wash); color: var(--accent);

@@ -292,7 +292,9 @@
   .skill-body { white-space: pre-wrap; font-size: 12.5px; background: var(--raise); border-radius: 8px; padding: 10px; margin: 0; max-height: 240px; overflow-y: auto; }
   .skill-actions { display: flex; gap: 8px; align-items: center; }
   .skill-actions button { color: var(--mute); font-size: 13px; }
+  @media (hover: hover) and (pointer: fine) {
   .skill-actions button:hover { color: var(--text); }
+  }
   .import-label { font-size: 13px; color: var(--faint); }
   textarea { width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); color: var(--text); font-family: var(--mono); font-size: 12.5px; padding: 10px; }
   .primary { background: var(--ink-btn); color: var(--ink-btn-text); border-radius: 10px; padding: 10px; font-weight: 600; }

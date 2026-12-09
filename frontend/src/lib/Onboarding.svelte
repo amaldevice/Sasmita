@@ -310,21 +310,29 @@
     background: var(--surface);
     text-align: left;
   }
+  @media (hover: hover) and (pointer: fine) {
   .endpoint:hover:not(:disabled) { border-color: var(--line-strong); background: var(--raise); }
+  }
   .endpoint-row { display: flex; gap: 8px; align-items: stretch; }
   .endpoint-row .endpoint { flex: 1; }
   .endpoint-static { cursor: default; }
+  @media (hover: hover) and (pointer: fine) {
   .endpoint-static:hover { border-color: var(--line); background: var(--surface); }
+  }
   .endpoint-action { flex: none; height: auto; padding: 0 14px; }
   .endpoint-name { font-weight: 600; }
   .endpoint-url { color: var(--mute); font-size: 12px; }
   .endpoint-note { color: var(--mute); font-size: 12px; }
   .actions { display: flex; align-items: center; gap: 8px; margin-top: 24px; }
   button.primary { height: 38px; padding: 0 16px; border-radius: var(--r-control); background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
+  @media (hover: hover) and (pointer: fine) {
   button.primary:hover:not(:disabled) { background: var(--ink-btn); opacity: 0.9; }
+  }
   button.primary:disabled { opacity: 0.5; cursor: default; }
   button.quiet { height: 38px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); color: var(--mute); font-size: 14px; }
+  @media (hover: hover) and (pointer: fine) {
   button.quiet:hover:not(:disabled) { color: var(--text); }
+  }
   form { display: grid; gap: 4px; margin-top: 20px; }
   label { margin-top: 10px; color: var(--mute); font-size: 12px; }
   input, select {

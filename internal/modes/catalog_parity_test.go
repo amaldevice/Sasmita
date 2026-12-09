@@ -1,6 +1,8 @@
 package modes_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -20,6 +22,13 @@ func TestVisualFirstGuidesCrispSelfContainedArtifacts(t *testing.T) {
 		if !strings.Contains(modes.VisualFirstInstructions, want) {
 			t.Fatalf("VisualFirstInstructions missing %q: %s", want, modes.VisualFirstInstructions)
 		}
+	}
+	// Drift alarm (ADR-0001): pinned by hash, not self-compared. Update
+	// consciously when guidance text changes — that review is the point.
+	const wantHash = "ad71fac2bc60bd8c5401c6debd599acc59022a07a547e1a0fede002913fedbd3"
+	sum := sha256.Sum256([]byte(modes.VisualFirstInstructions))
+	if got := hex.EncodeToString(sum[:]); got != wantHash {
+		t.Fatalf("VisualFirstInstructions drifted: sha256=%s, want %s (update consciously if guidance text changed)", got, wantHash)
 	}
 }
 

@@ -7,6 +7,13 @@
     type LifecycleAction, type LifecycleBlock,
   } from './artifactLifecycle';
   import { i18n } from './i18n.svelte';
+  import { theme } from './theme.svelte';
+
+  // Host theme rides the iframe src query (#16); the Go handler injects the
+  // matching palette (OS scheme is only the no-param fallback).
+  function withTheme(uri: string): string {
+    return `${uri.replace(/\/+$/, '')}/?theme=${theme.theme}`;
+  }
 
   const reportLive = bind<[string[]], void>(
     'shellService.ReportLiveArtifacts', (ids: string[]) => [ids],
@@ -95,7 +102,7 @@
           data-testid="lifecycle-iframe"
           title="Sandboxed artifact {block.id}"
           sandbox="allow-scripts"
-          src={block.uri}
+          src={withTheme(block.uri)}
         ></iframe>
       </article>
     {:else}
@@ -142,7 +149,9 @@
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   h2 { margin: 0; font-size: 18px; font-weight: 600; }
   button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-size: 12px; }
+  @media (hover: hover) and (pointer: fine) {
   button:hover { background: var(--raise); }
+  }
   .live, .card { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
   .live { border-color: var(--flow); }
   header { display: flex; align-items: center; gap: 12px; }

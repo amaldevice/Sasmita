@@ -234,7 +234,10 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), transform 150ms var(--ease-out);
   }
-  .chip:hover:not(:disabled), .chip[aria-expanded='true'] { background: var(--raise); color: var(--text); }
+  .chip[aria-expanded='true'] { background: var(--raise); color: var(--text); }
+  @media (hover: hover) and (pointer: fine) {
+    .chip:hover:not(:disabled) { background: var(--raise); color: var(--text); }
+  }
   .key { color: var(--faint); }
   .menu {
     position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 20; min-width: 220px; max-height: 320px; overflow: auto;
@@ -249,7 +252,9 @@
     display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px;
     padding: 8px 10px; border-radius: 8px; color: var(--text); font-size: 14px; text-align: left;
   }
+  @media (hover: hover) and (pointer: fine) {
   .menu button:hover:not(:disabled) { background: var(--raise); }
+  }
   .menu button.active { color: var(--accent); }
   .menu button:disabled { color: var(--faint); cursor: not-allowed; }
   .menu small { color: var(--faint); font-size: 12px; }
@@ -279,5 +284,7 @@
   .popover-actions { display: flex; justify-content: flex-end; gap: 8px; }
   .popover-actions button { height: 32px; padding: 0 12px; border-radius: var(--r-control); border-color: var(--line-strong); color: var(--text); font-size: 13.5px; }
   .popover-actions .primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
+  @media (hover: hover) and (pointer: fine) {
   .popover-actions .primary:hover:not(:disabled) { background: var(--ink-btn); }
+  }
 </style>

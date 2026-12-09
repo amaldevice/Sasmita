@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -128,7 +130,12 @@ func TestCreateArtifactSpecGuidesCrispSelfContainedArtifacts(t *testing.T) {
 			t.Fatalf("create_artifact description missing %q: %s", want, desc)
 		}
 	}
-	if got := (createArtifactTool{}).Spec().Description; got != desc {
-		t.Fatal("create_artifact description must be byte-stable")
+	// Drift alarm (ADR-0001): the description is pinned by hash, not compared
+	// against itself. Update this constant consciously when guidance text
+	// changes — that review is the point of the pin.
+	const wantHash = "2e75c60a24b7893a1a3c077e938aa14e962b459fe545bd5f6d2a488bbf770c38"
+	sum := sha256.Sum256([]byte(desc))
+	if got := hex.EncodeToString(sum[:]); got != wantHash {
+		t.Fatalf("create_artifact description drifted: sha256=%s, want %s (update consciously if guidance text changed)", got, wantHash)
 	}
 }

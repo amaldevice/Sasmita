@@ -61,7 +61,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/", "/index.html":
-		h.serveDocument(w, a, v)
+		h.serveDocument(w, a, v, r.URL.Query().Get("theme"))
 	case "/script.js":
 		if v.Kind != SourceJSX {
 			http.Error(w, "this artifact is an HTML document, not a JS module", http.StatusNotFound)
@@ -123,25 +123,41 @@ func (h *Handler) selectVersion(a Artifact, raw string) (Version, error) {
 
 // hostThemeCSS is the compact (~1 KB) host theme injected into every served
 // document (#211). It mirrors the palette/font tokens in frontend/src/app.css
-// for both themes; the iframe is at an opaque origin, so light/dark follows
-// the OS via prefers-color-scheme + color-scheme — no host JS, no external
-// file. It rides the existing CSP style-src 'unsafe-inline' allowance and is
-// injected before the document's own styles, so artifact CSS still wins.
-const hostThemeCSS = `<style>
-:root{color-scheme:light dark;--ground:#f8f3ec;--bg:#f8f3ec;--surface:#fffdfa;--raise:#eee6ea;--line:#e5dcdc;--line-strong:#d6cad0;--text:#1c1426;--mute:#665c72;--faint:#736980;--accent:#6a3fd9;--violet:#7c4dea;--gold:#d9963a;--attn:#8f5a0e;--ok:#1f7a4b;--danger:#b42318;--serif:Georgia,serif;--sans:-apple-system,system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace}
-@media (prefers-color-scheme:dark){:root{--ground:#0e0a14;--bg:#0e0a14;--surface:#1a1524;--raise:#251e31;--line:#2c243a;--line-strong:#3b3149;--text:#f4ece1;--mute:#a99eb6;--faint:#8e849c;--accent:#b39bff;--violet:#8b5cf6;--gold:#f6c177;--attn:#f6c177;--ok:#7bd8a4;--danger:#ff8f8f}}
-body{background:var(--ground);color:var(--text);font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
-</style>`
+// for both themes — MUST mirror those values; app.css points back here.
+//
+// The host app's theme wins: the iframe src carries ?theme=dark|light (the
+// app's data-theme state) and only that palette is emitted. With no/invalid
+// param the OS fallback applies via prefers-color-scheme + color-scheme.
+// The iframe is at an opaque origin, so no host JS and no external file; it
+// rides the existing CSP style-src 'unsafe-inline' allowance and is injected
+// before the document's own styles, so artifact CSS still wins.
+const lightVars = "--ground:#f8f3ec;--bg:#f8f3ec;--surface:#fffdfa;--raise:#eee6ea;--line:#e5dcdc;--line-strong:#d6cad0;--text:#1c1426;--mute:#665c72;--faint:#736980;--accent:#6a3fd9;--violet:#7c4dea;--gold:#d9963a;--attn:#8f5a0e;--ok:#1f7a4b;--danger:#b42318;--serif:Georgia,serif;--sans:-apple-system,system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace"
+const darkVars = "--ground:#0e0a14;--bg:#0e0a14;--surface:#1a1524;--raise:#251e31;--line:#2c243a;--line-strong:#3b3149;--text:#f4ece1;--mute:#a99eb6;--faint:#8e849c;--accent:#b39bff;--violet:#8b5cf6;--gold:#f6c177;--attn:#f6c177;--ok:#7bd8a4;--danger:#ff8f8f"
 
-func (h *Handler) serveDocument(w http.ResponseWriter, a Artifact, v Version) {
+func hostThemeCSS(theme string) string {
+	var palette string
+	switch theme {
+	case "dark":
+		palette = ":root{color-scheme:dark;" + darkVars + "}"
+	case "light":
+		palette = ":root{color-scheme:light;" + lightVars + "}"
+	default:
+		palette = ":root{color-scheme:light dark;" + lightVars + "}\n" +
+			"@media (prefers-color-scheme:dark){:root{" + darkVars + "}}"
+	}
+	return "<style>\n" + palette + "\n" +
+		"body{background:var(--ground);color:var(--text);font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}\n" +
+		".num{font-family:var(--mono);font-variant-numeric:tabular-nums}\n</style>"
+}
+
+func (h *Handler) serveDocument(w http.ResponseWriter, a Artifact, v Version, theme string) {
 	importMap, err := ImportMapJSON()
 	if err != nil {
 		http.Error(w, "import map unavailable", http.StatusInternalServerError)
 		return
 	}
 	head := `<meta charset="utf-8">
-` + hostThemeCSS + `
+` + hostThemeCSS(theme) + `
 <script type="importmap">` + importMap + `</script>`
 
 	// A froze_view artifact is never auto-run: the host marks it and shows a

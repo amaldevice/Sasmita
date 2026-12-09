@@ -7,6 +7,11 @@
 // directives (`subgraph`, `classDef`, `style`, `click`, comments) are
 // ignored rather than leaking raw tokens as nodes. No HTML is interpreted:
 // callers render the returned geometry as declarative SVG text/shapes.
+//
+// Guidance (#209) emits only the documented subset (LR/TD/TB, rect/rounded/
+// diamond/circle, `-->`, `|label|`); this parser deliberately tolerates a
+// graceful superset (RL/BT, stadium, `-- text -->`, `-- |label| -->`, extra
+// edges) so slightly-off model output still renders instead of failing.
 
 export type MermaidDirection = 'LR' | 'RL' | 'TD' | 'TB' | 'BT';
 export type MermaidShape = 'rect' | 'rounded' | 'diamond' | 'circle';
@@ -21,6 +26,8 @@ export interface MermaidNode {
   width: number;
   height: number;
   layer: number;
+  /** Label wrapped to the (capped) node width; render one tspan per line. */
+  labelLines: string[];
 }
 
 export interface MermaidEdge {
@@ -67,16 +74,16 @@ const BACK_STEP = 18;
 const HEADER = /^(?:graph|flowchart)\s+(LR|RL|TD|TB|BT)\b/i;
 const IGNORED = /^(?:subgraph\b|end\b|classDef\b|class\b|style\b|linkStyle\b|click\b|direction\b)/i;
 
-// Edge operators, tried in order at the current scan position. Groups:
-// 1-2 pipe labels after -->/==>/-.->/---/===/->, 3 inline `-- text -->`, 4 inline `-. text .->`.
-const EDGE = new RegExp(
-  [
-    '^(?:(-->|==>|->|---|===|-\\.->)\\s*(?:\\|([^|]*)\\|)?)',
-    '^(?:(--|==)\\s+([^-=<>|]+?)\\s+(?:-->|==>|---|===))',
-    '^(?:-\\.\\s+([^-=<>|]+?)\\s+-\\.->)',
-    '^(--\\s*\\|([^|]*)\\|\\s*-->\\s*(?:\\|([^|]*)\\|)?)',
-  ].join('|'),
-);
+// Edge operators, tried in order at the current scan position. Named groups
+// keep extraction honest: `pipe` after -->/==>/-.->/---/===/->, `inline` for
+// `-- text -->`, `dotted` for `-. text .->`, and `pre`/`post` for the
+// `-- |label| -->` / `-- |label| -->|label|` forms (pre-label wins).
+const EDGE =
+  /^(?:(?:-->|==>|->|---|===|-\.->)\s*(?:\|(?<pipe>[^|]*)\|)?|(?:--|==)\s+(?<inline>[^-=<>|]+?)\s+(?:-->|==>|---|===)|-\.\s+(?<dotted>[^-=<>|]+?)\s+-\.->|--\s*\|(?<pre>[^|]*)\|\s*-->\s*(?:\|(?<post>[^|]*)\|)?)/;
+
+const MAX_NODES = 200;
+const MAX_EDGES = 500;
+const MAX_SOURCE_CHARS = 32768;
 
 // Node reference: id plus optional shape. Circle must precede rounded/rect.
 const NODE = /^([A-Za-z0-9_-]+)(?:\(\(([^)]*)\)\)|\[\(([^)]*)\)\]|\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})?/;
@@ -100,6 +107,7 @@ function parseSource(source: string): { direction: MermaidDirection; nodes: Map<
 
   const upsert = (id: string, label: string, shape: MermaidShape, explicit: boolean) => {
     const existing = nodes.get(id);
+    if (!existing && nodes.size >= MAX_NODES) return;
     if (!existing) {
       nodes.set(id, { id, label: explicit && label ? label : id, shape, explicit });
       return;
@@ -153,8 +161,9 @@ function parseSource(source: string): { direction: MermaidDirection; nodes: Map<
       // is a genuine edge. Reject matches that consumed nothing useful.
       if (!em || em[0].trim() === '') break;
       const arrow = !/^(---|===)/.test(em[0]);
+      const g = em.groups ?? {};
       const label =
-        cleanLabel(em[2] ?? em[7] ?? em[8] ?? em[4] ?? em[5] ?? '') || undefined;
+        cleanLabel(g.pipe ?? g.pre ?? g.post ?? g.inline ?? g.dotted ?? '') || undefined;
       pos += em[0].length;
       skipSpaces();
       const next = parseNodeAt(stmt, pos);
@@ -167,18 +176,39 @@ function parseSource(source: string): { direction: MermaidDirection; nodes: Map<
   return { direction, nodes, edges };
 }
 
-function nodeSize(label: string, shape: MermaidShape): { width: number; height: number } {
+/** Greedy word wrap (hard-splitting overlong words) to `maxChars` per line. */
+function wrapLabel(label: string, maxChars: number): string[] {
+  const cap = Math.max(4, maxChars);
+  const lines: string[] = [];
+  let current = '';
+  const pushWord = (word: string) => {
+    if (current && current.length + 1 + word.length <= cap) {
+      current += ` ${word}`;
+      return;
+    }
+    if (current) lines.push(current);
+    current = word.length <= cap ? word : '';
+    for (let i = 0; i < word.length; i += cap) {
+      const chunk = word.slice(i, i + cap);
+      if (i + cap < word.length) lines.push(chunk);
+      else current = chunk;
+    }
+  };
+  for (const word of label.split(/\s+/).filter(Boolean)) pushWord(word);
+  if (current || lines.length === 0) lines.push(current);
+  return lines;
+}
+
+function nodeSize(label: string, shape: MermaidShape): { width: number; height: number; labelLines: string[] } {
   const textW = Math.max(24, label.length * 7);
-  switch (shape) {
-    case 'diamond':
-      return { width: Math.min(220, Math.max(120, textW + 56)), height: 58 };
-    case 'circle':
-      return { width: Math.min(180, Math.max(72, textW + 36)), height: 58 };
-    case 'rounded':
-      return { width: Math.min(200, Math.max(84, textW + 28)), height: 38 };
-    default:
-      return { width: Math.min(200, Math.max(84, textW + 28)), height: 38 };
-  }
+  const pad = shape === 'diamond' ? 56 : shape === 'circle' ? 36 : 28;
+  const cap = shape === 'diamond' ? 220 : shape === 'circle' ? 180 : 200;
+  const min = shape === 'diamond' ? 120 : shape === 'circle' ? 72 : 84;
+  const width = Math.min(cap, Math.max(min, textW + pad));
+  const baseHeight = shape === 'diamond' || shape === 'circle' ? 58 : 38;
+  const labelLines = wrapLabel(label || ' ', Math.floor((width - pad) / 7));
+  const height = Math.max(baseHeight, labelLines.length * 16 + 22);
+  return { width, height, labelLines };
 }
 
 /** Longest-path layering; edges into an ancestor on the DFS stack are back-edges. */
@@ -191,17 +221,34 @@ function assignLayers(nodes: ParsedNode[], edges: ParsedEdge[]): Map<string, num
     list.push(e.to);
     outgoing.set(e.from, list);
   });
-  const onStack = new Set<string>();
   const seen = new Set<string>();
-  const visit = (id: string, depth: number) => {
-    layer.set(id, Math.max(layer.get(id) ?? 0, depth));
-    if (onStack.has(id)) return;
-    onStack.add(id);
-    seen.add(id);
-    for (const to of outgoing.get(id) ?? []) {
-      if (!onStack.has(to)) visit(to, depth + 1);
+  // Iterative DFS with a deepest-visit memo: a plain recursive walk re-visits
+  // shared nodes on every diamond path (exponential) and overflows the stack
+  // on long chains. A node already visited at >= depth is never re-walked.
+  const visitedDepth = new Map<string, number>();
+  const visit = (root: string, rootDepth: number) => {
+    if ((visitedDepth.get(root) ?? -1) >= rootDepth) return;
+    const onStack = new Set<string>();
+    const stack: { id: string; depth: number; child: number }[] = [{ id: root, depth: rootDepth, child: 0 }];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (frame.child === 0) {
+        layer.set(frame.id, Math.max(layer.get(frame.id) ?? 0, frame.depth));
+        visitedDepth.set(frame.id, Math.max(visitedDepth.get(frame.id) ?? -1, frame.depth));
+        seen.add(frame.id);
+        onStack.add(frame.id);
+      }
+      const targets = outgoing.get(frame.id) ?? [];
+      if (frame.child >= targets.length) {
+        onStack.delete(frame.id);
+        stack.pop();
+        continue;
+      }
+      const to = targets[frame.child++];
+      if (onStack.has(to)) continue;
+      if ((visitedDepth.get(to) ?? -1) >= frame.depth + 1) continue;
+      stack.push({ id: to, depth: frame.depth + 1, child: 0 });
     }
-    onStack.delete(id);
   };
   const hasIncoming = new Set(edges.filter((e) => e.from !== e.to).map((e) => e.to));
   for (const n of nodes) if (!hasIncoming.has(n.id)) visit(n.id, 0);
@@ -224,8 +271,10 @@ function arrowHead(tipX: number, tipY: number, dirX: number, dirY: number): stri
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
 export function parseMermaid(source: string): MermaidDiagram {
-  const { direction, nodes: nodeMap, edges: parsedEdges } = parseSource(source ?? '');
-  const parsed = [...nodeMap.values()];
+  const { direction, nodes: nodeMap, edges: rawEdges } = parseSource((source ?? '').slice(0, MAX_SOURCE_CHARS));
+  const parsed = [...nodeMap.values()].slice(0, MAX_NODES);
+  const kept = new Set(parsed.map((n) => n.id));
+  const parsedEdges = rawEdges.filter((e) => kept.has(e.from) && kept.has(e.to)).slice(0, MAX_EDGES);
   const layers = assignLayers(parsed, parsedEdges);
   const horizontal = direction === 'LR' || direction === 'RL';
   const reversed = direction === 'RL' || direction === 'BT';
@@ -284,6 +333,7 @@ export function parseMermaid(source: string): MermaidDiagram {
         width: s.width,
         height: s.height,
         layer: layerId,
+        labelLines: s.labelLines,
       });
       crossCursor += crossSize + CROSS_GAP;
     }
@@ -301,10 +351,8 @@ export function parseMermaid(source: string): MermaidDiagram {
   }).length;
   const extra = backCount > 0 ? BACK_OFFSET + BACK_STEP * backCount + 12 : 0;
 
-  let width = horizontal ? primaryTotal : crossTotal + PAD * 2 + (reversed && !horizontal ? 0 : 0);
+  let width = horizontal ? primaryTotal : crossTotal + PAD * 2 + extra;
   let height = horizontal ? crossTotal + PAD * 2 + extra : primaryTotal;
-  if (!horizontal) width = crossTotal + PAD * 2 + extra;
-  if (horizontal && reversed) width = primaryTotal; // mirrored below, size unchanged
 
   if (reversed) {
     for (const n of ordered) {
