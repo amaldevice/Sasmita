@@ -4,6 +4,19 @@ import { bind, type Channel } from "mygo-runtime";
 
 // ---- Types ----
 
+/**
+ * ACPAgentCatalogDTO is one connectable ACP agent for Settings presets and
+ * the chat picker. Installed/Path come from a PATH lookup on this machine.
+ */
+export interface ACPAgentCatalogDTO {
+  name: string;
+  displayName: string;
+  binary: string;
+  transport: string;
+  installed: boolean;
+  path?: string;
+}
+
 export interface AddMCPServerRequestDTO {
   name: string;
   transport?: string;
@@ -146,6 +159,7 @@ export interface CompactionDTO {
 
 export interface ConnectionResultDTO {
   ok: boolean;
+  code?: string;
   message: string;
 }
 
@@ -771,6 +785,7 @@ export const shellService = {
   /** Diagnostics usage report. Hit-rate warnings live only in this command. */
   getUsageReport: bind<[], UsageReportDTO>("shellService.GetUsageReport", () => []),
   importProjectDocument: bind<[string, string], ProjectDocumentDTO>("shellService.ImportProjectDocument", (projectID: string, srcPath: string) => [projectID, srcPath]),
+  listACPAgentCatalog: bind<[], ACPAgentCatalogDTO[]>("shellService.ListACPAgentCatalog", () => []),
   listAllGenerationTasks: bind<[], GenerationTaskDTO[]>("shellService.ListAllGenerationTasks", () => []),
   /** ListArtifacts returns persisted Tier 2 artifacts for chat cards and the library. */
   listArtifacts: bind<[], ArtifactDTO[]>("shellService.ListArtifacts", () => []),

@@ -110,6 +110,53 @@ test('adding or deleting a profile updates the chat header selection', async ({ 
   await expect(provider).not.toContainText('Anthropic Fake');
 });
 
+/** ACP presets fill the form from the detected catalog; missing binaries are
+ * disabled and their test result is localized with the binary named. */
+test('ACP presets fill the form; a missing binary is disabled and localized', async ({ page }) => {
+  await page.goto('/?fake=1');
+  await page.getByTestId('nav-settings').click();
+  await page.getByTestId('open-connections').click();
+  await page.getByTestId('profile-kind').selectOption('acp');
+
+  await expect(page.getByTestId('acp-presets')).toBeVisible();
+  await expect(page.getByTestId('acp-preset-codex-acp')).toBeEnabled();
+  await expect(page.getByTestId('acp-preset-codex-acp')).toContainText('/opt/homebrew/bin/codex-acp');
+  await expect(page.getByTestId('acp-preset-agy-acp')).toBeDisabled();
+  await expect(page.getByTestId('acp-preset-agy-acp')).toContainText('Belum terinstall (agy)');
+
+  await page.getByTestId('acp-preset-codex-acp').click();
+  await expect(page.getByTestId('profile-name')).toHaveValue('Codex (ChatGPT subscription)');
+  await expect(page.getByTestId('profile-acp-adapter')).toHaveValue('codex-acp');
+  await expect(page.getByTestId('acp-signin-hint')).toContainText('codex login');
+
+  await page.getByTestId('save-profile').click();
+  await expect(page.getByTestId('profile-row')).toHaveCount(4);
+  await expect(page.getByTestId('profile-row').last()).toContainText('ACP: codex-acp');
+  await page.getByTestId('test-connection').click();
+  await expect(page.getByTestId('connection-result')).toContainText('Connected');
+
+  // A manually typed adapter whose binary is missing fails with the binary
+  // named, in the UI locale (ID here), not the raw Go message.
+  await page.getByTestId('profile-name').fill('Antigravity Manual');
+  await page.getByTestId('profile-acp-adapter').fill('agy-acp');
+  await page.getByTestId('save-profile').click();
+  await expect(page.getByTestId('profile-row')).toHaveCount(5);
+  await page.getByTestId('test-connection').click();
+  await expect(page.getByTestId('connection-result')).toContainText('tidak ditemukan');
+  await expect(page.getByTestId('connection-result')).toContainText('agy');
+
+  // Back in chat, the missing agent is marked and cannot be selected, while
+  // the installed Codex profile stays selectable.
+  await page.locator('[data-testid="connections-panel"] header button').click();
+  await expect(page.getByTestId('connections-panel')).toHaveCount(0);
+  await page.getByTestId('recent-conversation').first().click();
+  const provider = page.getByTestId('provider-select');
+  await expect(provider).toBeVisible();
+  await expect(provider.locator('option', { hasText: 'Antigravity Manual' })).toBeDisabled();
+  await expect(provider.locator('option', { hasText: 'Antigravity Manual' })).toContainText('Belum terinstall (agy)');
+  await expect(provider.locator('option', { hasText: 'Codex (ChatGPT subscription)' })).toBeEnabled();
+});
+
 /** Every connection label follows the selected locale — no ID leakage in EN. */
 test('connection panel is fully localized in English', async ({ page }) => {
   await page.goto('/?fake=1');

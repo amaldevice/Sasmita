@@ -3,8 +3,10 @@
   import {
     KNOWN_ACP_ADAPTERS,
     acpTransportOf,
+    connectionResultMessage,
     createConnectionIPC,
     parseHeaderLines,
+    type ACPAgent,
     type AuthScheme,
     type ConnectionIPC,
     type ConnectionResult,
@@ -34,6 +36,38 @@
   let acpModel = $state('');
 
   const acpTransport = $derived(acpTransportOf(acpAdapter));
+  let acpCatalog = $state<ACPAgent[]>([]);
+
+  const acpSuggestions = $derived(
+    acpCatalog.length > 0
+      ? acpCatalog.map((entry) => ({ name: entry.name, transport: entry.transport }))
+      : KNOWN_ACP_ADAPTERS,
+  );
+  const selectedCatalogEntry = $derived(
+    acpCatalog.find((entry) => entry.name === acpAdapter.trim().toLowerCase()),
+  );
+  const selectedProfile = $derived(profiles.find((profile) => profile.id === selectedId));
+
+  function profileBinary(profile: ProviderProfile | undefined): string {
+    if (!profile) return '';
+    const command = (profile.acpCommand ?? '').trim().split(/\s+/)[0];
+    if (command) return command;
+    const entry = acpCatalog.find((item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase());
+    return entry?.binary ?? (profile.acpAdapter ?? '').trim();
+  }
+
+  function signInHint(entry: ACPAgent): string {
+    if (entry.name === 'codex-acp') return i18n.t('acpCodexHint');
+    if (entry.name === 'gemini') return i18n.t('acpGeminiHint');
+    return i18n.t('acpSignInHint').replaceAll('{binary}', entry.binary);
+  }
+
+  function applyPreset(entry: ACPAgent) {
+    kind = 'acp';
+    name = entry.displayName;
+    acpAdapter = entry.name;
+    acpCommand = '';
+  }
 
   function capabilityLabel(state: string): string {
     if (state === 'supported') return i18n.t('capabilitySupported');
@@ -44,6 +78,11 @@
   onMount(async () => {
     profiles = await ipc.listProfiles();
     selectedId = profiles[0]?.id ?? '';
+    try {
+      acpCatalog = await ipc.listACPAgentCatalog();
+    } catch {
+      acpCatalog = [];
+    }
   });
 
   function select(id: string) {
@@ -146,6 +185,7 @@
           >
             {profile.displayName}
             <small>{profile.kind}</small>
+            {#if profile.kind === 'acp'}<small>ACP: {profile.acpAdapter || profile.acpCommand}</small>{/if}
             {#if profile.auth}<small>{i18n.t('authScheme')}: {profile.auth}</small>{/if}
           </button>
           <button type="button" class="remove" onclick={() => void remove(profile.id)} aria-label={`${i18n.t('remove')} ${profile.displayName}`}>
@@ -164,6 +204,25 @@
         <option value="acp">ACP (subscription CLI / stdio agent)</option>
       </select>
       {#if kind === 'acp'}
+        {#if acpCatalog.length > 0}
+          <p class="hint">{i18n.t('acpConnectAgent')}</p>
+          <div class="acp-presets" data-testid="acp-presets">
+            {#each acpCatalog as entry (entry.name)}
+              <button
+                type="button"
+                class="preset"
+                data-testid={`acp-preset-${entry.name}`}
+                disabled={!entry.installed}
+                title={entry.installed ? entry.path : i18n.t('acpNotInstalled').replace('{binary}', entry.binary)}
+                onclick={() => applyPreset(entry)}
+              >
+                <span>{entry.displayName}</span>
+                <small>{entry.installed ? entry.path : i18n.t('acpNotInstalled').replace('{binary}', entry.binary)} · {entry.transport}</small>
+              </button>
+            {/each}
+          </div>
+          <p class="hint">{i18n.t('acpAgentSignInNote')}</p>
+        {/if}
         <label for="profile-acp-adapter">{i18n.t('acpAdapter')}</label>
         <input
           id="profile-acp-adapter"
@@ -173,7 +232,7 @@
           placeholder="codex-acp"
         />
         <datalist id="acp-adapter-suggestions">
-          {#each KNOWN_ACP_ADAPTERS as suggestion (suggestion.name)}
+          {#each acpSuggestions as suggestion (suggestion.name)}
             <option value={suggestion.name}>{suggestion.name} ({suggestion.transport})</option>
           {/each}
         </datalist>
@@ -184,6 +243,9 @@
           </p>
         {:else}
           <p class="hint">{i18n.t('acpAdapterHint')}</p>
+        {/if}
+        {#if selectedCatalogEntry}
+          <p class="hint" data-testid="acp-signin-hint">{signInHint(selectedCatalogEntry)}</p>
         {/if}
         <label for="profile-acp-command">{i18n.t('acpCommand')}</label>
         <input id="profile-acp-command" data-testid="profile-acp-command" bind:value={acpCommand} placeholder="/opt/homebrew/bin/codex-acp" />
@@ -225,7 +287,7 @@
         <button type="button" data-testid="load-models" onclick={() => void loadModels()}>{i18n.t('loadModels')}</button>
       </div>
       {#if result}
-        <p class:result-ok={result.ok} class:result-bad={!result.ok} data-testid="connection-result">{result.message}</p>
+        <p class:result-ok={result.ok} class:result-bad={!result.ok} data-testid="connection-result">{connectionResultMessage(result, (key) => i18n.t(key), profileBinary(selectedProfile))}</p>
       {/if}
       {#each models as model (model.id)}
         <div class="model" data-testid="model-row">
@@ -275,6 +337,10 @@
   .model { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
   .model .num { display: inline-block; margin-right: 12px; color: var(--mute); font-size: 12px; }
   .model .limited { display: inline-block; margin-right: 12px; color: var(--gold); font-size: 12px; }
+  .acp-presets { display: grid; gap: 6px; margin: 2px 0 8px; }
+  .preset { text-align: left; }
+  .preset small { display: block; color: var(--mute); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preset:disabled { opacity: 0.55; cursor: default; }
   .result-ok { color: var(--ok); }
   .result-bad { color: var(--danger); }
   .form-error { margin-top: 8px; color: var(--danger); }

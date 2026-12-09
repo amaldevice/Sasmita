@@ -85,13 +85,13 @@ type ProviderProfile struct {
 	BaseURL     string
 	SecretRef   string
 	// Auth and Headers shape the request; neither holds a credential.
-	Auth      AuthScheme
-	Headers   map[string]string
+	Auth       AuthScheme
+	Headers    map[string]string
 	ACPAdapter string
 	ACPCommand string
 	ACPModel   string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // AddProviderProfileRequest is the typed command for adding a profile. The key
@@ -125,8 +125,35 @@ type UpdateProviderProfileRequest struct {
 	ACPModel    string            `json:"acpModel"`
 }
 
-// ConnectionResult is a plain-language outcome for Test connection.
+// ConnectionResult is a plain-language outcome for Test connection. Code is a
+// stable machine-readable reason the UI localizes; Message stays the fallback
+// plain-language text for callers that do not localize.
 type ConnectionResult struct {
 	OK      bool   `json:"ok"`
+	Code    string `json:"code,omitempty"`
 	Message string `json:"message"`
+}
+
+// Connection result codes surfaced to the settings UI.
+const (
+	ConnectionOK            = "ok"
+	ConnectionUnauthorized  = "unauthorized"
+	ConnectionUnreachable   = "unreachable"
+	ConnectionACPMissingBin = "acp_binary_missing"
+	ConnectionACPNotReady   = "acp_not_ready"
+	ConnectionACPUnknown    = "acp_unknown_adapter"
+	ConnectionError         = "error"
+)
+
+// ACPAgentCatalogEntry describes one connectable ACP agent: its registry
+// name, the binary Sasmita would run, and whether that binary is installed
+// on this machine. Subscription agents authenticate inside their own binary
+// (the user's own login); Sasmita never sees or stores those credentials.
+type ACPAgentCatalogEntry struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName"`
+	Binary      string `json:"binary"`
+	Transport   string `json:"transport"` // "acp-stdio" or "cli"
+	Installed   bool   `json:"installed"`
+	Path        string `json:"path,omitempty"`
 }

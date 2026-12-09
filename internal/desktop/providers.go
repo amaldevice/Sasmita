@@ -69,7 +69,19 @@ type ModelInfoDTO struct {
 
 type ConnectionResultDTO struct {
 	OK      bool   `json:"ok"`
+	Code    string `json:"code,omitempty"`
 	Message string `json:"message"`
+}
+
+// ACPAgentCatalogDTO is one connectable ACP agent for Settings presets and
+// the chat picker. Installed/Path come from a PATH lookup on this machine.
+type ACPAgentCatalogDTO struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName"`
+	Binary      string `json:"binary"`
+	Transport   string `json:"transport"`
+	Installed   bool   `json:"installed"`
+	Path        string `json:"path,omitempty"`
 }
 
 var errProvidersUnavailable = errors.New("provider profiles are not configured")
@@ -166,7 +178,26 @@ func (s *Service) TestConnection(ctx context.Context, profileID string) (Connect
 	if err != nil {
 		return ConnectionResultDTO{}, err
 	}
-	return ConnectionResultDTO{OK: result.OK, Message: result.Message}, nil
+	return ConnectionResultDTO{OK: result.OK, Code: result.Code, Message: result.Message}, nil
+}
+
+// ListACPAgentCatalog returns the connectable ACP agents with install state.
+func (s *Service) ListACPAgentCatalog(ctx context.Context) ([]ACPAgentCatalogDTO, error) {
+	if s.providers == nil {
+		return nil, errProvidersUnavailable
+	}
+	entries, err := s.providers.ListACPAgentCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ACPAgentCatalogDTO, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, ACPAgentCatalogDTO{
+			Name: e.Name, DisplayName: e.DisplayName, Binary: e.Binary,
+			Transport: e.Transport, Installed: e.Installed, Path: e.Path,
+		})
+	}
+	return out, nil
 }
 
 func authPtr(auth *string) *domain.AuthScheme {

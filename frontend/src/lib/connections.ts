@@ -1,4 +1,5 @@
 import { bind } from 'mygo-runtime';
+import type { StringKey } from './i18n.svelte';
 
 export type ProviderKind = 'openai-compatible' | 'anthropic-compatible' | 'acp';
 /** Header that carries the key; '' is the kind's default (mirrors domain.AuthScheme). */
@@ -18,6 +19,16 @@ export interface ProviderProfile {
   acpModel: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One connectable ACP agent (mirrors desktop.ACPAgentCatalogDTO). */
+export interface ACPAgent {
+  name: string;
+  displayName: string;
+  binary: string;
+  transport: 'acp-stdio' | 'cli';
+  installed: boolean;
+  path?: string;
 }
 
 export interface Capabilities {
@@ -52,6 +63,8 @@ export function capabilityOf(model: ModelInfo | undefined, modality: Modality): 
 
 export interface ConnectionResult {
   ok: boolean;
+  /** Stable reason code the UI localizes (mirrors domain.ConnectionResult). */
+  code?: string;
   message: string;
 }
 
@@ -129,6 +142,7 @@ export interface ConnectionIPC {
   deleteProfile(id: string): Promise<void>;
   listModels(profileId: string): Promise<ModelInfo[]>;
   testConnection(profileId: string): Promise<ConnectionResult>;
+  listACPAgentCatalog(): Promise<ACPAgent[]>;
 }
 
 const bindings = {
@@ -143,6 +157,7 @@ const bindings = {
     'shellService.TestConnection',
     (id) => [id],
   ),
+  listACPAgentCatalog: bind<[], ACPAgent[]>('shellService.ListACPAgentCatalog', () => []),
 };
 
 export class MyGoConnectionIPC implements ConnectionIPC {
@@ -160,6 +175,9 @@ export class MyGoConnectionIPC implements ConnectionIPC {
   }
   testConnection(profileId: string): Promise<ConnectionResult> {
     return bindings.testConnection(profileId);
+  }
+  listACPAgentCatalog(): Promise<ACPAgent[]> {
+    return bindings.listACPAgentCatalog();
   }
 }
 
@@ -216,6 +234,15 @@ function baseline(): StoredState {
   };
 }
 
+/** Mirrors the Go catalog subset the fake scenarios exercise. */
+export const FAKE_ACP_CATALOG: ACPAgent[] = [
+  { name: 'codex-acp', displayName: 'Codex (ChatGPT subscription)', binary: 'codex-acp', transport: 'acp-stdio', installed: true, path: '/opt/homebrew/bin/codex-acp' },
+  { name: 'claude', displayName: 'Claude Code', binary: 'claude', transport: 'cli', installed: true, path: '/usr/local/bin/claude' },
+  { name: 'agy-acp', displayName: 'Antigravity (subscription)', binary: 'agy', transport: 'acp-stdio', installed: false },
+  { name: 'gemini', displayName: 'Gemini CLI (API key)', binary: 'gemini', transport: 'acp-stdio', installed: true, path: '/opt/homebrew/bin/gemini' },
+  { name: 'commandcode-acp', displayName: 'Command Code', binary: 'cmd', transport: 'acp-stdio', installed: false },
+];
+
 /** Fake IPC for seam 2. Keys are never stored here or rendered by the UI. */
 export class FakeConnectionIPC implements ConnectionIPC {
   private state: StoredState;
@@ -268,7 +295,7 @@ export class FakeConnectionIPC implements ConnectionIPC {
     // switcher is usable immediately after onboarding (#139). ACP profiles fall
     // back to the configured model or a safe "default" sentinel, never gpt-test.
     const fallbackModel =
-      input.kind === 'acp' ? input.acpModel.trim() || 'default' : 'model-default';
+      input.kind === 'acp' ? (input.acpModel ?? '').trim() || 'default' : 'model-default';
     this.state.models[profile.id] = [
       {
         id: fallbackModel,
@@ -294,20 +321,60 @@ export class FakeConnectionIPC implements ConnectionIPC {
     return structuredClone(this.state.models[profileId] ?? []);
   }
 
+  async listACPAgentCatalog(): Promise<ACPAgent[]> {
+    return structuredClone(FAKE_ACP_CATALOG);
+  }
+
   async testConnection(profileId: string): Promise<ConnectionResult> {
     if (profileId === 'profile-bad') {
       return {
         ok: false,
+        code: 'unauthorized',
         message: 'The API key was rejected by Bad Key. Check the key and try again.',
       };
     }
     if (profileId === 'profile-down') {
       return {
         ok: false,
+        code: 'unreachable',
         message: 'Could not reach api.down.test. Check the base URL and your network.',
       };
     }
-    return { ok: true, message: 'Connected.' };
+    const profile = this.load().profiles.find((item) => item.id === profileId);
+    if (profile?.kind === 'acp' && !(profile.acpCommand ?? '').trim()) {
+      const entry = FAKE_ACP_CATALOG.find((item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase());
+      if (!entry) {
+        return { ok: false, code: 'acp_unknown_adapter', message: `Unknown ACP adapter ${profile.acpAdapter}.` };
+      }
+      if (!entry.installed) {
+        return { ok: false, code: 'acp_binary_missing', message: `Binary ${entry.binary} not found.` };
+      }
+    }
+    return { ok: true, code: 'ok', message: 'Connected.' };
+  }
+}
+
+/**
+ * Localized text for a connection test. ACP codes map to i18n templates with
+ * the binary name filled in; every other outcome keeps the Go plain-language
+ * message. Sasmita never signs users in — the hint always points at the
+ * agent's own terminal flow.
+ */
+export function connectionResultMessage(
+  result: ConnectionResult,
+  t: (key: StringKey) => string,
+  binary = '',
+): string {
+  const fill = (text: string) => text.replaceAll('{binary}', binary);
+  switch (result.code) {
+    case 'acp_binary_missing':
+      return fill(t('acpBinaryMissing'));
+    case 'acp_not_ready':
+      return fill(t('acpNotReady'));
+    case 'acp_unknown_adapter':
+      return t('acpUnknownAdapter');
+    default:
+      return result.message;
   }
 }
 

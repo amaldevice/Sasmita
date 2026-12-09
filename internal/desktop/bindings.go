@@ -349,6 +349,8 @@ type Bindings interface {
 	DeleteProviderProfile(ctx context.Context, id string) error
 	ListModels(ctx context.Context, profileID string) ([]ModelInfoDTO, error)
 	TestConnection(ctx context.Context, profileID string) (ConnectionResultDTO, error)
+	// ListACPAgentCatalog lists connectable ACP agents with install state.
+	ListACPAgentCatalog(ctx context.Context) ([]ACPAgentCatalogDTO, error)
 	ListWebSearchProviders(ctx context.Context) ([]WebSearchProviderDTO, error)
 	UpdateWebSearchProvider(ctx context.Context, id string, req UpdateWebSearchProviderRequestDTO) (WebSearchProviderDTO, error)
 	SetWebSearchEnabled(ctx context.Context, enabled bool) error

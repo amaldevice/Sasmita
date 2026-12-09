@@ -104,6 +104,10 @@ func (s *shellService) TestConnection(ctx context.Context, profileID string) (de
 	return s.bindings.TestConnection(ctx, profileID)
 }
 
+func (s *shellService) ListACPAgentCatalog(ctx context.Context) ([]desktop.ACPAgentCatalogDTO, error) {
+	return s.bindings.ListACPAgentCatalog(ctx)
+}
+
 func (s *shellService) ListWebSearchProviders(ctx context.Context) ([]desktop.WebSearchProviderDTO, error) {
 	return s.bindings.ListWebSearchProviders(ctx)
 }

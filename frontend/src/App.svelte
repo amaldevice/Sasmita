@@ -30,6 +30,7 @@
   import {
     capabilityOf,
     createConnectionIPC,
+    type ACPAgent,
     type ModelInfo,
     type Modality,
     type ProviderProfile,
@@ -362,6 +363,16 @@
   let modes = $state<Mode[]>([]);
   let models = $state<ModelInfo[]>([]);
   let profiles = $state<ProviderProfile[]>([]);
+  let acpCatalog = $state<ACPAgent[]>([]);
+
+  // An ACP profile whose agent binary is known-missing gets marked and
+  // disabled in the picker (like Orqestra's installed-only agent list).
+  // Custom commands and unknown catalogs stay selectable: we cannot tell.
+  function acpMissingEntry(profile: ProviderProfile): ACPAgent | undefined {
+    if (profile.kind !== 'acp' || (profile.acpCommand ?? '').trim()) return undefined;
+    const entry = acpCatalog.find((item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase());
+    return entry && !entry.installed ? entry : undefined;
+  }
   // Before sending, name the remote provider beside attached media (TAD §15).
   let egressLabel = $derived(egressProviderLabel(profiles.find((item) => item.id === providerId)));
   let artifacts = $state<ArtifactRecord[]>([]);
@@ -564,20 +575,23 @@
     const onboarding = createOnboardingIPC();
     const connections = createConnectionIPC();
     connectionIPC = connections;
-    const [recent, projectList, prompts, modeList, profilesFromOnboarding] = await Promise.all([
+    const [recent, projectList, prompts, modeList, profilesFromOnboarding, catalogFromOnboarding] = await Promise.all([
       safe(() => shell.listRecentConversations('', 50), { items: [], nextCursor: '' }),
       safe(() => shell.listProjects(), []),
       onboarding.listExamplePrompts(),
       safe(() => modeIPC!.listModes(), []),
       safe(() => connections.listProfiles(), []),
+      safe(() => connections.listACPAgentCatalog(), []),
     ]);
     examplePrompts = prompts;
     modes = modeList;
     profiles = profilesFromOnboarding;
+    acpCatalog = catalogFromOnboarding;
     providerId = profiles[0]?.id ?? '';
     if (providerId) {
       models = await safe(() => connections.listModels(providerId), []);
-      modelId = models[0]?.id ?? '';
+      const wanted = (profiles.find((item) => item.id === providerId)?.acpModel ?? '').trim();
+      modelId = wanted && models.some((item) => item.id === wanted) ? wanted : models[0]?.id ?? '';
     }
     if (shouldShowOnboarding()) dispatch({ type: 'SHOW_ONBOARDING' });
     conversations = recent.items;
@@ -1307,7 +1321,9 @@
     modelId = '';
     if (!id || !connectionIPC) return;
     models = await safe(() => connectionIPC!.listModels(id), []);
-    modelId = models[0]?.id ?? '';
+    // A profile's configured ACP model wins over the first listed model.
+    const wanted = (profiles.find((item) => item.id === id)?.acpModel ?? '').trim();
+    modelId = wanted && models.some((item) => item.id === wanted) ? wanted : models[0]?.id ?? '';
   }
 
   // Onboarding and Settings › Connections mutate profiles behind the shell's
@@ -1317,6 +1333,7 @@
     const connections = connectionIPC;
     if (!connections) return;
     profiles = await safe(() => connections.listProfiles(), profiles);
+    acpCatalog = await safe(() => connections.listACPAgentCatalog(), acpCatalog);
     if (!profiles.some((profile) => profile.id === providerId)) {
       providerId = profiles[0]?.id ?? '';
       models = [];
@@ -1884,7 +1901,10 @@
             onchange={(event) => void selectProfile(event.currentTarget.value)}
           >
             {#each profiles as profile (profile.id)}
-              <option value={profile.id}>{profile.displayName}</option>
+              {@const missing = acpMissingEntry(profile)}
+              <option value={profile.id} disabled={missing !== undefined}>
+                {profile.displayName}{missing ? ` — ${i18n.t('acpNotInstalled').replace('{binary}', missing.binary)}` : ''}
+              </option>
             {/each}
           </select>
           <button
