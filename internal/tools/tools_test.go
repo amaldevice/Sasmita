@@ -115,3 +115,20 @@ func TestBuiltinRegistrationIncludesRiskTimeoutAndCaps(t *testing.T) {
 		}
 	}
 }
+
+// #211: the create_artifact spec steers toward self-contained crisp visuals
+// and away from unbundled runtime stubs; text stays static per turn (ADR-0001).
+func TestCreateArtifactSpecGuidesCrispSelfContainedArtifacts(t *testing.T) {
+	desc := createArtifactTool{}.Spec().Description
+	for _, want := range []string{
+		"self-contained", "inline SVG", "devicePixelRatio", "resize()",
+		"bundled = false", "react", "d3", "chart.js", "three", "tailwind",
+	} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("create_artifact description missing %q: %s", want, desc)
+		}
+	}
+	if got := (createArtifactTool{}).Spec().Description; got != desc {
+		t.Fatal("create_artifact description must be byte-stable")
+	}
+}

@@ -1,5 +1,18 @@
 import { expect, test } from '@playwright/test';
+import { clampInlineHeight, INLINE_ARTIFACT_MAX_HEIGHT, INLINE_ARTIFACT_MIN_HEIGHT } from '../src/lib/artifactSizing';
 import { parseInline, safeHref } from '../src/lib/markdown';
+
+test('#211 inline height clamps resize() reports between readable bounds', () => {
+  expect(INLINE_ARTIFACT_MIN_HEIGHT).toBe(240);
+  expect(INLINE_ARTIFACT_MAX_HEIGHT).toBe(720);
+  // No report yet: keep the pre-#211 fixed-height look.
+  expect(clampInlineHeight(null)).toBe(320);
+  expect(clampInlineHeight(undefined)).toBe(320);
+  expect(clampInlineHeight(0)).toBe(INLINE_ARTIFACT_MIN_HEIGHT);
+  expect(clampInlineHeight(480.4)).toBe(480);
+  expect(clampInlineHeight(5000)).toBe(INLINE_ARTIFACT_MAX_HEIGHT);
+  expect(clampInlineHeight(Number.NaN)).toBe(320);
+});
 
 test('markdown turns artifact:// URIs into interactive chips without unsafe hrefs', () => {
   expect(safeHref('artifact://abc123')).toBeNull();
@@ -60,6 +73,56 @@ test('Variant A renders inline iframe, moves single instance to side panel + ful
   await expect(spot).toHaveAttribute('data-state', 'live');
   await expect(spot.getByTestId('artifact-iframe')).toBeVisible();
   await expect(page.getByTestId('artifact-iframe')).toHaveCount(1);
+});
+
+test('#211 inline frame follows bounded resize() heights and reload resets the view', async ({ page }) => {
+  await page.goto('/?fake=1&tools=1');
+  await page.getByTestId('composer-input').fill('Jelaskan dengan artifact');
+  await page.getByTestId('send-button').click();
+
+  const spot = page.getByTestId('artifact-inline-spot');
+  await expect(spot).toBeVisible();
+  const iframe = spot.getByTestId('artifact-iframe');
+  await expect(iframe).toBeVisible();
+  await expect(page.getByTestId('artifact-iframe')).toHaveCount(1);
+
+  // The side-panel quick action is icon-backed.
+  await expect(page.getByTestId('open-beside-chat').locator('svg')).toHaveCount(1);
+
+  const postResize = (width: number, height: number) =>
+    page.evaluate(
+      ({ width, height }) => {
+        const frame = document.querySelector('[data-testid="artifact-iframe"]') as HTMLIFrameElement;
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { channel: 'sasmita.artifact', version: 1, type: 'resize', payload: { width, height } },
+            origin: 'null',
+            source: frame.contentWindow as MessageEventSource | null,
+          }),
+        );
+      },
+      { width, height },
+    );
+  const iframeHeight = () => iframe.boundingBox().then((b) => b?.height ?? 0);
+
+  // Default (no report yet) keeps the previous fixed 320px look.
+  await expect.poll(iframeHeight).toBeCloseTo(320, 0);
+
+  await postResize(640, 480);
+  await expect(spot.getByTestId('artifact-size')).toHaveText('640×480');
+  await expect.poll(iframeHeight).toBeCloseTo(480, 0);
+
+  // Reports clamp to the readable band instead of filling the thread.
+  await postResize(640, 5000);
+  await expect.poll(iframeHeight).toBeCloseTo(INLINE_ARTIFACT_MAX_HEIGHT, 0);
+  await postResize(640, 10);
+  await expect.poll(iframeHeight).toBeCloseTo(INLINE_ARTIFACT_MIN_HEIGHT, 0);
+
+  // Reload/reset remounts the single iframe and drops the reported size.
+  await spot.getByTestId('artifact-reload').click();
+  await expect(spot.getByTestId('artifact-size')).toHaveCount(0);
+  await expect(page.getByTestId('artifact-iframe')).toHaveCount(1);
+  await expect.poll(iframeHeight).toBeCloseTo(320, 0);
 });
 
 test('persisted artifact survives reload and clickable artifact:// chip opens panel', async ({ page }) => {
