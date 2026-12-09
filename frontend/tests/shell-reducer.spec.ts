@@ -197,10 +197,16 @@ test('only one settings panel is open and leaving Settings closes it', async ({ 
 
   await page.getByTestId('open-connections').click();
   await expect(page.getByTestId('connections-panel')).toBeVisible();
+  // Panels now live in the settings modal (#210): dismiss it before the
+  // next trigger, which sits behind the backdrop.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('connections-panel')).toHaveCount(0);
 
   await page.getByTestId('open-websearch').click();
   await expect(page.getByTestId('connections-panel')).toHaveCount(0);
   await expect(page.getByTestId('websearch-settings')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('websearch-settings')).toHaveCount(0);
 
   await page.getByTestId('nav-search').click();
   await page.getByTestId('nav-settings').click();

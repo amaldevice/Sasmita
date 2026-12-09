@@ -35,7 +35,13 @@ test('master switch, ordered chain, keyless cards, and ID/EN copy', async ({ pag
 
   // The panel follows the global locale; it has no switch of its own.
   await expect(page.getByTestId('websearch-lang')).toHaveCount(0);
+  // The locale switch lives behind the settings modal (#210), so dismiss
+  // the modal, switch, and reopen the panel.
+  await page.getByTestId('settings-modal-close').click();
+  await expect(page.getByTestId('websearch-settings')).toHaveCount(0);
   await page.getByTestId('lang-en').click();
+  await page.getByTestId('open-websearch').click();
+  await expect(page.getByTestId('websearch-settings')).toBeVisible();
   await expect(page.getByTestId('websearch-settings')).toContainText('Web search');
   await expect(page.getByTestId('websearch-settings')).toContainText('Shared pool');
   await expect(page.getByTestId('websearch-settings')).not.toContainText('Pencarian web');

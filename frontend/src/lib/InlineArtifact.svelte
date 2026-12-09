@@ -132,10 +132,10 @@
       <p>{i18n.t('frozeView')}</p>
       <div class="spot-actions">
         <button type="button" class="spot-action primary" data-testid="inline-artifact-retry" onclick={() => onRecover?.(artifact.id)}>
-          {i18n.t('retry')}
+          <Icon name="reload" size={15} />{i18n.t('retry')}
         </button>
         <button type="button" class="spot-action" data-testid="inline-artifact-window" onclick={() => onOpenWindow?.(artifact.uri)}>
-          {i18n.t('openWindow')}
+          <Icon name="external" size={15} />{i18n.t('openWindow')}
         </button>
       </div>
     </div>
@@ -212,6 +212,7 @@
   .spot-frozen p { margin: 0; color: var(--danger); }
   .spot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .spot-action {
+    display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
     height: 30px; padding: 0 11px; border: 1px solid var(--line-strong);
     border-radius: 8px; color: var(--text); font-size: 12.5px;
   }

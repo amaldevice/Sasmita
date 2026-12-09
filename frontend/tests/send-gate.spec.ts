@@ -143,7 +143,13 @@ test('settings lists image, audio and video support in both languages', async ({
   await expect(row).toContainText('audio: tidak didukung');
   await expect(row).toContainText('video: tidak diketahui');
 
+  // The locale switch lives behind the settings modal (#210); dismiss,
+  // switch, and reopen before asserting the English capability labels.
+  await page.getByTestId('settings-modal-close').click();
   await page.getByTestId('lang-en').click();
+  await page.getByTestId('open-connections').click();
+  await page.getByTestId('load-models').click();
+  await expect(row).toBeVisible();
   await expect(row).toContainText('image: supported');
   await expect(row).toContainText('audio: unsupported');
   await expect(row).toContainText('video: unknown');

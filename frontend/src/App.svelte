@@ -319,6 +319,18 @@
   let showModes = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'modes');
   let showData = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'data');
   let showDiagnostics = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'diagnostics');
+  // The one shell overlay drives a single modal shell (#210); the active
+  // panel's own testids and close buttons stay untouched inside it.
+  let settingsPanelTitle = $derived(
+    showDiagnostics ? i18n.t('diagnostics')
+    : showConnections ? i18n.t('providerConnections')
+    : showWebSearch ? i18n.t('webSearch')
+    : showMCP ? i18n.t('mcpServers')
+    : showModes ? i18n.t('customModes')
+    : showData ? i18n.t('dataSection')
+    : '',
+  );
+  let showSettingsModal = $derived(showDiagnostics || showConnections || showWebSearch || showMCP || showModes || showData);
   let sendNotice = $derived(shell.notice);
   let sendRefusal = $derived(shell.refusal);
 
@@ -2233,7 +2245,7 @@
             class="skills-button"
             data-testid="skills-manage"
             onclick={() => (skillsOpen = true)}
-          >{i18n.t('skillsManage')}</button>
+          ><Icon name="blocks" size={15} />{i18n.t('skillsManage')}</button>
         </div>
         <Composer
           bind:value={draft}
@@ -2542,14 +2554,14 @@
           </div>
         </div>
         <div class="setting-row">
-          <span>{i18n.t('language')}</span>
+          <span class="setting-label"><Icon name="language" size={17} /><span>{i18n.t('language')}</span></span>
           <div class="segmented">
             <button data-testid="lang-id" class={{ active: i18n.locale === 'id' }} aria-pressed={i18n.locale === 'id'} onclick={() => i18n.set('id')}>{i18n.t('indonesian')}</button>
             <button data-testid="lang-en" class={{ active: i18n.locale === 'en' }} aria-pressed={i18n.locale === 'en'} onclick={() => i18n.set('en')}>{i18n.t('english')}</button>
           </div>
         </div>
         <div class="setting-row">
-          <span>{i18n.t('alwaysShowUsage')}</span>
+          <span class="setting-label"><Icon name="chart" size={17} /><span>{i18n.t('alwaysShowUsage')}</span></span>
           <button
             class="switch"
             data-testid="toggle-always-usage"
@@ -2558,7 +2570,7 @@
           ><span class="knob" aria-hidden="true"></span><span class="switch-text">{usageSettings.alwaysShow ? i18n.t('enabled') : i18n.t('disabled')}</span></button>
         </div>
         <div class="setting-row">
-          <span>{i18n.t('compact')}</span>
+          <span class="setting-label"><Icon name="shrink" size={17} /><span>{i18n.t('compact')}</span></span>
           <button
             class="setting-button"
             data-testid="compact-button"
@@ -2569,16 +2581,15 @@
           <p class="compaction-note" data-testid="compaction-status">{compactionSummary}</p>
         {/if}
         <div class="setting-row">
-          <span>{i18n.t('diagnostics')}</span>
+          <span class="setting-label"><Icon name="activity" size={17} /><span>{i18n.t('diagnostics')}</span></span>
           <button
             class="setting-button"
             data-testid="open-diagnostics"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'diagnostics' })}
           >{showDiagnostics ? i18n.t('close') : i18n.t('open')}</button>
         </div>
-        {#if showDiagnostics}<Diagnostics />{/if}
         <div class="setting-row">
-          <span>{i18n.t('bugReport')}</span>
+          <span class="setting-label"><Icon name="bug" size={17} /><span>{i18n.t('bugReport')}</span></span>
           <button
             class="setting-button"
             data-testid="open-bug-report"
@@ -2586,60 +2597,95 @@
           >{i18n.t('reportBug')}</button>
         </div>
         <div class="setting-row">
-          <span>{i18n.t('providerConnections')}</span>
+          <span class="setting-label"><Icon name="link" size={17} /><span>{i18n.t('providerConnections')}</span></span>
           <button
             class="setting-button"
             data-testid="open-connections"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'connections' })}
           >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} onChanged={() => void refreshConnections()} />{/if}
         <div class="setting-row">
-          <span>{i18n.t('webSearch')}</span>
+          <span class="setting-label"><Icon name="globe" size={17} /><span>{i18n.t('webSearch')}</span></span>
           <button
             class="setting-button"
             data-testid="open-websearch"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'websearch' })}
           >{showWebSearch ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showWebSearch}<WebSearchSettings onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
         <div class="setting-row">
-          <span>{i18n.t('mcpServers')}</span>
+          <span class="setting-label"><Icon name="server" size={17} /><span>{i18n.t('mcpServers')}</span></span>
           <button
             class="setting-button"
             data-testid="open-mcp"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'mcp' })}
           >{showMCP ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showMCP}<MCPServers onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
         <div class="setting-row">
-          <span>{i18n.t('customModes')}</span>
+          <span class="setting-label"><Icon name="layers" size={17} /><span>{i18n.t('customModes')}</span></span>
           <button
             class="setting-button"
             data-testid="open-modes"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'modes' })}
           >{showModes ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showModes && modeIPC}
-          <ModeEditor
-            ipc={modeIPC}
-            {modes}
-            onChanged={(list) => (modes = list)}
-            onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })}
-          />
-        {/if}
         <div class="setting-row">
-          <span>{i18n.t('dataSection')}</span>
+          <span class="setting-label"><Icon name="database" size={17} /><span>{i18n.t('dataSection')}</span></span>
           <button
             class="setting-button"
             data-testid="open-data"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'data' })}
           >{showData ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showData && ipc}<DataSettings {ipc} onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
       </section>
     {/if}
   </main>
+
+  {#if showSettingsModal}
+    <div
+      class="settings-modal-backdrop"
+      data-testid="settings-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={settingsPanelTitle}
+    >
+      <button
+        type="button"
+        class="settings-modal-backdrop-hit"
+        data-testid="settings-modal-backdrop"
+        aria-label={i18n.t('closeSettingsPanel')}
+        onclick={() => dispatch({ type: 'CLOSE_OVERLAY' })}
+      ></button>
+      <div class="settings-modal-card">
+        <div class="settings-modal-head">
+          <span class="settings-modal-title">{settingsPanelTitle}</span>
+          <button
+            type="button"
+            class="icon-button"
+            data-testid="settings-modal-close"
+            aria-label={i18n.t('closeSettingsPanel')}
+            title={i18n.t('closeSettingsPanel')}
+            onclick={() => dispatch({ type: 'CLOSE_OVERLAY' })}
+            {@attach focusOnMount}
+          ><Icon name="close" size={17} /></button>
+        </div>
+        <div class="settings-modal-body" data-testid="settings-modal-body">
+          {#if showDiagnostics}<Diagnostics />{/if}
+          {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} onChanged={() => void refreshConnections()} />{/if}
+          {#if showWebSearch}<WebSearchSettings onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+          {#if showMCP}<MCPServers onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+          {#if showModes && modeIPC}
+            <ModeEditor
+              ipc={modeIPC}
+              {modes}
+              onChanged={(list) => (modes = list)}
+              onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })}
+            />
+          {/if}
+          {#if showData && ipc}<DataSettings {ipc} onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+        </div>
+      </div>
+    </div>
+  {/if}
 
   {#if panelArtifact}
     <aside
@@ -2851,6 +2897,7 @@
   .dock[data-view='baca'] { width: min(1040px, 100% - 48px); }
   .composer-toolbar { display: flex; justify-content: flex-end; padding: 0 4px 8px; }
   .skills-button {
+    display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
     font-size: 13px; color: var(--mute); border: 1px solid var(--line);
     border-radius: 999px; padding: 4px 12px;
   }
@@ -2895,6 +2942,37 @@
   .empty-note { color: var(--mute); }
   .compaction-note { margin: 8px 0 16px; color: var(--mute); font-size: 13.5px; }
   .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 60px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .setting-label { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+  .setting-label > span { min-width: 0; }
+  .setting-label :global(svg) { color: var(--mute); flex: none; }
+  .settings-modal-backdrop {
+    position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
+    background: rgb(0 0 0 / 45%);
+    transition: opacity 200ms var(--ease-out);
+  }
+  .settings-modal-backdrop-hit { position: absolute; inset: 0; border: 0; padding: 0; background: transparent; cursor: default; }
+  .settings-modal-card {
+    position: relative;
+    width: min(920px, 100%); max-height: calc(100dvh - 48px); display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card);
+    box-shadow: var(--shadow); overflow: hidden;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+  .settings-modal-head {
+    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 8px 10px 8px 20px; border-bottom: 1px solid var(--line);
+  }
+  .settings-modal-title { font-size: 14px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-modal-body { overflow-y: auto; min-height: 0; padding: 4px 20px 20px; }
+  @starting-style {
+    .settings-modal-backdrop { opacity: 0; }
+    .settings-modal-card { opacity: 0; transform: scale(0.97) translateY(6px); }
+  }
+  @media (max-width: 640px) {
+    .settings-modal-backdrop { padding: 12px; }
+    .settings-modal-card { max-height: calc(100dvh - 24px); }
+    .settings-modal-body { padding: 4px 14px 14px; }
+  }
   .project-list { display: grid; gap: 12px; margin: 12px 0 16px; }
   .project-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
   .project-open { display: block; width: 100%; padding: 0; text-align: left; }

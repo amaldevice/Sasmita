@@ -70,6 +70,9 @@ test('diagnostics aggregates per model and day and flags a drop only there', asy
   await expect(page.getByTestId('diagnostics')).toContainText('claude-test');
   await expect(page.getByTestId('hit-rate-drop')).toBeVisible();
 
+  // Diagnostics lives in the settings modal (#210); dismiss it first.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('diagnostics')).toHaveCount(0);
   await page.getByTestId('recent-conversation').first().click();
   await expect(page.getByTestId('diagnostics')).toHaveCount(0);
   await expect(page.getByTestId('hit-rate-drop')).toHaveCount(0);
