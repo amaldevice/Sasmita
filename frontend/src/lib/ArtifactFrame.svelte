@@ -54,7 +54,9 @@
 
   // A froze_view artifact is never auto-run; an unstored artifact has no src.
   let storedOverride = $state('');
-  let boundId = $state('');
+  // Plain (non-reactive) binding bookkeeping: reading $state here would make
+  // the bridge effect re-run on its own write.
+  let boundId = '';
   let storedRef = $derived(storedOverride || (artifact.status === 'ok' ? artifact.ref : ''));
   // The iframe src carries the host app theme so the Go handler injects the
   // matching palette (#16); toggling the app theme reloads the document.
@@ -74,14 +76,16 @@
 
     const declared = untrack(() => data);
     const suggest = untrack(() => onSuggestPrompt);
-    width = 0;
-    height = 0;
-    error = '';
-    // Only a different artifact drops the store override (#17): this effect
-    // also re-runs when reload() remounts the iframe, and clearing the
-    // override there silently un-ran stored code-only artifacts.
+    // Only a different artifact drops view state: this effect also re-runs
+    // when the parent passes a fresh artifact object or reload() remounts
+    // the iframe, and zeroing the reported size there silently reverted a
+    // resize the frame had just reported (and, for storedOverride, un-ran
+    // stored code-only artifacts, #17). reload() zeroes size itself.
     if (boundId !== id) {
       boundId = id;
+      width = 0;
+      height = 0;
+      error = '';
       savedBytes = 0;
       storedOverride = '';
     }
