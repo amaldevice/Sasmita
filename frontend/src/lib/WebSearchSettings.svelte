@@ -243,8 +243,8 @@
   .switch { position: relative; display: inline-block; width: 36px; height: 20px; flex: 0 0 36px; }
   .switch.small { width: 30px; height: 18px; flex-basis: 30px; }
   .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
-  .switch span { position: absolute; inset: 0; border-radius: 999px; background: var(--line-strong); transition: background .18s; }
-  .switch span::after { content: ''; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--text); top: 3px; left: 3px; transition: transform .18s; }
+  .switch span { position: absolute; inset: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 180ms var(--ease-in-out); }
+  .switch span::after { content: ''; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--text); top: 3px; left: 3px; transition: transform 180ms var(--ease-in-out); }
   .switch.small span::after { width: 12px; height: 12px; }
   .switch input:checked + span { background: var(--violet); }
   .switch input:checked + span::after { transform: translateX(16px); }

@@ -91,6 +91,11 @@
     place-items: center;
     background: rgb(0 0 0 / 45%);
     z-index: 60;
+    transition: opacity 200ms var(--ease-out);
+  }
+  @starting-style {
+    .backdrop { opacity: 0; }
+    .card { opacity: 0; transform: scale(0.97); }
   }
   .card {
     width: min(560px, calc(100vw - 48px));
@@ -102,6 +107,7 @@
     border: 1px solid var(--line);
     border-radius: 14px;
     background: var(--surface);
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
   }
   h2 { margin: 0; font-size: 17px; }
   h3 { margin: 4px 0 0; color: var(--mute); font-size: 13px; }

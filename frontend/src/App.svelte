@@ -2765,7 +2765,7 @@
   .icon-button {
     width: 34px; height: 34px; display: grid; place-items: center; flex: none;
     border-radius: var(--r-control); color: var(--mute);
-    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), transform 150ms var(--ease-out);
   }
   .icon-button:hover:not(:disabled) { color: var(--text); }
   .icon-button.lang { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.04em; }
@@ -2776,7 +2776,7 @@
   .provider-select:hover { border-color: var(--line-strong); color: var(--text); }
 
   .segmented { display: inline-flex; flex: none; padding: 3px; gap: 2px; border-radius: 12px; background: color-mix(in oklab, var(--surface) 70%, transparent); border: 1px solid var(--line); }
-  .segmented button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 9px; color: var(--mute); font-size: 13px; white-space: nowrap; }
+  .segmented button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 9px; color: var(--mute); font-size: 13px; white-space: nowrap; transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 150ms var(--ease-out); }
   .segmented.icons button { width: 30px; padding: 0; justify-content: center; }
   .segmented button[aria-pressed='true'], .segmented button.active { background: var(--raise); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.18); }
 
@@ -2784,14 +2784,23 @@
   .menu {
     position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 220px; padding: 6px;
     background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card);
-    box-shadow: var(--shadow); transform-origin: top right; animation: pop 160ms var(--ease-out);
+    box-shadow: var(--shadow); transform-origin: top right;
+    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+  }
+  @starting-style {
+    .menu { opacity: 0; transform: scale(0.96) translateY(-4px); }
   }
   .menu button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 14px; text-align: left; }
   .menu button :global(svg) { color: var(--mute); }
 
-  .confirm-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 35%); }
+  .confirm-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 35%); transition: opacity 200ms var(--ease-out); }
   .export-notice { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 45; }
-  .confirm { width: min(460px, 100%); padding: 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow); }
+  .confirm { width: min(460px, 100%); padding: 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow); transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+  /* Centered confirm: scale about its own center, never a trigger origin. */
+  @starting-style {
+    .confirm-backdrop { opacity: 0; }
+    .confirm { opacity: 0; transform: scale(0.97); }
+  }
   .confirm h2 { margin: 0 0 10px; font-family: var(--serif); font-size: 22px; }
   .confirm p { margin: 0 0 16px; font-size: 14px; line-height: 1.6; }
   .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -2809,7 +2818,7 @@
   .reading-column { width: 100%; max-width: 720px; margin: 0 auto; }
   .reading-column[data-view='baca'] { max-width: 1040px; }
 
-  .message { position: relative; margin: 0 0 22px; animation: rise 360ms var(--ease-out) both; }
+  .message { position: relative; margin: 0 0 22px; animation: rise 260ms var(--ease-out) both; }
   .message p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; }
   .message.user { display: flex; flex-direction: column; align-items: flex-end; }
   .message.user p { max-width: 78%; padding: 10px 16px; border-radius: 18px; background: var(--raise); font-size: 15.5px; line-height: 1.55; }
@@ -2856,7 +2865,7 @@
 
   .answer-group { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 8px; }
   .answer-group[data-format='sideBySide'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .visual-grid { display: grid; grid-template-columns: 1fr; gap: 12px; animation: rise 460ms var(--ease-out) both; }
+  .visual-grid { display: grid; grid-template-columns: 1fr; gap: 12px; animation: rise 280ms var(--ease-out) both; }
   .visual-grid[data-format='twoBelow'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .visual-skeleton { display: flex; flex-direction: column; gap: 10px; }
   .sk-status { display: inline-flex; align-items: center; gap: 8px; color: var(--mute); font-size: 13.5px; }
@@ -2908,17 +2917,20 @@
   textarea[data-testid='project-instructions'] { width: 100%; min-height: 96px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; }
   .project-name { display: inline-flex; align-items: center; gap: 10px; }
   .project-name :global(svg) { color: var(--mute); }
-  .switch { position: relative; width: 40px; height: 24px; flex: none; padding: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 160ms var(--ease-out); }
+  .switch { position: relative; width: 40px; height: 24px; flex: none; padding: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 180ms var(--ease-in-out), transform 150ms var(--ease-out); }
   .switch:hover:not(:disabled) { background: var(--line-strong); }
   .switch[aria-pressed='true'], .switch[aria-pressed='true']:hover:not(:disabled) { background: var(--violet); }
-  .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 200ms var(--ease-out); }
+  .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 180ms var(--ease-in-out); }
   .switch[aria-pressed='true'] .knob { transform: translateX(16px); }
   .switch-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
   .artifact-panel {
     width: min(48%, 640px); min-width: 380px; flex: none; display: flex; flex-direction: column;
     background: var(--side); border-left: 1px solid var(--line);
-    animation: slide 360ms var(--ease-out) both;
+    transition: transform 320ms var(--ease-drawer), opacity 320ms var(--ease-drawer);
+  }
+  @starting-style {
+    .artifact-panel { opacity: 0; transform: translateX(32px); }
   }
   .artifact-panel[data-state='fullscreen'] { position: fixed; inset: 0 0 0 64px; z-index: 25; width: auto; min-width: 0; border-left-color: var(--line); }
   .panel-bar { height: 56px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--line); }
@@ -2927,15 +2939,19 @@
   .grow { flex: 1; }
   .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; }
   .panel-body > :global(*) { flex: 1; }
-  @keyframes slide { from { opacity: 0; transform: translateX(32px); } }
-
   .lightbox {
     position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
     padding: 48px; background: rgba(12, 10, 18, 0.78); backdrop-filter: blur(8px);
+    transition: opacity 200ms var(--ease-out);
   }
   .lightbox img {
     max-width: min(92vw, 1400px); max-height: 88vh; object-fit: contain;
     border-radius: 16px; box-shadow: var(--shadow); background: var(--surface);
+    transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out);
+  }
+  @starting-style {
+    .lightbox { opacity: 0; }
+    .lightbox img { opacity: 0; transform: scale(0.97); }
   }
   .lightbox-close {
     position: absolute; top: 20px; right: 24px; width: 40px; height: 40px;

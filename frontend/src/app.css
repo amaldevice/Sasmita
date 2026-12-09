@@ -7,12 +7,6 @@
   font-display: swap;
 }
 
-@property --arc {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
 :root,
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -94,6 +88,8 @@
   --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --r-control: 10px;
   --r-card: 14px;
   --r-composer: 24px;
@@ -118,8 +114,14 @@ button {
   border: 1px solid transparent;
   border-radius: 8px;
   cursor: pointer;
+  transition: transform 150ms var(--ease-out);
 }
-button:hover:not(:disabled) { background: var(--raise); }
+button:active:not(:disabled) { transform: scale(0.97); }
+/* Hover decoration only on devices that truly hover with a fine pointer;
+   touch taps must not leave sticky hover states behind. */
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled) { background: var(--raise); }
+}
 button:disabled { color: var(--faint); cursor: default; }
 select { font: inherit; }
 input, textarea { color-scheme: inherit; caret-color: var(--gold); }
@@ -143,14 +145,13 @@ button.primary:hover:not(:disabled) { background: var(--ink-btn); }
 .setting-button { height: 34px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); white-space: nowrap; }
 
 @keyframes rise {
-  from { opacity: 0; transform: translateY(6px); filter: blur(3px); }
-  to { opacity: 1; transform: none; filter: none; }
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes twinkle {
   0%, 100% { transform: scale(0.82) rotate(0deg); opacity: 0.75; }
   50% { transform: scale(1.08) rotate(45deg); opacity: 1; }
 }
-@keyframes sweep { to { --arc: 360deg; } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes pop { from { opacity: 0; transform: scale(0.96) translateY(4px); } }
 

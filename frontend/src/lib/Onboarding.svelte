@@ -293,7 +293,7 @@
     border-radius: 18px;
     background: var(--surface);
     box-shadow: var(--shadow);
-    animation: rise 500ms var(--ease-out) both;
+    animation: rise 280ms var(--ease-out) both;
   }
   .mark { display: block; margin-bottom: 18px; }
   h1 { margin: 0; font: 400 34px/1.15 var(--serif); letter-spacing: -0.01em; }
