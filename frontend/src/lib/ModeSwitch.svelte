@@ -2,6 +2,7 @@
   import type { ModelInfo } from './connections';
   import Icon from './Icon.svelte';
   import { i18n } from './i18n.svelte';
+  import { rankModels } from './modelSearch';
   import { modeLabel, type Mode, type SwitchEstimate } from './modes';
   import {
     initialSwitchState,
@@ -42,8 +43,31 @@
   const pending = $derived(sw.phase === 'awaiting-confirm' ? sw : null);
   const busy = $derived(isSwitchBusy(sw));
 
+  // Client-side only: ranking the already-loaded list never refetches or
+  // spends model usage.
+  let modelQuery = $state('');
+  const visibleModels = $derived(rankModels(models, modelQuery));
+
   function toggle(kind: Choice) {
+    if (kind === 'model' && open !== 'model') modelQuery = '';
     send({ type: 'TOGGLE', kind });
+  }
+
+  function focusInput(node: HTMLInputElement) {
+    node.focus();
+  }
+
+  function onSearchKeydown(event: KeyboardEvent) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const first = visibleModels[0];
+      if (first) void runEstimate('model', first.id);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (modelQuery) modelQuery = '';
+      else toggle('model');
+    }
   }
 
   async function runEstimate(kind: Choice, value: string) {
@@ -134,27 +158,43 @@
       <Icon name="down" size={14} />
     </button>
     {#if open === 'model'}
-      <div class="menu" role="listbox" aria-label={i18n.t('model')} data-testid="model-menu">
-        {#each models as model (model.id)}
-          <div data-testid="model-option">
-            <button
-              type="button"
-              role="option"
-              aria-selected={model.id === modelId}
-              class:active={model.id === modelId}
-              data-testid={`model-option-${model.id}`}
-              onclick={() => void runEstimate('model', model.id)}
-            >
-              <span>{model.id}</span>
-              {#if model.limitedSupport}
-                <small class="limited" data-testid="limited-support-option">{i18n.t('limitedSupport')}</small>
-              {/if}
-              {#if model.capabilities.contextWindow !== null}
-                <small class="num">{i18n.formatNumber(model.capabilities.contextWindow)}</small>
-              {/if}
-            </button>
-          </div>
-        {/each}
+      <div class="menu model-menu" data-testid="model-menu">
+        <div class="model-search">
+          <input
+            data-testid="model-search"
+            type="search"
+            bind:value={modelQuery}
+            placeholder={i18n.t('searchModels')}
+            aria-label={i18n.t('searchModels')}
+            use:focusInput
+            onkeydown={onSearchKeydown}
+          />
+        </div>
+        <div class="model-options" role="listbox" aria-label={i18n.t('model')}>
+          {#each visibleModels as model (model.id)}
+            <div data-testid="model-option">
+              <button
+                type="button"
+                role="option"
+                aria-selected={model.id === modelId}
+                class:active={model.id === modelId}
+                data-testid={`model-option-${model.id}`}
+                onclick={() => void runEstimate('model', model.id)}
+              >
+                <span>{model.id}</span>
+                {#if model.limitedSupport}
+                  <small class="limited" data-testid="limited-support-option">{i18n.t('limitedSupport')}</small>
+                {/if}
+                {#if model.capabilities.contextWindow !== null}
+                  <small class="num">{i18n.formatNumber(model.capabilities.contextWindow)}</small>
+                {/if}
+              </button>
+            </div>
+          {/each}
+          {#if visibleModels.length === 0}
+            <p class="model-empty" data-testid="model-search-empty">{i18n.t('noModelsMatch')}</p>
+          {/if}
+        </div>
       </div>
     {/if}
   </div>
@@ -210,6 +250,16 @@
   .menu button:disabled { color: var(--faint); cursor: not-allowed; }
   .menu small { color: var(--faint); font-size: 12px; }
   .chip .limited, .menu .limited { color: var(--gold); font-size: 11px; }
+  .menu.model-menu { display: flex; flex-direction: column; overflow: hidden; min-width: 280px; }
+  .model-search { flex: none; padding-bottom: 4px; }
+  .model-search input {
+    width: 100%; height: 32px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid var(--line-strong); background: var(--raise); color: var(--text);
+    font-size: 13.5px; outline: none;
+  }
+  .model-search input:focus { border-color: var(--accent); }
+  .model-options { display: flex; flex-direction: column; overflow-y: auto; min-height: 0; }
+  .model-empty { margin: 0; padding: 10px 8px; color: var(--faint); font-size: 13px; }
   .popover {
     position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 21;
     width: max-content; max-width: 340px;
