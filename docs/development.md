@@ -1,6 +1,6 @@
 # Development gaps
 
-Current state of Sasmita against [TAD v0.3](../SASMITA_TAD_v0.3.0.md), as of `v0.1.0-alpha.1`. TAD owns the requirements; this file owns the **gap**: current state and the observable "done when" bound for closing it. Shipped behaviour lives in [FEATURE.md](../FEATURE.md). Windows, Linux, auto-update, and crash reporting are tracked in issue #14 and intentionally absent here.
+Current state of Sasmita against [TAD v0.3](../SASMITA_TAD_v0.3.0.md) — a historical baseline; the current architecture map is [Architecture](architecture.md). TAD owns the requirements; this file owns the **gap**: current state and the observable "done when" bound for closing it. Shipped behaviour lives in [FEATURE.md](../FEATURE.md). Windows, Linux, auto-update, and crash reporting are tracked in issue #14 and intentionally absent here.
 
 ## Trigger → section
 

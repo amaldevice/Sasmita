@@ -40,7 +40,7 @@ Source: the brand identity board and prototype variant D on branch `prototype/br
 - No floating panels: the sidebar sits flush left, the thread fills the rest, the canvas joins as a third column.
 - Sidebar 272px; collapses to a 64px rail with the button in its header or ⌘\. Icons sit in a fixed 48px column so only labels fade. In the rail the mark is the expand button. Baca uses the rail automatically.
 - Reading column 720px (Chat) and 1040px (Baca); the composer docks to the same width.
-- Header: title and Mode on the left; Chat/Baca switch, answer format (three icon buttons), provider, theme, language, and one ⋯ menu (rename, move, open folder) on the right.
+- Header: title and Mode on the left; Chat/Baca switch, answer format (three icon buttons), provider, theme, language, and one ⋯ menu (rename, move, open folder, export, delete) on the right.
 - Canvas: opening an artifact beside the chat tucks the sidebar into the rail and restores it on close. Full screen covers everything right of the rail; Esc steps back.
 - Answer formats: **1 column** (Chat default), **2 below** (Baca default), **side by side**.
 
@@ -52,6 +52,7 @@ Source: the brand identity board and prototype variant D on branch `prototype/br
 - **Visual skeleton:** star plus "Menyiapkan visual…", then shimmer blocks shaped like the coming visual.
 - **Empty state:** mark plus serif heading, one sentence, four suggestion cards in a 2×2 grid, each with an icon from its visual hint.
 - **Approval:** inline card with a gold border and gold wash that breathes until handled; shield icon, action, tool, resource and impact in plain language; buttons "Izinkan sekali" (ink), "Selalu izinkan di proyek ini" (outlined), "Tolak" (ghost). Sidebar badge: gold when a run waits, green when work finished elsewhere.
+- **Recent row:** the conversation row opens the chat; a ⋯ button at its end opens an in-flow menu under the row (rename in place, move dialog, export, delete in danger colour). The open conversation's header ⋯ menu carries the same actions.
 - **Settings:** serif title, rows with a label and one control: segmented choices, a switch, or a button that names its action ("Ringkas sekarang", "Kelola").
 
 ## Motion

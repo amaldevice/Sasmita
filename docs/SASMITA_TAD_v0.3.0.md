@@ -17,6 +17,15 @@
 | Integration protocol | App-owned model adapters (Anthropic-compatible, OpenAI-compatible) + MCP |
 | Companion documents | `GLOSSARY.md`, `PRODUCT.md`, `DESIGN.md`, `docs/adr/0001`–`0005`, `docs/spike-plan.md`, `research/` |
 
+> **Historical baseline (archived).** This TAD is the locked design baseline
+> of 26 Nov 2026 (v0.3.0), kept for provenance and for the section references
+> other documents make into it (e.g. GLOSSARY → §15.3). It is not a
+> description of the current system: later ADRs amend it incrementally, and
+> shipped behaviour has moved past it in several areas (ACP providers, custom
+> skills, project knowledge). For the current architecture read
+> [`docs/architecture.md`](architecture.md) with the
+> [ADRs](adr/); for what ships today read [FEATURE.md](../FEATURE.md).
+
 ### Product identity
 
 - **Product:** Sasmita

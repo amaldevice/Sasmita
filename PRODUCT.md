@@ -16,7 +16,7 @@ Svelte 5 + TypeScript + Vite untuk frontend; Go untuk core (TAD). Prototype UI m
 
 - **Utama:** pengguna non-IT dan knowledge worker yang bertanya, merangkum dan menganalisis file (Excel/CSV/PDF), menulis dokumen, dan ingin memahami konsep sulit tanpa paham MCP, shell, atau API provider.
 - **Analis:** mengolah data, menghitung, membuat grafik dan laporan.
-- **Power user / developer:** mengatur provider (OpenAI-compatible, Anthropic-compatible, lokal), MCP server, Mode, izin, dan diagnostik cache.
+- **Power user / developer:** mengatur provider (OpenAI-compatible, Anthropic-compatible, lokal, agen ACP berbasis langganan seperti Codex/Claude Code/Antigravity), MCP server, Mode, izin, dan diagnostik cache.
 - **Pengguna sadar privasi:** memilih inferensi lokal dan ingin tahu kapan data keluar dari device.
 
 ## Product Purpose
@@ -25,7 +25,7 @@ Workspace AI desktop yang mengubah niat pengguna menjadi hasil kerja lewat perca
 
 ## Positioning
 
-- Local-first dan provider-agnostic: riwayat, artifact, dan pengaturan ada di komputer pengguna; pengguna memilih provider sendiri.
+- Local-first dan provider-agnostic: riwayat, artifact, dan pengaturan ada di komputer pengguna; pengguna memilih provider sendiri — termasuk agen coding berbasis langganan pengguna sendiri via ACP, yang login dan kredensialnya tetap milik agen itu sendiri, bukan Sasmita.
 - Jawaban penjelasan konsep atau proses bersifat visual-first: artifact interaktif atau UI block inline, lalu teks paragraf di bawahnya.
 - Jujur soal egress data dan biaya: operasi remote ditandai, peringatan reset cache saat ganti model atau Mode, usage bisa dilihat.
 
