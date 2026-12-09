@@ -156,4 +156,11 @@ type ACPAgentCatalogEntry struct {
 	Transport   string `json:"transport"` // "acp-stdio" or "cli"
 	Installed   bool   `json:"installed"`
 	Path        string `json:"path,omitempty"`
+	// InstallCommand/SignInCommand are fixed official commands the guided
+	// terminal wizard may run for this agent; empty means no guided action
+	// (DocsURL is the fallback). Sign-in always happens inside the agent's
+	// own binary and browser flow — Sasmita never handles credentials.
+	InstallCommand string `json:"installCommand,omitempty"`
+	SignInCommand  string `json:"signInCommand,omitempty"`
+	DocsURL        string `json:"docsURL,omitempty"`
 }

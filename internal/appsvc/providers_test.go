@@ -408,6 +408,34 @@ func TestTestConnectionACPCodes(t *testing.T) {
 	}
 }
 
+// The guided terminal wizard may only run fixed catalog commands: known
+// agents resolve their official install/sign-in commands, anything else
+// (unknown agent, unknown action, agent without that step) is rejected.
+func TestACPAgentTerminalCommandResolution(t *testing.T) {
+	svc, _, _ := newProviderService(t)
+
+	cmd, err := svc.ACPAgentTerminalCommand("codex-acp", "install")
+	if err != nil || !strings.Contains(cmd, "@agentclientprotocol/codex-acp") {
+		t.Fatalf("codex-acp install = %q, %v", cmd, err)
+	}
+	cmd, err = svc.ACPAgentTerminalCommand("Codex-ACP", "signin")
+	if err != nil || cmd != "codex login" {
+		t.Fatalf("codex-acp signin = %q, %v", cmd, err)
+	}
+	if _, err := svc.ACPAgentTerminalCommand("no-such-agent", "install"); err == nil {
+		t.Fatal("unknown agent should fail")
+	}
+	if _, err := svc.ACPAgentTerminalCommand("claude", "dance"); err == nil {
+		t.Fatal("unknown action should fail")
+	}
+	if _, err := svc.ACPAgentTerminalCommand("kimi", "signin"); err == nil {
+		t.Fatal("agent without a signin command should fail")
+	}
+	if _, err := svc.ACPAgentTerminalCommand("claude; rm -rf ~", "install"); err == nil {
+		t.Fatal("free-form input should never resolve to a command")
+	}
+}
+
 func TestProviderServiceValidatesInputAndDeletesSecret(t *testing.T) {
 	ctx := context.Background()
 	svc, _, secretStore := newProviderService(t)

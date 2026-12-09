@@ -15,6 +15,9 @@ export interface ACPAgentCatalogDTO {
   transport: string;
   installed: boolean;
   path?: string;
+  installCommand?: string;
+  signInCommand?: string;
+  docsURL?: string;
 }
 
 export interface AddMCPServerRequestDTO {
@@ -785,6 +788,7 @@ export const shellService = {
   /** Diagnostics usage report. Hit-rate warnings live only in this command. */
   getUsageReport: bind<[], UsageReportDTO>("shellService.GetUsageReport", () => []),
   importProjectDocument: bind<[string, string], ProjectDocumentDTO>("shellService.ImportProjectDocument", (projectID: string, srcPath: string) => [projectID, srcPath]),
+  launchACPTerminal: bind<[string, string], void>("shellService.LaunchACPTerminal", (agentName: string, action: string) => [agentName, action]),
   listACPAgentCatalog: bind<[], ACPAgentCatalogDTO[]>("shellService.ListACPAgentCatalog", () => []),
   listAllGenerationTasks: bind<[], GenerationTaskDTO[]>("shellService.ListAllGenerationTasks", () => []),
   /** ListArtifacts returns persisted Tier 2 artifacts for chat cards and the library. */

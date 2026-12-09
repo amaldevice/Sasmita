@@ -259,23 +259,42 @@ func (s *ProviderService) ListModels(ctx context.Context, profileID string) ([]m
 // Claude Code, Antigravity, …) authenticate inside their own binary under
 // the user's login — Sasmita never performs or stores that sign-in.
 var acpCatalog = []domain.ACPAgentCatalogEntry{
-	{Name: "codex-acp", DisplayName: "Codex (ChatGPT subscription)", Binary: "codex-acp", Transport: "acp-stdio"},
-	{Name: "claude", DisplayName: "Claude Code", Binary: "claude", Transport: "cli"},
-	{Name: "agy-acp", DisplayName: "Antigravity (subscription)", Binary: "agy", Transport: "acp-stdio"},
-	{Name: "gemini", DisplayName: "Gemini CLI (API key)", Binary: "gemini", Transport: "acp-stdio"},
-	{Name: "commandcode-acp", DisplayName: "Command Code", Binary: "cmd", Transport: "acp-stdio"},
-	{Name: "codex", DisplayName: "Codex CLI", Binary: "codex", Transport: "cli"},
-	{Name: "agy", DisplayName: "Antigravity CLI", Binary: "agy", Transport: "cli"},
-	{Name: "commandcode", DisplayName: "Command Code CLI", Binary: "cmd", Transport: "cli"},
-	{Name: "opencode-acp", DisplayName: "OpenCode (ACP)", Binary: "opencode", Transport: "acp-stdio"},
-	{Name: "cursor", DisplayName: "Cursor", Binary: "cursor-agent", Transport: "acp-stdio"},
-	{Name: "cline", DisplayName: "Cline", Binary: "cline", Transport: "acp-stdio"},
-	{Name: "qwen", DisplayName: "Qwen Code", Binary: "qwen", Transport: "acp-stdio"},
-	{Name: "goose", DisplayName: "Goose", Binary: "goose", Transport: "acp-stdio"},
+	{Name: "codex-acp", DisplayName: "Codex (ChatGPT subscription)", Binary: "codex-acp", Transport: "acp-stdio",
+		InstallCommand: "npm install -g @agentclientprotocol/codex-acp", SignInCommand: "codex login",
+		DocsURL: "https://zed.dev/docs/ai/external-agents"},
+	{Name: "claude", DisplayName: "Claude Code", Binary: "claude", Transport: "cli",
+		InstallCommand: "curl -fsSL https://claude.ai/install.sh | bash", SignInCommand: "claude",
+		DocsURL: "https://code.claude.com/docs/en/setup"},
+	{Name: "agy-acp", DisplayName: "Antigravity (subscription)", Binary: "agy", Transport: "acp-stdio",
+		InstallCommand: "curl -fsSL antigravity.google/cli/install.sh | bash", SignInCommand: "agy",
+		DocsURL: "https://antigravity.google/docs/cli/install"},
+	{Name: "gemini", DisplayName: "Gemini CLI (API key)", Binary: "gemini", Transport: "acp-stdio",
+		InstallCommand: "npm install -g @google/gemini-cli", SignInCommand: "gemini",
+		DocsURL: "https://geminicli.com/docs/cli/acp-mode"},
+	{Name: "commandcode-acp", DisplayName: "Command Code", Binary: "cmd", Transport: "acp-stdio",
+		InstallCommand: "npm i -g command-code@latest", SignInCommand: "cmd login",
+		DocsURL: "https://commandcode.ai/docs/quickstart"},
+	{Name: "codex", DisplayName: "Codex CLI", Binary: "codex", Transport: "cli",
+		InstallCommand: "npm install -g @openai/codex", SignInCommand: "codex login"},
+	{Name: "agy", DisplayName: "Antigravity CLI", Binary: "agy", Transport: "cli",
+		InstallCommand: "curl -fsSL antigravity.google/cli/install.sh | bash", SignInCommand: "agy"},
+	{Name: "commandcode", DisplayName: "Command Code CLI", Binary: "cmd", Transport: "cli",
+		InstallCommand: "npm i -g command-code@latest", SignInCommand: "cmd login"},
+	{Name: "opencode-acp", DisplayName: "OpenCode (ACP)", Binary: "opencode", Transport: "acp-stdio",
+		InstallCommand: "curl -fsSL https://opencode.ai/install | sh", SignInCommand: "opencode auth login"},
+	{Name: "cursor", DisplayName: "Cursor", Binary: "cursor-agent", Transport: "acp-stdio",
+		SignInCommand: "cursor-agent login", DocsURL: "https://docs.cursor.com/en/cli/overview"},
+	{Name: "cline", DisplayName: "Cline", Binary: "cline", Transport: "acp-stdio",
+		DocsURL: "https://docs.cline.bot/cline-cli/overview"},
+	{Name: "qwen", DisplayName: "Qwen Code", Binary: "qwen", Transport: "acp-stdio",
+		InstallCommand: "npm install -g @qwen-code/qwen-code", SignInCommand: "qwen"},
+	{Name: "goose", DisplayName: "Goose", Binary: "goose", Transport: "acp-stdio",
+		DocsURL: "https://block.github.io/goose/docs/quickstart"},
 	{Name: "kimi", DisplayName: "Kimi", Binary: "kimi", Transport: "acp-stdio"},
 	{Name: "grok-acp", DisplayName: "Grok (ACP)", Binary: "grok", Transport: "acp-stdio"},
 	{Name: "dsh-acp", DisplayName: "DSH (ACP)", Binary: "dsh", Transport: "acp-stdio"},
-	{Name: "opencode", DisplayName: "OpenCode", Binary: "opencode", Transport: "cli"},
+	{Name: "opencode", DisplayName: "OpenCode", Binary: "opencode", Transport: "cli",
+		InstallCommand: "curl -fsSL https://opencode.ai/install | sh", SignInCommand: "opencode auth login"},
 	{Name: "grok", DisplayName: "Grok", Binary: "grok", Transport: "cli"},
 	{Name: "dsh", DisplayName: "DSH", Binary: "dsh", Transport: "cli"},
 	{Name: "omp", DisplayName: "Oh My Pi", Binary: "omp", Transport: "cli"},
@@ -294,6 +313,38 @@ func (s *ProviderService) ListACPAgentCatalog(ctx context.Context) ([]domain.ACP
 		out = append(out, entry)
 	}
 	return out, nil
+}
+
+// Terminal actions the guided connect wizard may launch for a catalog agent.
+const (
+	ACPTerminalInstall = "install"
+	ACPTerminalSignIn  = "signin"
+)
+
+// ACPAgentTerminalCommand resolves the fixed official command for a catalog
+// agent action. Only catalog constants are returned — the wizard never runs
+// free-form user input.
+func (s *ProviderService) ACPAgentTerminalCommand(agentName, action string) (string, error) {
+	key := strings.ToLower(strings.TrimSpace(agentName))
+	for _, entry := range acpCatalog {
+		if entry.Name != key {
+			continue
+		}
+		switch action {
+		case ACPTerminalInstall:
+			if entry.InstallCommand != "" {
+				return entry.InstallCommand, nil
+			}
+		case ACPTerminalSignIn:
+			if entry.SignInCommand != "" {
+				return entry.SignInCommand, nil
+			}
+		default:
+			return "", fmt.Errorf("%w: unknown terminal action %q", domain.ErrInvalidArgument, action)
+		}
+		return "", fmt.Errorf("%w: agent %q has no %s command", domain.ErrInvalidArgument, entry.Name, action)
+	}
+	return "", fmt.Errorf("%w: unknown ACP agent %q", domain.ErrInvalidArgument, agentName)
 }
 
 func acpBinaryInstalled(entry domain.ACPAgentCatalogEntry) (bool, string) {
