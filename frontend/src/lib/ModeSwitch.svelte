@@ -232,14 +232,18 @@
     display: inline-flex; align-items: center; gap: 6px; height: 32px; max-width: 260px;
     padding: 0 12px; border-radius: 999px; color: var(--mute); font-size: 13.5px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), transform 150ms var(--ease-out);
   }
   .chip:hover:not(:disabled), .chip[aria-expanded='true'] { background: var(--raise); color: var(--text); }
   .key { color: var(--faint); }
   .menu {
     position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 20; min-width: 220px; max-height: 320px; overflow: auto;
     padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface);
-    box-shadow: var(--shadow); transform-origin: bottom left; animation: pop 160ms var(--ease-out);
+    box-shadow: var(--shadow); transform-origin: bottom left;
+    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+  }
+  @starting-style {
+    .menu { opacity: 0; transform: scale(0.96) translateY(4px); }
   }
   .menu button {
     display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px;
@@ -265,7 +269,11 @@
     width: max-content; max-width: 340px;
     padding: 12px 14px; border: 1px solid color-mix(in oklab, var(--gold) 55%, var(--line)); border-radius: var(--r-card);
     background: linear-gradient(var(--gold-wash), var(--gold-wash)), var(--surface); color: var(--text);
-    box-shadow: var(--shadow); animation: pop 160ms var(--ease-out);
+    box-shadow: var(--shadow); transform-origin: bottom left;
+    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+  }
+  @starting-style {
+    .popover { opacity: 0; transform: scale(0.96) translateY(4px); }
   }
   .popover p { margin: 0 0 10px; font-size: 13.5px; }
   .popover-actions { display: flex; justify-content: flex-end; gap: 8px; }

@@ -6,6 +6,8 @@
   function field(host: HTMLDivElement) {
     const bloom = host.querySelector<HTMLElement>('.bloom')!;
     const spark = host.querySelector<HTMLElement>('.spark')!;
+    const dots = host.querySelector<HTMLElement>('.dots')!;
+    const shine = host.querySelector<HTMLElement>('.shine')!;
     const area = host.parentElement!;
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -18,8 +20,12 @@
     const paint = () => {
       bloom.style.transform = `translate3d(${b.x}px, ${b.y}px, 0)`;
       spark.style.transform = `translate3d(${s.x}px, ${s.y}px, 0)`;
-      host.style.setProperty('--mx', `${s.x}px`);
-      host.style.setProperty('--my', `${s.y}px`);
+      // Scope the pointer vars to the masked layers that consume them, so a
+      // rAF tick does not invalidate inherited custom properties field-wide.
+      for (const layer of [dots, shine]) {
+        layer.style.setProperty('--mx', `${s.x}px`);
+        layer.style.setProperty('--my', `${s.y}px`);
+      }
     };
     const tick = () => {
       b.x += (target.x - b.x) * 0.08;
@@ -68,7 +74,7 @@
   .field {
 
     position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
-    animation: fade-in 900ms var(--ease-out) both;
+    animation: fade-in 300ms var(--ease-out) both;
   }
   .dots {
     position: absolute; inset: 0;

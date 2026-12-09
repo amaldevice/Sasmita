@@ -169,7 +169,7 @@
     margin-bottom: 18px;
     border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface);
     overflow: hidden;
-    animation: rise 360ms var(--ease-out) both;
+    animation: rise 280ms var(--ease-out) both;
   }
   .spot-bar {
     display: flex; align-items: center; gap: 8px;

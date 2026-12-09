@@ -253,6 +253,7 @@
   .drawer-backdrop {
     position: fixed; inset: 0; z-index: 40;
     background: rgb(0 0 0 / 0.45);
+    transition: opacity 240ms var(--ease-out);
   }
   .drawer {
     position: fixed; top: 0; right: 0; bottom: 0; z-index: 41;
@@ -260,6 +261,11 @@
     background: var(--surface); border-left: 1px solid var(--line);
     display: flex; flex-direction: column;
     box-shadow: var(--shadow);
+    transition: transform 320ms var(--ease-drawer);
+  }
+  @starting-style {
+    .drawer-backdrop { opacity: 0; }
+    .drawer { transform: translateX(100%); }
   }
   .drawer-head { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
   .drawer-head h2 { margin: 0; font-size: 16px; }

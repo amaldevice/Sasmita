@@ -318,7 +318,7 @@
     background: var(--side-ground);
     color: var(--side-ink);
     overflow: hidden;
-    transition: width 300ms var(--ease-out);
+    transition: width 280ms var(--ease-drawer);
   }
   .sidebar.collapsed { width: 64px; }
   .sidebar[data-instant='true'] { transition: none; }
@@ -333,7 +333,7 @@
   .collapse {
     width: 34px; height: 34px; flex: none; display: grid; place-items: center;
     border-radius: var(--r-control); color: var(--side-mute);
-    transition: opacity 160ms var(--ease-out), background-color 120ms var(--ease-out);
+    transition: opacity 160ms var(--ease-out), background-color 120ms var(--ease-out), transform 150ms var(--ease-out);
   }
   .collapse:hover:not(:disabled) { background: var(--side-hover); color: var(--side-ink); }
   /* In the rail the whole mark cell is the expand button. */
@@ -347,7 +347,7 @@
     width: 100%; height: 38px; display: flex; align-items: center; gap: 4px;
     padding: 0 10px 0 0; border-radius: var(--r-control);
     color: var(--side-ink); font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden;
-    transition: background-color 120ms var(--ease-out);
+    transition: background-color 120ms var(--ease-out), transform 150ms var(--ease-out);
   }
   .row:hover:not(:disabled) { background: var(--side-hover); }
   .row.active { background: var(--side-on); }
@@ -403,12 +403,19 @@
   }
   .recent-menu button:hover { background: var(--side-hover); }
   .recent-menu button.danger { color: var(--danger); }
-  .move-backdrop { position: fixed; inset: 0; z-index: 59; border: 0; padding: 0; background: rgb(0 0 0 / 45%); }
+  .move-backdrop { position: fixed; inset: 0; z-index: 59; border: 0; padding: 0; background: rgb(0 0 0 / 45%); transition: opacity 200ms var(--ease-out); }
+  .move-backdrop:active:not(:disabled) { transform: none; }
   .move-dialog {
     position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 60;
     width: min(340px, 90vw); display: grid; gap: 12px; padding: 20px;
     background: var(--surface); border: 1px solid var(--side-line);
     border-radius: var(--r-control); box-shadow: var(--shadow); color: var(--side-ink);
+    transition: opacity 200ms var(--ease-out);
+  }
+  /* Centered dialog: fade only — a transform here would drop the
+     translate(-50%, -50%) centering during the entrance. */
+  @starting-style {
+    .move-dialog { opacity: 0; }
   }
   .move-dialog h2 { font-size: 16px; }
   .move-dialog select {
