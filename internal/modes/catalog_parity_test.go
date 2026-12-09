@@ -4,10 +4,24 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/amaldevice/sasmita/internal/modes"
 )
+
+// #211: static guidance steers artifacts to self-contained crisp visuals and
+// away from unbundled runtime stubs, without dropping the #30 keywords.
+func TestVisualFirstGuidesCrispSelfContainedArtifacts(t *testing.T) {
+	for _, want := range []string{
+		"render_ui", "create_artifact", "FIRST", "after the tool result", "Simple answers stay text",
+		"resize()", "devicePixelRatio", "inline SVG", "bundled = false",
+	} {
+		if !strings.Contains(modes.VisualFirstInstructions, want) {
+			t.Fatalf("VisualFirstInstructions missing %q: %s", want, modes.VisualFirstInstructions)
+		}
+	}
+}
 
 // The frontend mirror is a deliberate seam-2 fake: Playwright has no Go process.
 // This test is the single source of truth check — both sides read the shared

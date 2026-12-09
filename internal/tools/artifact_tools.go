@@ -30,7 +30,7 @@ type createArtifactTool struct{ editor ArtifactEditor }
 func (createArtifactTool) Spec() Spec {
 	return Spec{
 		Name: "create_artifact",
-		Description: "Store a single-file HTML or JSX artifact as an immutable version and return its artifact:// reference.",
+		Description: "Store a single-file HTML or JSX artifact as an immutable version and return its artifact:// reference. Build self-contained interactive HTML: use inline SVG or HiDPI Canvas scaled by devicePixelRatio, add interactive DOM controls, inherit the injected host theme CSS variables, and report size via the bridge resize() helper. Do not import unbundled Artifact runtime stubs (bundled = false): react, react-dom/client, d3, chart.js, lucide, tailwindcss and three throw if used.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"source":{"type":"string"},"sourceKind":{"type":"string","enum":["html","jsx"]},"manifest":{"type":"object"},"projectId":{"type":"string"}},"required":["source"]}`),
 		Risk: RiskWrite,
 	}

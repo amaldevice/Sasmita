@@ -121,6 +121,19 @@ func (h *Handler) selectVersion(a Artifact, raw string) (Version, error) {
 	return Version{}, fmt.Errorf("artifact %s has no version %d", a.ID, n)
 }
 
+// hostThemeCSS is the compact (~1 KB) host theme injected into every served
+// document (#211). It mirrors the palette/font tokens in frontend/src/app.css
+// for both themes; the iframe is at an opaque origin, so light/dark follows
+// the OS via prefers-color-scheme + color-scheme — no host JS, no external
+// file. It rides the existing CSP style-src 'unsafe-inline' allowance and is
+// injected before the document's own styles, so artifact CSS still wins.
+const hostThemeCSS = `<style>
+:root{color-scheme:light dark;--ground:#f8f3ec;--bg:#f8f3ec;--surface:#fffdfa;--raise:#eee6ea;--line:#e5dcdc;--line-strong:#d6cad0;--text:#1c1426;--mute:#665c72;--faint:#736980;--accent:#6a3fd9;--violet:#7c4dea;--gold:#d9963a;--attn:#8f5a0e;--ok:#1f7a4b;--danger:#b42318;--serif:Georgia,serif;--sans:-apple-system,system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--ground:#0e0a14;--bg:#0e0a14;--surface:#1a1524;--raise:#251e31;--line:#2c243a;--line-strong:#3b3149;--text:#f4ece1;--mute:#a99eb6;--faint:#8e849c;--accent:#b39bff;--violet:#8b5cf6;--gold:#f6c177;--attn:#f6c177;--ok:#7bd8a4;--danger:#ff8f8f}}
+body{background:var(--ground);color:var(--text);font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+</style>`
+
 func (h *Handler) serveDocument(w http.ResponseWriter, a Artifact, v Version) {
 	importMap, err := ImportMapJSON()
 	if err != nil {
@@ -128,6 +141,7 @@ func (h *Handler) serveDocument(w http.ResponseWriter, a Artifact, v Version) {
 		return
 	}
 	head := `<meta charset="utf-8">
+` + hostThemeCSS + `
 <script type="importmap">` + importMap + `</script>`
 
 	// A froze_view artifact is never auto-run: the host marks it and shows a

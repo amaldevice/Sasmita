@@ -141,7 +141,7 @@
     </div>
   {:else if isLive}
     <div class="spot-body" data-testid="inline-artifact-body">
-      <ArtifactFrame {artifact} {onRecover} {onSuggestPrompt} />
+      <ArtifactFrame {artifact} dynamicHeight {onRecover} {onSuggestPrompt} />
     </div>
   {:else}
     <div class="spot-placeholder" data-testid="inline-artifact-parked">
@@ -198,7 +198,8 @@
   }
   .spot-open:hover { border-color: var(--accent); background: var(--raise); }
   .spot-body { padding: 10px 12px 12px; }
-  .spot-body :global(.artifact) { height: 320px; min-height: 240px; }
+  /* Height comes from the frame's bounded resize() sizing (#211), not a
+     fixed inline height; the frame keeps its own 240px readable minimum. */
   .spot-placeholder {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 12px 14px; color: var(--mute); font-size: 13px;
