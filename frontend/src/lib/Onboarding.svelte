@@ -1,7 +1,14 @@
 <script lang="ts">
   import Mark from './Mark.svelte';
   import { onMount } from 'svelte';
-  import { createConnectionIPC, type ConnectionIPC, type ConnectionResult, type ProviderKind } from './connections';
+  import {
+    connectionResultMessage,
+    createConnectionIPC,
+    type ACPAgent,
+    type ConnectionIPC,
+    type ConnectionResult,
+    type ProviderKind,
+  } from './connections';
   import { i18n } from './i18n.svelte';
   import {
     createOnboardingIPC,
@@ -19,6 +26,10 @@
   const copy = $derived(onboardingCopy[i18n.locale]);
   let step = $state<'welcome' | 'api'>('welcome');
   let endpoints = $state<LocalEndpoint[]>([]);
+  let agents = $state<ACPAgent[]>([]);
+  let agentResult = $state<ConnectionResult | null>(null);
+  let agentBinary = $state('');
+  let agentBusy = $state(false);
   let kind = $state<ProviderKind>('openai-compatible');
   let name = $state('');
   let baseUrl = $state('');
@@ -29,7 +40,38 @@
 
   onMount(() => {
     void onboarding.detectLocalEndpoints().then((found) => { endpoints = found; });
+    void connections
+      .listACPAgentCatalog()
+      .then((catalog) => { agents = catalog.filter((entry) => entry.installed); })
+      .catch(() => { agents = []; });
   });
+
+  // Sasmita never signs the user in: the agent keeps its own login, created
+  // once in a terminal. Connecting only saves the profile and runs Doctor.
+  async function connectAgent(entry: ACPAgent) {
+    if (agentBusy) return;
+    agentBusy = true;
+    agentResult = null;
+    agentBinary = entry.binary;
+    try {
+      const profile = await connections.addProfile({
+        kind: 'acp',
+        displayName: entry.displayName,
+        baseUrl: '',
+        apiKey: '',
+        auth: '',
+        headers: {},
+        acpAdapter: entry.name,
+        acpCommand: '',
+        acpModel: '',
+      });
+      agentResult = await connections.testConnection(profile.id);
+    } catch (cause) {
+      agentResult = { ok: false, message: cause instanceof Error ? cause.message : String(cause) };
+    } finally {
+      agentBusy = false;
+    }
+  }
 
   function localHost(raw: string): boolean {
     try {
@@ -89,6 +131,29 @@
       <span class="mark"><Mark size={40} /></span>
       <h1 data-testid="welcome-title">{copy.welcomeTitle}</h1>
       <p class="lead" data-testid="welcome-body">{copy.welcomeBody}</p>
+
+      {#if agents.length > 0}
+        <h2>{copy.agentsDetected}</h2>
+        <div class="endpoints">
+          {#each agents as agent (agent.name)}
+            <button type="button" class="endpoint" data-testid="detected-acp-agent" disabled={agentBusy} onclick={() => void connectAgent(agent)}>
+              <span class="endpoint-name">{agent.displayName}</span>
+              <span class="num endpoint-url">{agent.path ?? agent.binary} · {agent.transport}</span>
+              <span class="endpoint-note">{copy.agentsNote}</span>
+            </button>
+          {/each}
+        </div>
+        {#if agentResult}
+          <p class:ok={agentResult.ok} class:bad={!agentResult.ok} data-testid="agent-result">
+            {connectionResultMessage(agentResult, (key) => i18n.t(key), agentBinary)}
+          </p>
+          {#if agentResult.ok}
+            <div class="actions">
+              <button type="button" class="primary" data-testid="agent-continue" onclick={onDone}>{copy.continueLabel}</button>
+            </div>
+          {/if}
+        {/if}
+      {/if}
 
       {#if endpoints.length > 0}
         <h2>{copy.detected}</h2>

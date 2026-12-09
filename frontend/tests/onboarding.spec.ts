@@ -96,6 +96,25 @@ test('a profile added during onboarding fills the chat header without a restart'
   await expect(page.getByTestId('send-notice')).toHaveCount(0);
 });
 
+test('an installed ACP agent connects from welcome without Sasmita signing in', async ({ page }) => {
+  await page.goto('/?fake=1&onboarding=1&detect=none');
+
+  // The fake catalog marks codex-acp, claude and gemini installed.
+  const agents = page.getByTestId('detected-acp-agent');
+  await expect(agents).toHaveCount(3);
+  await expect(agents.first()).toContainText('Codex');
+  await expect(agents.first()).toContainText('tidak menyimpan kredensial');
+
+  await agents.first().click();
+  await expect(page.getByTestId('agent-result')).toContainText('Connected');
+  await page.getByTestId('agent-continue').click();
+  await expect(page.getByTestId('onboarding')).toHaveCount(0);
+
+  // The connected profile is offered in the chat header right away.
+  const provider = page.getByTestId('provider-select');
+  await expect(provider.locator('option', { hasText: 'Codex (ChatGPT subscription)' })).toBeEnabled();
+});
+
 test('empty state has a heading, one sentence and 2x2 cards wired to the run path', async ({ page }) => {
   await page.goto('/?fake=1');
 
