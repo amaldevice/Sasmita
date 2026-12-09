@@ -132,16 +132,16 @@
       <p>{i18n.t('frozeView')}</p>
       <div class="spot-actions">
         <button type="button" class="spot-action primary" data-testid="inline-artifact-retry" onclick={() => onRecover?.(artifact.id)}>
-          {i18n.t('retry')}
+          <Icon name="reload" size={15} />{i18n.t('retry')}
         </button>
         <button type="button" class="spot-action" data-testid="inline-artifact-window" onclick={() => onOpenWindow?.(artifact.uri)}>
-          {i18n.t('openWindow')}
+          <Icon name="external" size={15} />{i18n.t('openWindow')}
         </button>
       </div>
     </div>
   {:else if isLive}
     <div class="spot-body" data-testid="inline-artifact-body">
-      <ArtifactFrame {artifact} {onRecover} {onSuggestPrompt} />
+      <ArtifactFrame {artifact} dynamicHeight {onRecover} {onSuggestPrompt} />
     </div>
   {:else}
     <div class="spot-placeholder" data-testid="inline-artifact-parked">
@@ -169,7 +169,7 @@
     margin-bottom: 18px;
     border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface);
     overflow: hidden;
-    animation: rise 360ms var(--ease-out) both;
+    animation: rise 280ms var(--ease-out) both;
   }
   .spot-bar {
     display: flex; align-items: center; gap: 8px;
@@ -196,9 +196,12 @@
     height: 30px; padding: 0 11px; border: 1px solid var(--line-strong);
     border-radius: 999px; color: var(--text); font-size: 12.5px; white-space: nowrap;
   }
+  @media (hover: hover) and (pointer: fine) {
   .spot-open:hover { border-color: var(--accent); background: var(--raise); }
+  }
   .spot-body { padding: 10px 12px 12px; }
-  .spot-body :global(.artifact) { height: 320px; min-height: 240px; }
+  /* Height comes from the frame's bounded resize() sizing (#211), not a
+     fixed inline height; the frame keeps its own 240px readable minimum. */
   .spot-placeholder {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 12px 14px; color: var(--mute); font-size: 13px;
@@ -212,9 +215,12 @@
   .spot-frozen p { margin: 0; color: var(--danger); }
   .spot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .spot-action {
+    display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
     height: 30px; padding: 0 11px; border: 1px solid var(--line-strong);
     border-radius: 8px; color: var(--text); font-size: 12.5px;
   }
   .spot-action.primary { border-color: var(--accent); }
+  @media (hover: hover) and (pointer: fine) {
   .spot-action:hover { background: var(--raise); }
+  }
 </style>

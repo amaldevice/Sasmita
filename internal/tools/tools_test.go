@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -113,5 +115,27 @@ func TestBuiltinRegistrationIncludesRiskTimeoutAndCaps(t *testing.T) {
 		if !ok || spec.Risk == "" || spec.Timeout <= 0 || spec.MaxOutputBytes <= 0 || len(spec.InputSchema) == 0 {
 			t.Fatalf("spec %s = %+v", name, spec)
 		}
+	}
+}
+
+// #211: the create_artifact spec steers toward self-contained crisp visuals
+// and away from unbundled runtime stubs; text stays static per turn (ADR-0001).
+func TestCreateArtifactSpecGuidesCrispSelfContainedArtifacts(t *testing.T) {
+	desc := createArtifactTool{}.Spec().Description
+	for _, want := range []string{
+		"self-contained", "inline SVG", "devicePixelRatio", "resize()",
+		"bundled = false", "react", "d3", "chart.js", "three", "tailwind",
+	} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("create_artifact description missing %q: %s", want, desc)
+		}
+	}
+	// Drift alarm (ADR-0001): the description is pinned by hash, not compared
+	// against itself. Update this constant consciously when guidance text
+	// changes — that review is the point of the pin.
+	const wantHash = "2e75c60a24b7893a1a3c077e938aa14e962b459fe545bd5f6d2a488bbf770c38"
+	sum := sha256.Sum256([]byte(desc))
+	if got := hex.EncodeToString(sum[:]); got != wantHash {
+		t.Fatalf("create_artifact description drifted: sha256=%s, want %s (update consciously if guidance text changed)", got, wantHash)
 	}
 }

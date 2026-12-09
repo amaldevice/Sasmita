@@ -222,7 +222,9 @@
   h3 { margin: 18px 0 4px; color: var(--mute); font-size: 13px; font-weight: 600; }
   .head-actions { display: flex; gap: 6px; }
   button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; }
+  @media (hover: hover) and (pointer: fine) {
   button:hover:not(:disabled) { background: var(--raise); }
+  }
   button:disabled { opacity: .4; }
   .hint { margin: 2px 0 10px; color: var(--faint); font-size: 12px; }
   .master { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
@@ -243,8 +245,8 @@
   .switch { position: relative; display: inline-block; width: 36px; height: 20px; flex: 0 0 36px; }
   .switch.small { width: 30px; height: 18px; flex-basis: 30px; }
   .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
-  .switch span { position: absolute; inset: 0; border-radius: 999px; background: var(--line-strong); transition: background .18s; }
-  .switch span::after { content: ''; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--text); top: 3px; left: 3px; transition: transform .18s; }
+  .switch span { position: absolute; inset: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 180ms var(--ease-in-out); }
+  .switch span::after { content: ''; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--text); top: 3px; left: 3px; transition: transform 180ms var(--ease-in-out); }
   .switch.small span::after { width: 12px; height: 12px; }
   .switch input:checked + span { background: var(--violet); }
   .switch input:checked + span::after { transform: translateX(16px); }

@@ -199,6 +199,7 @@
   ondragleave={handleDragLeave}
   ondrop={handleDrop}
 >
+  <span class="rim" aria-hidden="true"><span class="rim-beam"></span></span>
   {#if attachments.length > 0}
     <div class="attachments" data-testid="attachment-list">
       {#each attachments as attachment (attachment.id)}
@@ -346,23 +347,31 @@
   }
   .composer:focus-within { border-color: var(--line-strong); }
 
-  /* Signature: while Sasmita works, a violet-to-gold edge of light travels the rim. */
-  .composer::before {
-    content: '';
+  /* Signature: while Sasmita works, a violet-to-gold edge of light travels
+     the rim. The gradient itself is static; a clipped layer rotates on the
+     compositor instead of repainting a conic angle every frame. */
+  .rim {
     position: absolute;
     inset: -1px;
     border-radius: inherit;
     padding: 1px;
-    background: conic-gradient(from var(--arc), transparent 0 62%, var(--violet) 80%, var(--gold) 92%, transparent 100%);
+    overflow: hidden;
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
     mask-composite: exclude;
     opacity: 0;
-    transition: opacity 300ms var(--ease-out);
+    transition: opacity 240ms var(--ease-out);
     pointer-events: none;
   }
-  .composer.working::before { opacity: 1; animation: sweep 2.4s linear infinite; }
+  .rim-beam {
+    position: absolute;
+    inset: -80%;
+    background: conic-gradient(transparent 0 62%, var(--violet) 80%, var(--gold) 92%, transparent 100%);
+  }
+  .composer.working .rim { opacity: 1; }
+  .composer.working .rim-beam { animation: rim-spin 2.4s linear infinite; }
+  @keyframes rim-spin { to { transform: rotate(360deg); } }
 
   textarea {
     display: block;
@@ -385,27 +394,31 @@
   .attach {
     width: 34px; height: 34px; flex: none; display: grid; place-items: center;
     border: 1px solid var(--line-strong); border-radius: 50%; color: var(--mute);
-    transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
+    transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 150ms var(--ease-out);
   }
   .attach :global(svg) { transition: transform 220ms var(--ease-out); }
+  @media (hover: hover) and (pointer: fine) {
   .attach:hover:not(:disabled) { background: var(--raise); color: var(--text); }
-  .attach:hover :global(svg) { transform: rotate(-12deg); }
-  .attach:active { transform: scale(0.94); }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .attach:hover :global(svg) { transform: rotate(-12deg); }
+  }
 
   .send {
     width: 36px; height: 36px; flex: none; display: grid; place-items: center;
     border-radius: 50%; background: var(--raise); color: var(--faint);
-    transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out), transform 120ms var(--ease-out);
+    transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out), transform 150ms var(--ease-out);
   }
   .send.ready { background: var(--ink-btn); color: var(--ink-btn-text); }
+  @media (hover: hover) and (pointer: fine) {
   .send.ready:hover:not(:disabled) { background: var(--ink-btn); }
-  .send.ready:active { transform: scale(0.94); }
+  }
 
   .attachments { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 12px 0; }
   .file {
     display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 6px;
     border-radius: 12px; background: var(--raise); border: 1px solid var(--line); font-size: 13.5px;
-    animation: pop 180ms var(--ease-out);
+    transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
   }
   .file-meta { font-size: 11.5px; color: var(--mute); white-space: nowrap; }
   .file-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--violet-wash); color: var(--accent); }
@@ -413,7 +426,9 @@
   .file-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-meta { color: var(--faint); font-size: 11px; white-space: nowrap; }
   .file-remove { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); }
+  @media (hover: hover) and (pointer: fine) {
   .file-remove:hover:not(:disabled) { background: var(--line); color: var(--text); }
+  }
   .egress { display: inline-flex; align-items: center; font-size: 12.5px; color: var(--mute); }
 
   .skills { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 12px 0; }
@@ -421,10 +436,17 @@
     display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 4px 4px 12px;
     border-radius: 999px; background: var(--violet-wash); border: 1px solid var(--line-strong);
     color: var(--accent); font-size: 13px; font-family: var(--mono);
-    animation: pop 180ms var(--ease-out);
+    transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+  }
+  /* Chips enter like other menus: a transition from the @starting-style
+     state, never a restarting keyframe. */
+  @starting-style {
+    .file, .skill-chip { opacity: 0; transform: scale(0.96) translateY(4px); }
   }
   .skill-remove { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; color: var(--accent); }
+  @media (hover: hover) and (pointer: fine) {
   .skill-remove:hover:not(:disabled) { background: rgb(179 155 255 / 0.2); color: var(--text); }
+  }
 
   .slash-popover {
     position: absolute;

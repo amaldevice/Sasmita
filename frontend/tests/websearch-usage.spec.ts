@@ -12,6 +12,11 @@ test('web search usage rows render in both locales', async ({ page }) => {
   await expect(rows.first()).toContainText('12');
   await expect(page.getByTestId('websearch-day-row')).toHaveCount(1);
 
+  // The locale switch lives behind the settings modal (#210); dismiss
+  // the diagnostics modal, switch, and reopen it.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('diagnostics')).toHaveCount(0);
   await page.getByRole('button', { name: 'English' }).click();
+  await page.getByTestId('open-diagnostics').click();
   await expect(page.getByTestId('diagnostics-websearch-providers')).toContainText('Calls');
 });

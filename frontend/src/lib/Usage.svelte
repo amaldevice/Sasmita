@@ -49,6 +49,11 @@
     background: var(--surface);
     box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
     pointer-events: none;
+    transform-origin: bottom right;
+    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+  }
+  @starting-style {
+    .popover { opacity: 0; transform: scale(0.97) translateY(4px); }
   }
   .label {
     margin-bottom: 8px;

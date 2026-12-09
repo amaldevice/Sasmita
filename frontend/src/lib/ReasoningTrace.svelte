@@ -28,7 +28,9 @@
     cursor: pointer; user-select: none;
     font-size: 12px; font-weight: 500;
   }
+  @media (hover: hover) and (pointer: fine) {
   .reasoning-summary:hover { color: var(--text); }
+  }
   .reasoning[data-live='true'] .reasoning-summary { color: var(--accent); }
   .reasoning-body {
     margin-top: 8px; max-width: 68ch;

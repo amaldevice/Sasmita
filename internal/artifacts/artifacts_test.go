@@ -239,6 +239,98 @@ func TestSeam1HandlerServesCompiledScriptAndRespectsFrozeView(t *testing.T) {
 	}
 }
 
+// #211: served documents carry a compact injected host theme while the
+// ADR-0004 sandbox/CSP/read-only boundaries stay exactly as they were.
+func TestHandlerInjectsHostThemeStyles(t *testing.T) {
+	svc, store := newService(t)
+	html := createHTML(t, svc, "<!doctype html><html><head><title>x</title></head><body><p>hi</p></body></html>")
+	jsx, err := svc.Create(context.Background(), artifacts.CreateInput{
+		SourceKind: artifacts.SourceJSX,
+		Source:     `export default () => <p>hello</p>;`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := artifacts.NewHandler(store)
+	for _, ref := range []string{html.Ref + "/", jsx.Ref + "/"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ref, nil))
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d: %s", ref, rec.Code, body)
+		}
+		for _, want := range []string{
+			"<style>", "color-scheme:", "@media (prefers-color-scheme:dark)",
+			"--surface:#fffdfa", "--surface:#1a1524", "--text:#1c1426", "--text:#f4ece1",
+			"--accent:#6a3fd9", "--accent:#b39bff", "--gold:", "--mono:", "-webkit-font-smoothing:antialiased",
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s: theme missing %q in %s", ref, want, body)
+			}
+		}
+		// Compact: the injected block stays around the ~1 KB budget.
+		start := strings.Index(body, "<style>")
+		end := strings.Index(body, "</style>")
+		if start < 0 || end < 0 || end-start > 1536 {
+			t.Fatalf("%s: theme block missing or oversized (%d..%d)", ref, start, end)
+		}
+		csp := rec.Header().Get("Content-Security-Policy")
+		for _, want := range []string{"sandbox allow-scripts", "connect-src 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Fatalf("%s: CSP %q missing %q", ref, csp, want)
+			}
+		}
+		if strings.Contains(body, "srcdoc") || strings.Contains(body, "http://") || strings.Contains(body, "https://") {
+			t.Fatalf("%s: theme must not pull external resources: %s", ref, body)
+		}
+	}
+}
+
+// #16: the host app theme arrives as ?theme= and selects exactly one palette;
+// the prefers-color-scheme block remains only as the no-param fallback.
+func TestHandlerThemeParamSelectsPalette(t *testing.T) {
+	svc, store := newService(t)
+	html := createHTML(t, svc, "<!doctype html><html><head></head><body><p>hi</p></body></html>")
+	h := artifacts.NewHandler(store)
+	cases := []struct {
+		query string
+		want  []string
+		not   []string
+	}{
+		{"?theme=dark", []string{"color-scheme:dark", "--surface:#1a1524", "--text:#f4ece1"}, []string{"--surface:#fffdfa", "prefers-color-scheme"}},
+		{"?theme=light", []string{"color-scheme:light", "--surface:#fffdfa", "--text:#1c1426"}, []string{"--surface:#1a1524", "prefers-color-scheme"}},
+		{"", []string{"color-scheme:light dark", "--surface:#fffdfa", "--surface:#1a1524", "@media (prefers-color-scheme:dark)"}, nil},
+		{"?theme=bogus", []string{"color-scheme:light dark", "@media (prefers-color-scheme:dark)"}, nil},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, html.Ref+"/"+tc.query, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s%s: status = %d", html.Ref, tc.query, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range tc.want {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s%s: missing %q in body", html.Ref, tc.query, want)
+			}
+		}
+		for _, unwanted := range tc.not {
+			if strings.Contains(body, unwanted) {
+				t.Fatalf("%s%s: unexpected %q in body", html.Ref, tc.query, unwanted)
+			}
+		}
+		// Budget holds for every shape (compact injected block).
+		start := strings.Index(body, "<style>")
+		end := strings.Index(body, "</style>")
+		if start < 0 || end < 0 || end-start > 1536 {
+			t.Fatalf("%s%s: theme block missing or oversized", html.Ref, tc.query)
+		}
+		if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'none'") {
+			t.Fatalf("%s%s: CSP weakened: %q", html.Ref, tc.query, csp)
+		}
+	}
+}
+
 func TestSeam1MainFrameNavigationRejected(t *testing.T) {
 	if err := artifacts.RejectMainFrameNavigation("artifact://abc/"); !errors.Is(err, artifacts.ErrMainFrameNavigation) {
 		t.Fatalf("artifact:// navigation err = %v", err)

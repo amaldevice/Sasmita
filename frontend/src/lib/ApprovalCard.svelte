@@ -38,32 +38,49 @@
         data-testid="approve-conversation"
         onclick={() => onresolve('allow_conversation')}
       >
-        {i18n.t('allowConversation')}
+        <Icon name="check" size={15} />{i18n.t('allowConversation')}
       </button>
     {/if}
     <button class="primary" data-testid="approve-once" onclick={() => onresolve('allow_once')}>
-      {i18n.t('allowOnce')}
+      <Icon name="check" size={15} />{i18n.t('allowOnce')}
     </button>
     {#if (approval.toolId !== 'websearch' || approval.projectId) && !approval.toolId.startsWith('acp:')}
       <button class="secondary" data-testid="approve-always" onclick={() => onresolve('always')}>
-        {i18n.t('allowAlways')}
+        <Icon name="lock" size={15} />{i18n.t('allowAlways')}
       </button>
     {/if}
     <button class="ghost" data-testid="deny-approval" onclick={() => onresolve('deny')}>
-      {i18n.t('deny')}
+      <Icon name="close" size={15} />{i18n.t('deny')}
     </button>
   </div>
 </section>
 
 <style>
   .approval {
+    position: relative;
     max-width: 720px;
     margin: 0 0 22px;
     padding: 14px 16px;
     border: 1px solid color-mix(in oklab, var(--gold) 55%, var(--line));
     border-radius: var(--r-card);
     background: linear-gradient(var(--gold-wash), var(--gold-wash)), var(--surface);
-    animation: rise 360ms var(--ease-out) both, breathe 2.4s 400ms ease-in-out infinite;
+    animation: rise 280ms var(--ease-out) both;
+  }
+  /* Waiting pulse: a ring on a pseudo-element, compositor properties only
+     (no animated box-shadow repaint). */
+  .approval::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border: 1px solid var(--gold);
+    border-radius: inherit;
+    opacity: 0.5;
+    pointer-events: none;
+    animation: approval-ring 2.4s 400ms var(--ease-in-out) infinite;
+  }
+  @keyframes approval-ring {
+    0%, 100% { transform: scale(1); opacity: 0.5; }
+    50% { transform: scale(1.02); opacity: 0.12; }
   }
   .head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
   .signal { display: grid; color: var(--attn); }
@@ -71,14 +88,8 @@
   dt { color: var(--mute); }
   dd { margin: 0; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-  button { height: 36px; padding: 0 14px; border-radius: var(--r-control); color: var(--text); font-size: 14px; font-weight: 500; transition: transform 120ms var(--ease-out); }
-  button:active { transform: scale(0.97); }
+  button { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: var(--r-control); color: var(--text); font-size: 14px; font-weight: 500; white-space: nowrap; transition: transform 150ms var(--ease-out); }
   button.primary { background: var(--ink-btn); color: var(--ink-btn-text); }
-  button.primary:hover:not(:disabled) { background: var(--ink-btn); }
   button.secondary { border-color: var(--line-strong); }
   button.ghost { color: var(--mute); }
-  @keyframes breathe {
-    0%, 100% { box-shadow: 0 0 0 0 var(--gold-wash); }
-    50% { box-shadow: 0 0 0 6px var(--gold-wash); }
-  }
 </style>

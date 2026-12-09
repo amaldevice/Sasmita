@@ -27,5 +27,7 @@
   }
   span { display: block; margin-top: 2px; color: var(--mute); }
   button { height: 34px; padding: 0 14px; flex: none; border-radius: var(--r-control); background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
+  @media (hover: hover) and (pointer: fine) {
   button:hover:not(:disabled) { background: var(--ink-btn); }
+  }
 </style>

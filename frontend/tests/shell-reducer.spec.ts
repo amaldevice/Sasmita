@@ -53,6 +53,18 @@ test('exactly one overlay is open and onboarding blocks settings panels', () => 
   expect(s.overlay).toEqual({ kind: 'none', panel: null });
 });
 
+test('NAVIGATE blanks the settings overlay for every panel', () => {
+  for (const panel of ['diagnostics', 'connections', 'websearch', 'mcp', 'modes', 'data'] as const) {
+    for (const view of ['chat', 'search', 'baca'] as const) {
+      let s = reduceShell(initialShellState(), { type: 'NAVIGATE', view: 'settings' });
+      s = reduceShell(s, { type: 'TOGGLE_SETTINGS', panel });
+      expect(s.overlay).toEqual({ kind: 'settings', panel });
+      s = reduceShell(s, { type: 'NAVIGATE', view });
+      expect(s.overlay).toEqual({ kind: 'none', panel: null });
+    }
+  }
+});
+
 test('panel status and artifact never contradict, and close is idempotent', () => {
   let s = reduceShell(initialShellState(), { type: 'OPEN_PANEL', artifact });
   expect(s.panel).toMatchObject({ status: 'side', artifact, collapsedBeforePanel: false });
@@ -197,10 +209,16 @@ test('only one settings panel is open and leaving Settings closes it', async ({ 
 
   await page.getByTestId('open-connections').click();
   await expect(page.getByTestId('connections-panel')).toBeVisible();
+  // Panels now live in the settings modal (#210): dismiss it before the
+  // next trigger, which sits behind the backdrop.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('connections-panel')).toHaveCount(0);
 
   await page.getByTestId('open-websearch').click();
   await expect(page.getByTestId('connections-panel')).toHaveCount(0);
   await expect(page.getByTestId('websearch-settings')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('websearch-settings')).toHaveCount(0);
 
   await page.getByTestId('nav-search').click();
   await page.getByTestId('nav-settings').click();

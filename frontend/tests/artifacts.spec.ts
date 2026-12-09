@@ -220,5 +220,15 @@ test('streaming code is visible before storage and cannot run yet', async ({ pag
   await expect.poll(async () => await iframe.getAttribute('src')).toContain('artifact://pending/');
   await expect(pending.getByTestId('artifact-code')).toHaveCount(0);
   // Storing re-rendered the frame and the override survived: the iframe is live.
-  expect(await iframe.getAttribute('src')).toBe('artifact://pending/');
+  expect(await iframe.getAttribute('src')).toBe('artifact://pending/?theme=dark');
+
+  // Reload (#17): a stored code-only artifact reloads its stored document —
+  // never back to the pending-code view — while clearing its persisted view
+  // state and reported size.
+  await page.evaluate(() => localStorage.setItem('artifact.state.pending', JSON.stringify({ x: 1 })));
+  await pending.getByTestId('artifact-reload').click();
+  await expect.poll(async () => await iframe.getAttribute('src')).toContain('artifact://pending/?theme=');
+  await expect(pending.getByTestId('artifact-code')).toHaveCount(0);
+  await expect(pending.getByTestId('artifact-pending')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('artifact.state.pending'))).toBeNull();
 });

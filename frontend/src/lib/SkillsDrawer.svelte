@@ -253,6 +253,7 @@
   .drawer-backdrop {
     position: fixed; inset: 0; z-index: 40;
     background: rgb(0 0 0 / 0.45);
+    transition: opacity 240ms var(--ease-out);
   }
   .drawer {
     position: fixed; top: 0; right: 0; bottom: 0; z-index: 41;
@@ -260,6 +261,11 @@
     background: var(--surface); border-left: 1px solid var(--line);
     display: flex; flex-direction: column;
     box-shadow: var(--shadow);
+    transition: transform 320ms var(--ease-drawer);
+  }
+  @starting-style {
+    .drawer-backdrop { opacity: 0; }
+    .drawer { transform: translateX(100%); }
   }
   .drawer-head { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
   .drawer-head h2 { margin: 0; font-size: 16px; }
@@ -286,7 +292,9 @@
   .skill-body { white-space: pre-wrap; font-size: 12.5px; background: var(--raise); border-radius: 8px; padding: 10px; margin: 0; max-height: 240px; overflow-y: auto; }
   .skill-actions { display: flex; gap: 8px; align-items: center; }
   .skill-actions button { color: var(--mute); font-size: 13px; }
+  @media (hover: hover) and (pointer: fine) {
   .skill-actions button:hover { color: var(--text); }
+  }
   .import-label { font-size: 13px; color: var(--faint); }
   textarea { width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); color: var(--text); font-family: var(--mono); font-size: 12.5px; padding: 10px; }
   .primary { background: var(--ink-btn); color: var(--ink-btn-text); border-radius: 10px; padding: 10px; font-weight: 600; }

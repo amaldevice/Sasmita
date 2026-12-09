@@ -54,13 +54,17 @@
     padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-strong);
     background: var(--surface); color: var(--text); font-size: 12.5px;
   }
+  @media (hover: hover) and (pointer: fine) {
   .toggle:hover { border-color: var(--accent); background: var(--raise); }
+  }
   .list { list-style: none; margin: 10px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); display: flex; flex-direction: column; gap: 3px; max-height: 420px; overflow: auto; }
   li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 9px; align-items: start; padding: 8px; border-radius: 9px; }
   li.highlight { background: rgba(179, 155, 255, .12); border: 1px solid rgba(179, 155, 255, .4); }
   .num { font: 11px var(--mono); color: var(--faint); }
   a { display: block; text-decoration: none; color: var(--text); }
+  @media (hover: hover) and (pointer: fine) {
   a:hover .title { color: var(--accent); }
+  }
   .title { display: block; font-size: 13px; font-weight: 500; }
   .domain { display: block; font-size: 11px; color: var(--faint); }
   .unavailable { display: inline-flex; border: 1px solid rgba(246,193,119,.45); border-radius: 10px; padding: 7px 11px; color: var(--gold); font-size: 13px; margin-top: 12px; }

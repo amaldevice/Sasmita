@@ -313,12 +313,29 @@
   let deleteTarget = $derived(shell.conversationEdit.kind === 'deleting' ? shell.conversationEdit.target : null);
   let deleteError = $derived(shell.conversationEdit.error);
   let showOnboarding = $derived(shell.overlay.kind === 'onboarding');
-  let showConnections = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'connections');
-  let showWebSearch = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'websearch');
-  let showMCP = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'mcp');
-  let showModes = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'modes');
-  let showData = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'data');
-  let showDiagnostics = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'diagnostics');
+  // One data-driven map drives the settings cascade (#12): panel id -> modal
+  // title i18n key. The named showX deriveds stay (template/testid seam).
+  const SETTINGS_TITLES: Record<string, 'diagnostics' | 'providerConnections' | 'webSearch' | 'mcpServers' | 'customModes' | 'dataSection'> = {
+    diagnostics: 'diagnostics',
+    connections: 'providerConnections',
+    websearch: 'webSearch',
+    mcp: 'mcpServers',
+    modes: 'customModes',
+    data: 'dataSection',
+  };
+  let settingsPanel = $derived(shell.overlay.kind === 'settings' ? shell.overlay.panel : null);
+  let showConnections = $derived(settingsPanel === 'connections');
+  let showWebSearch = $derived(settingsPanel === 'websearch');
+  let showMCP = $derived(settingsPanel === 'mcp');
+  let showModes = $derived(settingsPanel === 'modes');
+  let showData = $derived(settingsPanel === 'data');
+  let showDiagnostics = $derived(settingsPanel === 'diagnostics');
+  // The one shell overlay drives a single modal shell (#210); the active
+  // panel's own testids and close buttons stay untouched inside it.
+  let settingsPanelTitle = $derived(
+    settingsPanel && SETTINGS_TITLES[settingsPanel] ? i18n.t(SETTINGS_TITLES[settingsPanel]) : '',
+  );
+  let showSettingsModal = $derived(settingsPanel !== null && settingsPanel in SETTINGS_TITLES);
   let sendNotice = $derived(shell.notice);
   let sendRefusal = $derived(shell.refusal);
 
@@ -1023,6 +1040,32 @@
 
   function focusOnMount(node: HTMLElement) {
     node.focus();
+  }
+
+  // Tab trap for the settings modal (#18): cycle focus within the modal card
+  // instead of letting it reach the page behind. Background `inert` was
+  // rejected — the Settings list stays mounted/interactive under the modal
+  // in existing flows, and the trap alone keeps keyboard users inside.
+  function trapSettingsTab(event: KeyboardEvent) {
+    if (event.key !== 'Tab') return;
+    const shell = event.currentTarget as HTMLElement;
+    const focusable = [...shell.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )].filter((el) => el.getClientRects().length > 0 && el.tabIndex >= 0);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || !shell.contains(active))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (active === last || !shell.contains(active))) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   function shortcut(event: KeyboardEvent) {
@@ -1902,12 +1945,12 @@
               data-testid="view-chat"
               aria-pressed={readingView === 'chat'}
               onclick={() => setReadingView('chat')}
-            >{i18n.t('chatView')}</button>
+            ><Icon name="chat" size={15} />{i18n.t('chatView')}</button>
             <button
               data-testid="view-baca"
               aria-pressed={readingView === 'baca'}
               onclick={() => setReadingView('baca')}
-            >{i18n.t('bacaView')}</button>
+            ><Icon name="book" size={15} />{i18n.t('bacaView')}</button>
           </div>
           <div class="segmented icons format-bar" role="group" aria-label={i18n.t('readingFormat')}>
             <button data-testid="format-one" aria-pressed={format === 'one'} aria-label={i18n.t('formatOne')} title={i18n.t('formatOne')} onclick={() => dispatch({ type: 'SET_FORMAT', format: 'one' })}><Icon name="layoutOne" size={16} /></button>
@@ -2233,7 +2276,7 @@
             class="skills-button"
             data-testid="skills-manage"
             onclick={() => (skillsOpen = true)}
-          >{i18n.t('skillsManage')}</button>
+          ><Icon name="blocks" size={15} />{i18n.t('skillsManage')}</button>
         </div>
         <Composer
           bind:value={draft}
@@ -2542,14 +2585,14 @@
           </div>
         </div>
         <div class="setting-row">
-          <span>{i18n.t('language')}</span>
+          <span class="setting-label"><Icon name="language" size={17} /><span>{i18n.t('language')}</span></span>
           <div class="segmented">
             <button data-testid="lang-id" class={{ active: i18n.locale === 'id' }} aria-pressed={i18n.locale === 'id'} onclick={() => i18n.set('id')}>{i18n.t('indonesian')}</button>
             <button data-testid="lang-en" class={{ active: i18n.locale === 'en' }} aria-pressed={i18n.locale === 'en'} onclick={() => i18n.set('en')}>{i18n.t('english')}</button>
           </div>
         </div>
         <div class="setting-row">
-          <span>{i18n.t('alwaysShowUsage')}</span>
+          <span class="setting-label"><Icon name="chart" size={17} /><span>{i18n.t('alwaysShowUsage')}</span></span>
           <button
             class="switch"
             data-testid="toggle-always-usage"
@@ -2558,7 +2601,7 @@
           ><span class="knob" aria-hidden="true"></span><span class="switch-text">{usageSettings.alwaysShow ? i18n.t('enabled') : i18n.t('disabled')}</span></button>
         </div>
         <div class="setting-row">
-          <span>{i18n.t('compact')}</span>
+          <span class="setting-label"><Icon name="shrink" size={17} /><span>{i18n.t('compact')}</span></span>
           <button
             class="setting-button"
             data-testid="compact-button"
@@ -2569,16 +2612,15 @@
           <p class="compaction-note" data-testid="compaction-status">{compactionSummary}</p>
         {/if}
         <div class="setting-row">
-          <span>{i18n.t('diagnostics')}</span>
+          <span class="setting-label"><Icon name="activity" size={17} /><span>{i18n.t('diagnostics')}</span></span>
           <button
             class="setting-button"
             data-testid="open-diagnostics"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'diagnostics' })}
           >{showDiagnostics ? i18n.t('close') : i18n.t('open')}</button>
         </div>
-        {#if showDiagnostics}<Diagnostics />{/if}
         <div class="setting-row">
-          <span>{i18n.t('bugReport')}</span>
+          <span class="setting-label"><Icon name="bug" size={17} /><span>{i18n.t('bugReport')}</span></span>
           <button
             class="setting-button"
             data-testid="open-bug-report"
@@ -2586,60 +2628,99 @@
           >{i18n.t('reportBug')}</button>
         </div>
         <div class="setting-row">
-          <span>{i18n.t('providerConnections')}</span>
+          <span class="setting-label"><Icon name="link" size={17} /><span>{i18n.t('providerConnections')}</span></span>
           <button
             class="setting-button"
             data-testid="open-connections"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'connections' })}
           >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} onChanged={() => void refreshConnections()} />{/if}
         <div class="setting-row">
-          <span>{i18n.t('webSearch')}</span>
+          <span class="setting-label"><Icon name="globe" size={17} /><span>{i18n.t('webSearch')}</span></span>
           <button
             class="setting-button"
             data-testid="open-websearch"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'websearch' })}
           >{showWebSearch ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showWebSearch}<WebSearchSettings onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
         <div class="setting-row">
-          <span>{i18n.t('mcpServers')}</span>
+          <span class="setting-label"><Icon name="server" size={17} /><span>{i18n.t('mcpServers')}</span></span>
           <button
             class="setting-button"
             data-testid="open-mcp"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'mcp' })}
           >{showMCP ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showMCP}<MCPServers onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
         <div class="setting-row">
-          <span>{i18n.t('customModes')}</span>
+          <span class="setting-label"><Icon name="layers" size={17} /><span>{i18n.t('customModes')}</span></span>
           <button
             class="setting-button"
             data-testid="open-modes"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'modes' })}
           >{showModes ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showModes && modeIPC}
-          <ModeEditor
-            ipc={modeIPC}
-            {modes}
-            onChanged={(list) => (modes = list)}
-            onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })}
-          />
-        {/if}
         <div class="setting-row">
-          <span>{i18n.t('dataSection')}</span>
+          <span class="setting-label"><Icon name="database" size={17} /><span>{i18n.t('dataSection')}</span></span>
           <button
             class="setting-button"
             data-testid="open-data"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'data' })}
           >{showData ? i18n.t('close') : i18n.t('manage')}</button>
         </div>
-        {#if showData && ipc}<DataSettings {ipc} onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
       </section>
     {/if}
   </main>
+
+  {#if showSettingsModal}
+    <div
+      class="settings-modal-backdrop"
+      data-testid="settings-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={settingsPanelTitle}
+      tabindex="-1"
+      onkeydown={trapSettingsTab}
+    >
+      <button
+        type="button"
+        class="settings-modal-backdrop-hit"
+        data-testid="settings-modal-backdrop"
+        aria-label={i18n.t('closeSettingsPanel')}
+        aria-hidden="true"
+        tabindex="-1"
+        onclick={() => dispatch({ type: 'CLOSE_OVERLAY' })}
+      ></button>
+      <div class="settings-modal-card">
+        <div class="settings-modal-head">
+          <span class="settings-modal-title">{settingsPanelTitle}</span>
+          <button
+            type="button"
+            class="icon-button"
+            data-testid="settings-modal-close"
+            aria-label={i18n.t('closeSettingsPanel')}
+            title={i18n.t('closeSettingsPanel')}
+            onclick={() => dispatch({ type: 'CLOSE_OVERLAY' })}
+            {@attach focusOnMount}
+          ><Icon name="close" size={17} /></button>
+        </div>
+        <div class="settings-modal-body" data-testid="settings-modal-body">
+          {#if showDiagnostics}<Diagnostics />{/if}
+          {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} onChanged={() => void refreshConnections()} />{/if}
+          {#if showWebSearch}<WebSearchSettings onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+          {#if showMCP}<MCPServers onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+          {#if showModes && modeIPC}
+            <ModeEditor
+              ipc={modeIPC}
+              {modes}
+              onChanged={(list) => (modes = list)}
+              onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })}
+            />
+          {/if}
+          {#if showData && ipc}<DataSettings {ipc} onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+        </div>
+      </div>
+    </div>
+  {/if}
 
   {#if panelArtifact}
     <aside
@@ -2765,18 +2846,22 @@
   .icon-button {
     width: 34px; height: 34px; display: grid; place-items: center; flex: none;
     border-radius: var(--r-control); color: var(--mute);
-    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), transform 150ms var(--ease-out);
   }
+  @media (hover: hover) and (pointer: fine) {
   .icon-button:hover:not(:disabled) { color: var(--text); }
+  }
   .icon-button.lang { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.04em; }
   .provider-select {
     max-width: 150px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px;
     background: transparent; color: var(--mute); font-size: 13px;
   }
+  @media (hover: hover) and (pointer: fine) {
   .provider-select:hover { border-color: var(--line-strong); color: var(--text); }
+  }
 
   .segmented { display: inline-flex; flex: none; padding: 3px; gap: 2px; border-radius: 12px; background: color-mix(in oklab, var(--surface) 70%, transparent); border: 1px solid var(--line); }
-  .segmented button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 9px; color: var(--mute); font-size: 13px; white-space: nowrap; }
+  .segmented button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 9px; color: var(--mute); font-size: 13px; white-space: nowrap; transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 150ms var(--ease-out); }
   .segmented.icons button { width: 30px; padding: 0; justify-content: center; }
   .segmented button[aria-pressed='true'], .segmented button.active { background: var(--raise); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.18); }
 
@@ -2784,14 +2869,23 @@
   .menu {
     position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 220px; padding: 6px;
     background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card);
-    box-shadow: var(--shadow); transform-origin: top right; animation: pop 160ms var(--ease-out);
+    box-shadow: var(--shadow); transform-origin: top right;
+    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+  }
+  @starting-style {
+    .menu { opacity: 0; transform: scale(0.96) translateY(-4px); }
   }
   .menu button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 14px; text-align: left; }
   .menu button :global(svg) { color: var(--mute); }
 
-  .confirm-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 35%); }
+  .confirm-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 35%); transition: opacity 200ms var(--ease-out); }
   .export-notice { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 45; }
-  .confirm { width: min(460px, 100%); padding: 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow); }
+  .confirm { width: min(460px, 100%); padding: 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow); transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+  /* Centered confirm: scale about its own center, never a trigger origin. */
+  @starting-style {
+    .confirm-backdrop { opacity: 0; }
+    .confirm { opacity: 0; transform: scale(0.97); }
+  }
   .confirm h2 { margin: 0 0 10px; font-family: var(--serif); font-size: 22px; }
   .confirm p { margin: 0 0 16px; font-size: 14px; line-height: 1.6; }
   .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -2809,7 +2903,7 @@
   .reading-column { width: 100%; max-width: 720px; margin: 0 auto; }
   .reading-column[data-view='baca'] { max-width: 1040px; }
 
-  .message { position: relative; margin: 0 0 22px; animation: rise 360ms var(--ease-out) both; }
+  .message { position: relative; margin: 0 0 22px; animation: rise 260ms var(--ease-out) both; }
   .message p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; }
   .message.user { display: flex; flex-direction: column; align-items: flex-end; }
   .message.user p { max-width: 78%; padding: 10px 16px; border-radius: 18px; background: var(--raise); font-size: 15.5px; line-height: 1.55; }
@@ -2821,7 +2915,9 @@
     display: block; padding: 0; overflow: hidden; aspect-ratio: 4 / 3;
     border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
   }
+  @media (hover: hover) and (pointer: fine) {
   .bubble-image-open:hover:not(:disabled) { border-color: var(--accent); }
+  }
   .bubble-image-open :global(img) { width: 100%; height: 100%; object-fit: cover; }
   .bubble-audio { grid-column: 1 / -1; width: 100%; max-width: 360px; height: 38px; }
   .answer-title { margin: 4px 0 10px; font: 400 30px/1.15 var(--serif); letter-spacing: -0.01em; }
@@ -2842,21 +2938,26 @@
   .dock[data-view='baca'] { width: min(1040px, 100% - 48px); }
   .composer-toolbar { display: flex; justify-content: flex-end; padding: 0 4px 8px; }
   .skills-button {
+    display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
     font-size: 13px; color: var(--mute); border: 1px solid var(--line);
     border-radius: 999px; padding: 4px 12px;
   }
+  @media (hover: hover) and (pointer: fine) {
   .skills-button:hover:not(:disabled) { color: var(--text); background: var(--raise); }
+  }
   .notice { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
   .send-refusal { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--r-card); background: var(--surface); font-size: 13.5px; }
   .send-refusal p { margin: 0 0 8px; }
   .send-refusal p:last-child { margin-bottom: 0; }
   .switch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .switch-actions button { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--text); font-size: 13px; }
+  @media (hover: hover) and (pointer: fine) {
   .switch-actions button:hover { background: var(--raise); }
+  }
 
   .answer-group { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 8px; }
   .answer-group[data-format='sideBySide'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .visual-grid { display: grid; grid-template-columns: 1fr; gap: 12px; animation: rise 460ms var(--ease-out) both; }
+  .visual-grid { display: grid; grid-template-columns: 1fr; gap: 12px; animation: rise 280ms var(--ease-out) both; }
   .visual-grid[data-format='twoBelow'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .visual-skeleton { display: flex; flex-direction: column; gap: 10px; }
   .sk-status { display: inline-flex; align-items: center; gap: 8px; color: var(--mute); font-size: 13.5px; }
@@ -2886,6 +2987,41 @@
   .empty-note { color: var(--mute); }
   .compaction-note { margin: 8px 0 16px; color: var(--mute); font-size: 13.5px; }
   .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 60px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .setting-label { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+  .setting-label > span { min-width: 0; }
+  .setting-label :global(svg) { color: var(--mute); flex: none; }
+  .settings-modal-backdrop {
+    position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
+    background: rgb(0 0 0 / 45%);
+    transition: opacity 200ms var(--ease-out);
+  }
+  .settings-modal-backdrop-hit { position: absolute; inset: 0; border: 0; padding: 0; background: transparent; cursor: default; }
+  /* The full-screen backdrop is a button only so it is clickable; the global
+     press scale must never shrink it (same fix as Sidebar .move-backdrop). */
+  .settings-modal-backdrop-hit:active:not(:disabled) { transform: none; }
+  .settings-modal-card {
+    position: relative;
+    width: min(920px, 100%); max-height: calc(100dvh - 48px); display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card);
+    box-shadow: var(--shadow); overflow: hidden;
+    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+  .settings-modal-head {
+    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 8px 10px 8px 20px; border-bottom: 1px solid var(--line);
+  }
+  /* Settings titles are serif per DESIGN.md ("Settings: serif title"). */
+  .settings-modal-title { font-family: var(--serif); font-size: 16px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-modal-body { overflow-y: auto; min-height: 0; padding: 4px 20px 20px; }
+  @starting-style {
+    .settings-modal-backdrop { opacity: 0; }
+    .settings-modal-card { opacity: 0; transform: scale(0.97) translateY(6px); }
+  }
+  @media (max-width: 640px) {
+    .settings-modal-backdrop { padding: 12px; }
+    .settings-modal-card { max-height: calc(100dvh - 24px); }
+    .settings-modal-body { padding: 4px 14px 14px; }
+  }
   .project-list { display: grid; gap: 12px; margin: 12px 0 16px; }
   .project-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
   .project-open { display: block; width: 100%; padding: 0; text-align: left; }
@@ -2908,17 +3044,22 @@
   textarea[data-testid='project-instructions'] { width: 100%; min-height: 96px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; }
   .project-name { display: inline-flex; align-items: center; gap: 10px; }
   .project-name :global(svg) { color: var(--mute); }
-  .switch { position: relative; width: 40px; height: 24px; flex: none; padding: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 160ms var(--ease-out); }
+  .switch { position: relative; width: 40px; height: 24px; flex: none; padding: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 180ms var(--ease-in-out), transform 150ms var(--ease-out); }
+  @media (hover: hover) and (pointer: fine) {
   .switch:hover:not(:disabled) { background: var(--line-strong); }
-  .switch[aria-pressed='true'], .switch[aria-pressed='true']:hover:not(:disabled) { background: var(--violet); }
-  .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 200ms var(--ease-out); }
+  }
+  .switch[aria-pressed='true'] { background: var(--violet); }
+  .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 180ms var(--ease-in-out); }
   .switch[aria-pressed='true'] .knob { transform: translateX(16px); }
   .switch-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
   .artifact-panel {
     width: min(48%, 640px); min-width: 380px; flex: none; display: flex; flex-direction: column;
     background: var(--side); border-left: 1px solid var(--line);
-    animation: slide 360ms var(--ease-out) both;
+    transition: transform 320ms var(--ease-drawer), opacity 320ms var(--ease-drawer);
+  }
+  @starting-style {
+    .artifact-panel { opacity: 0; transform: translateX(32px); }
   }
   .artifact-panel[data-state='fullscreen'] { position: fixed; inset: 0 0 0 64px; z-index: 25; width: auto; min-width: 0; border-left-color: var(--line); }
   .panel-bar { height: 56px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--line); }
@@ -2927,15 +3068,19 @@
   .grow { flex: 1; }
   .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; }
   .panel-body > :global(*) { flex: 1; }
-  @keyframes slide { from { opacity: 0; transform: translateX(32px); } }
-
   .lightbox {
     position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
     padding: 48px; background: rgba(12, 10, 18, 0.78); backdrop-filter: blur(8px);
+    transition: opacity 200ms var(--ease-out);
   }
   .lightbox img {
     max-width: min(92vw, 1400px); max-height: 88vh; object-fit: contain;
     border-radius: 16px; box-shadow: var(--shadow); background: var(--surface);
+    transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out);
+  }
+  @starting-style {
+    .lightbox { opacity: 0; }
+    .lightbox img { opacity: 0; transform: scale(0.97); }
   }
   .lightbox-close {
     position: absolute; top: 20px; right: 24px; width: 40px; height: 40px;
