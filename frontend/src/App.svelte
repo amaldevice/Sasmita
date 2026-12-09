@@ -146,6 +146,7 @@
   let skillSettings = $state<SkillSettings | null>(null);
   let selectedSkills = $state<string[]>([]);
   let skillsOpen = $state(false);
+  let skillsToggleBusy = $state(false);
   // Ticket #147: every conversation owns its ChatRun. Switching chats swaps the
   // view; live events keep landing in the run they belong to.
   const runStore = new ChatRuns();
@@ -732,8 +733,12 @@
   // composer stays usable without a skill catalog.
   async function refreshSkills(): Promise<void> {
     if (!ipc) return;
-    skillsReport = await safe(() => ipc!.listSkills(), skillsReport);
-    skillSettings = await safe(() => ipc!.getSkillSettings(), skillSettings);
+    const [report, settings] = await Promise.all([
+      safe(() => ipc!.listSkills(), skillsReport),
+      safe(() => ipc!.getSkillSettings(), skillSettings),
+    ]);
+    skillsReport = report;
+    skillSettings = settings;
     // A saved pack may have disappeared; drop chips that no longer resolve.
     const visible = new Set(skillsReport.skills.map((s) => s.name));
     selectedSkills = selectedSkills.filter((name) => visible.has(name));
@@ -1473,9 +1478,20 @@
   }
 
   async function setGlobalAgents(include: boolean): Promise<void> {
-    if (!ipc) return;
-    await ipc.setSkillsIncludeGlobalAgents(include);
-    await refreshSkills();
+    if (!ipc || skillsToggleBusy) return;
+    // Optimistic: flip now so the controlled checkbox never looks frozen
+    // while the IPC round-trip runs; revert if the write fails.
+    const previous = skillSettings?.includeGlobalAgents ?? false;
+    if (skillSettings) skillSettings = { ...skillSettings, includeGlobalAgents: include };
+    skillsToggleBusy = true;
+    try {
+      await ipc.setSkillsIncludeGlobalAgents(include);
+      await refreshSkills();
+    } catch {
+      if (skillSettings) skillSettings = { ...skillSettings, includeGlobalAgents: previous };
+    } finally {
+      skillsToggleBusy = false;
+    }
   }
 
   async function trustSkillRoot(root: string): Promise<void> {
@@ -2654,6 +2670,7 @@
       settings={skillSettings}
       modeToolIds={modes.find((m) => m.id === modeId)?.toolsetIds ?? []}
       activeSkills={selectedSkills}
+      toggleBusy={skillsToggleBusy}
       onclose={() => (skillsOpen = false)}
       onskilltoggle={toggleSkill}
       onloaddetail={loadSkillDetail}

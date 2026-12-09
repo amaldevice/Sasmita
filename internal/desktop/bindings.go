@@ -248,13 +248,16 @@ type ArtifactDTO struct {
 }
 
 // SkillSummaryDTO is one row of the skill catalog: Tier 1 metadata only,
-// never the body. The UI uses it for the "/" autocomplete and chips.
+// never the body. AllowedTools rides along so the drawer can warn about
+// Mode-incompatible tools without one GetSkill round-trip per visible skill.
+// The UI uses it for the "/" autocomplete and chips.
 type SkillSummaryDTO struct {
-	Name                   string `json:"name"`
-	Description            string `json:"description"`
-	Source                 string `json:"source"`
-	DisableModelInvocation bool   `json:"disableModelInvocation"`
-	Internal               bool   `json:"internal"`
+	Name                   string   `json:"name"`
+	Description            string   `json:"description"`
+	Source                 string   `json:"source"`
+	AllowedTools           []string `json:"allowedTools,omitempty"`
+	DisableModelInvocation bool     `json:"disableModelInvocation"`
+	Internal               bool     `json:"internal"`
 }
 
 // SkillDetailDTO is one full skill pack for the drawer (Varian A): metadata
@@ -648,6 +651,7 @@ func (s *Service) ListSkills(ctx context.Context) (SkillListDTO, error) {
 	for _, e := range report.Skills {
 		out.Skills = append(out.Skills, SkillSummaryDTO{
 			Name: e.Name, Description: e.Description, Source: string(e.Source),
+			AllowedTools:           append([]string(nil), e.AllowedTools...),
 			DisableModelInvocation: e.DisableModelInvocation, Internal: e.Internal,
 		})
 	}

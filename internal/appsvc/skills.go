@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/skills"
@@ -28,15 +30,79 @@ type SkillSettings struct {
 	TrustedRoots        []string
 }
 
+// skillsCacheTTL bounds how long a scan result may be reused. The drawer,
+// the "/" picker and every send consult ListSkills, so rescanning every root
+// per call made toggling the global tree feel frozen. Mutations made through
+// this service invalidate immediately; edits made directly on disk in another
+// tool become visible within the TTL.
+const skillsCacheTTL = 30 * time.Second
+
+type skillsScanCache struct {
+	key    string
+	at     time.Time
+	report skills.Report
+}
+
 // ListSkills scans every visible skill root: the user's own trees plus each
 // known project's trees that passed the trust gate. Untrusted project roots
 // surface in Report.NeedsTrust so the UI can prompt instead of hiding them.
+// Results are cached per roots signature; see skillsCacheTTL.
 func (s *Service) ListSkills(ctx context.Context) (skills.Report, error) {
 	roots, err := s.skillRoots(ctx)
 	if err != nil {
 		return skills.Report{}, err
 	}
-	return skills.Scan(roots), nil
+	key := skillsCacheKey(roots)
+	s.skillsMu.Lock()
+	defer s.skillsMu.Unlock()
+	if s.skillsCache != nil && s.skillsCache.key == key && time.Since(s.skillsCache.at) < skillsCacheTTL {
+		return cloneSkillReport(s.skillsCache.report), nil
+	}
+	report := skills.Scan(roots)
+	s.skillsCache = &skillsScanCache{key: key, at: time.Now(), report: cloneSkillReport(report)}
+	return report, nil
+}
+
+// invalidateSkillsCache drops the memoized scan after a mutation this service
+// performed (save, delete, trust or source-toggle), so the next ListSkills
+// rescans even inside the TTL.
+func (s *Service) invalidateSkillsCache() {
+	s.skillsMu.Lock()
+	s.skillsCache = nil
+	s.skillsMu.Unlock()
+}
+
+func skillsCacheKey(roots skills.Roots) string {
+	var b strings.Builder
+	b.WriteString(roots.UserSasmita)
+	b.WriteByte(0)
+	b.WriteString(roots.UserAgents)
+	for _, p := range roots.Projects {
+		b.WriteByte(0)
+		b.WriteString(p.Root)
+		b.WriteByte(0)
+		b.WriteString(p.SasmitaDir)
+		b.WriteByte(0)
+		b.WriteString(p.AgentsDir)
+		b.WriteByte(0)
+		trusted := roots.IsTrusted != nil && roots.IsTrusted(filepath.Clean(p.Root))
+		b.WriteString(strconv.FormatBool(trusted))
+	}
+	return b.String()
+}
+
+func cloneSkillReport(report skills.Report) skills.Report {
+	out := skills.Report{
+		NeedsTrust:   append([]string(nil), report.NeedsTrust...),
+		LoadWarnings: append([]string(nil), report.LoadWarnings...),
+	}
+	if report.Skills != nil {
+		out.Skills = make(map[string]skills.Entry, len(report.Skills))
+		for name, entry := range report.Skills {
+			out.Skills[name] = entry
+		}
+	}
+	return out
 }
 
 // GetSkill resolves one skill by name with the same collision priority as
@@ -90,6 +156,7 @@ func (s *Service) SaveSkill(ctx context.Context, name, content string) (skills.S
 	}
 	parsed.Source = skills.SourceUserSasmita
 	parsed.Dir = trimmed
+	s.invalidateSkillsCache()
 	return parsed, nil
 }
 
@@ -121,7 +188,11 @@ func (s *Service) DeleteSkill(ctx context.Context, name string) error {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)) {
 		return fmt.Errorf("%w: skill path escapes the user skills directory", domain.ErrInvalidArgument)
 	}
-	return os.RemoveAll(filepath.Join(resolvedBase, rel))
+	if err := os.RemoveAll(filepath.Join(resolvedBase, rel)); err != nil {
+		return err
+	}
+	s.invalidateSkillsCache()
+	return nil
 }
 
 // GetSkillSettings reads the source switch and the trusted project roots.
@@ -150,7 +221,11 @@ func (s *Service) SetSkillsIncludeGlobalAgents(ctx context.Context, include bool
 	if include {
 		value = "1"
 	}
-	return s.store.SetSetting(ctx, skillSettingIncludeAgents, value)
+	if err := s.store.SetSetting(ctx, skillSettingIncludeAgents, value); err != nil {
+		return err
+	}
+	s.invalidateSkillsCache()
+	return nil
 }
 
 // TrustSkillRoot approves one absolute project folder for skill scanning.
@@ -197,7 +272,11 @@ func (s *Service) storeTrustedRoots(ctx context.Context, roots []string) error {
 	if err != nil {
 		return err
 	}
-	return s.store.SetSetting(ctx, skillSettingTrustedRoots, string(raw))
+	if err := s.store.SetSetting(ctx, skillSettingTrustedRoots, string(raw)); err != nil {
+		return err
+	}
+	s.invalidateSkillsCache()
+	return nil
 }
 
 // skillRoots resolves every visible skill directory: user trees from the
