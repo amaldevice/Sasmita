@@ -11,6 +11,8 @@ test.beforeEach(async ({ page }) => {
 test('sidebar collapses to a 64px rail by button and by Cmd+\\', async ({ page }) => {
   const sidebar = page.getByTestId('sidebar');
   await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+  // Long-form Report is hidden from the Sidebar (see Sidebar.svelte).
+  await expect(page.getByTestId('nav-report')).toHaveCount(0);
   expect((await sidebar.boundingBox())?.width).toBeGreaterThan(200);
 
   await page.getByTestId('collapse-button').click();

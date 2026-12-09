@@ -53,12 +53,15 @@
     projectFilter === 'none' ? conversations.filter((c) => !c.projectId) : conversations,
   );
 
+  // Report (long-form generation) is intentionally hidden from the Sidebar:
+  // the view and backend stay wired in App.svelte, so restoring its entry
+  // here re-enables the feature. This also removes the Report/Bug Report
+  // naming confusion for users.
   const items: { view: ShellView; icon: string; key: StringKey; test: string }[] = [
     { view: 'chat', icon: 'compose', key: 'newChat', test: 'nav-new-chat' },
     { view: 'search', icon: 'search', key: 'search', test: 'nav-search' },
     { view: 'projects', icon: 'folder', key: 'projects', test: 'nav-projects' },
     { view: 'artifacts', icon: 'grid', key: 'artifacts', test: 'nav-artifacts' },
-    { view: 'report', icon: 'file', key: 'report', test: 'nav-report' },
   ];
 
   // Navigation always goes through the shell reducer; no two-way bind can set

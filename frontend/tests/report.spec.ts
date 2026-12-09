@@ -1,9 +1,15 @@
 import { expect, test } from '@playwright/test';
 
+// Report (long-form) is hidden from the Sidebar, so these UI flows are
+// unreachable; they resume unchanged when the nav entry returns.
+const skipHiddenReport = (): void =>
+  test.skip(true, 'Report hidden from Sidebar; dormant until re-enabled');
+
 /** Seam 2: a report is planned, approved, paused mid-draft and resumed with
  *  completed sections intact. The fake IPC persists tasks in localStorage, so
  *  the section list survives a reload just like the SQLite-backed Go seam. */
 test('outline approval, section states, pause and resume', async ({ page }) => {
+  skipHiddenReport();
   await page.goto('/?fake=1&reportstep=600');
   await page.getByTestId('nav-report').click();
 
@@ -44,6 +50,7 @@ test('outline approval, section states, pause and resume', async ({ page }) => {
 /** A reload mid-draft pauses the task like startup recovery, then resume
  *  finishes the remaining queued sections without repeating finished ones. */
 test('report resumes at the next queued section after restart', async ({ page }) => {
+  skipHiddenReport();
   await page.goto('/?fake=1&reportstep=600');
   await page.getByTestId('nav-report').click();
   const titles = page.getByTestId('report-outline-title');
@@ -73,6 +80,7 @@ test('report resumes at the next queued section after restart', async ({ page })
 /** R-09: a prompt alone is enough to plan a report. Empty outline entries are
  *  fine when the prompt is non-empty; the outline is derived from it. */
 test('prompt-only outline creates a planned report', async ({ page }) => {
+  skipHiddenReport();
   await page.goto('/?fake=1&reportstep=600');
   await page.getByTestId('nav-report').click();
 
@@ -87,6 +95,7 @@ test('prompt-only outline creates a planned report', async ({ page }) => {
 /** R-10: hitting the token budget pauses the task and says so, and the paused
  *  task offers an extend-budget control that lets drafting resume. */
 test('budget exhaustion pauses with a notice and can be extended', async ({ page }) => {
+  skipHiddenReport();
   await page.goto('/?fake=1&reportstep=100');
   await page.getByTestId('nav-report').click();
   const titles = page.getByTestId('report-outline-title');
@@ -113,6 +122,7 @@ test('budget exhaustion pauses with a notice and can be extended', async ({ page
 /** R-11: a report run left behind by a reload never offers the chat Continue
  *  banner. Report runs resume from the report view, not the thread. */
 test('report runs stay out of the chat interrupted banner', async ({ page }) => {
+  skipHiddenReport();
   await page.goto('/?fake=1&reportstep=2000');
   await page.getByTestId('nav-report').click();
   await page.getByTestId('report-outline-title').nth(0).fill('Pendahuluan');
@@ -125,6 +135,7 @@ test('report runs stay out of the chat interrupted banner', async ({ page }) => 
 });
 /** Every new label is present in both locales (story #78). */
 test('report labels are translated', async ({ page }) => {
+  skipHiddenReport();
   await page.goto('/?fake=1');
   await page.getByTestId('toggle-language').click();
   await page.getByTestId('nav-report').click();
@@ -150,6 +161,7 @@ async function createFinishedReport(page: import('@playwright/test').Page): Prom
 /** Regenerate, rewrite-selection and continue each append a version. The
  *  version the writer approved keeps its original bytes (ticket #87). */
 test('editing a section appends versions and preserves the approved version', async ({ page }) => {
+  skipHiddenReport();
   await createFinishedReport(page);
 
   await page.getByTestId('report-section-approve').click();
@@ -179,6 +191,7 @@ test('editing a section appends versions and preserves the approved version', as
  *  task can continue. A drafting task is already running, and completed or
  *  cancelled work is terminal. */
 test('resume is offered only for paused and failed tasks', async ({ page }) => {
+  skipHiddenReport();
   await page.goto('/?fake=1&reportstep=2000');
   await page.getByTestId('nav-report').click();
   await page.getByTestId('report-outline-title').nth(0).fill('Pendahuluan');
@@ -216,6 +229,7 @@ test('resume is offered only for paused and failed tasks', async ({ page }) => {
 /** While a run streams, Pause and Cancel stay usable; section edits and export
  *  stay guarded so a synchronous edit cannot race the drafter (ticket #141). */
 test('pause and cancel stay usable while a run streams', async ({ page }) => {
+  skipHiddenReport();
   await page.goto('/?fake=1&reportstep=2000');
   await page.getByTestId('nav-report').click();
   const titles = page.getByTestId('report-outline-title');
@@ -246,6 +260,7 @@ test('pause and cancel stay usable while a run streams', async ({ page }) => {
 
 /** Each export appends a version to one artifact; earlier exports survive. */
 test('export produces a versioned artifact without overwriting earlier exports', async ({ page }) => {
+  skipHiddenReport();
   await createFinishedReport(page);
 
   await page.getByTestId('report-export').click();

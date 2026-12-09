@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test';
 
+// Report (long-form) is hidden from the Sidebar, so this UI flow is
+// unreachable; it resumes unchanged when the nav entry returns.
+const skipHiddenReport = (): void =>
+  test.skip(true, 'Report hidden from Sidebar; dormant until re-enabled');
+
 /**
  * Ticket #136: answers and report sections render structured Markdown, while
  * inline Source chips stay real buttons wired to the run's search results, and
@@ -100,6 +105,7 @@ test('streaming keeps the newest lines clear of the composer dock', async ({ pag
 });
 
 test('report sections render markdown prose', async ({ page }) => {
+  skipHiddenReport();
   await page.goto('/?fake=1&reportstep=100');
   await page.getByTestId('nav-report').click();
   await page.getByTestId('report-outline-title').nth(0).fill('Pendahuluan');

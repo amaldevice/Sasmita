@@ -254,7 +254,7 @@ async function seedInterruptedChat(page: Page): Promise<void> {
   });
 }
 
-test('native-new-chat resets conversation UI state and report tasks from the previous chat', async ({ page }) => {
+test('native-new-chat resets conversation UI state from the previous chat', async ({ page }) => {
   const older = '2026-12-01T10:00:00.000Z';
   const newer = '2026-12-01T11:00:00.000Z';
   const withReport = makeConversation('conv-rep', 'Report chat', newer);
@@ -285,8 +285,6 @@ test('native-new-chat resets conversation UI state and report tasks from the pre
   });
 
   await expect(page.getByTestId('conversation-title')).toHaveText('Fresh chat');
-  await page.getByTestId('nav-report').click();
-  await expect(page.getByTestId('report-task-title')).toHaveCount(0);
 });
 
 test('continueRun stays scoped to its original conversation across switches', async ({ page }) => {
