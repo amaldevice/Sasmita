@@ -81,6 +81,7 @@ Notes:
 | Install, build, or complete a first run | [Getting started](docs/getting-started.md) |
 | Understand the chat surface, artifacts, approvals, and settings | [Using Sasmita](docs/using-sasmita.md) |
 | Add providers, model files, or environment variables | [Configuration](docs/configuration.md) |
+| Understand how Sasmita is built today | [Architecture](docs/architecture.md) |
 | See exactly what ships and what is verified | [FEATURE.md](FEATURE.md) |
 | Understand product intent and terminology | [PRODUCT.md](PRODUCT.md) and [GLOSSARY.md](GLOSSARY.md) |
 
@@ -93,7 +94,7 @@ Want to contribute? Read these first:
 | If you want to… | Read |
 |---|---|
 | Follow repository conventions (issues, triage, domain docs) | [Agent conventions](docs/agents/) |
-| Review design and locked decisions | [DESIGN.md](DESIGN.md), [TAD v0.3](docs/SASMITA_TAD_v0.3.0.md), and [ADRs](docs/adr/) |
+| Review design and locked decisions | [DESIGN.md](DESIGN.md), [Architecture](docs/architecture.md), [TAD v0.3 (historical baseline)](docs/SASMITA_TAD_v0.3.0.md), and [ADRs](docs/adr/) |
 | See what is still open | [Development gaps](docs/development.md) |
 
 ## Privacy and data

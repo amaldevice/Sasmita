@@ -17,6 +17,15 @@
 | Integration protocol | App-owned model adapters (Anthropic-compatible, OpenAI-compatible) + MCP |
 | Companion documents | `GLOSSARY.md`, `PRODUCT.md`, `DESIGN.md`, `docs/adr/0001`–`0005`, `docs/spike-plan.md`, `research/` |
 
+> **Historical baseline (archived).** This TAD is the locked design baseline
+> of 26 Nov 2026 (v0.3.0), kept for provenance and for the section references
+> other documents make into it (e.g. GLOSSARY → §15.3). It is not a
+> description of the current system: later ADRs amend it incrementally, and
+> shipped behaviour has moved past it in several areas (ACP providers, custom
+> skills, project knowledge). For the current architecture read
+> [`docs/architecture.md`](architecture.md) with the
+> [ADRs](adr/); for what ships today read [FEATURE.md](../FEATURE.md).
+
 ### Product identity
 
 - **Product:** Sasmita
@@ -1501,25 +1510,40 @@ S1 and S2 run first and in parallel when agents are available.
 | 5 | Long-form generation, Mode Coding (Seatbelt shell) |
 | 6 | Code Mode `run_script`, MCP Apps, AI-powered artifacts, vector retrieval, multi-agent |
 
+**Status (Dec 2026).** Spikes S1–S3 are recorded in `docs/benchmarks/`; S4 is
+partial (`query_table` shipped, Pyodide Python fallback and Seatbelt shell
+still open — see Development gaps); S5 is shipped (SQLite FTS5/WAL/
+migrations/backup, MCP over stdio and Streamable HTTP). Phases 1–3 are
+shipped; Phase 4 is shipped except the Pyodide fallback; Phase 5 has
+long-form generation shipped with Coding Mode not yet selectable; Phase 6
+has not started.
+
 ## 23. Definition of done for the first public beta
 
-- [ ] Application opens and remains responsive without a local model server.
-- [ ] Chat sessions survive restart.
-- [ ] User can switch between two distinct provider implementations.
-- [ ] Streaming and cancellation work end-to-end.
-- [ ] Provider capabilities control the relevant UI features.
-- [ ] One built-in tool can be called through the agent loop and logged.
-- [ ] Tool output is bounded and large output is saved as an artifact.
-- [ ] MCP server can be added, tested, enabled, disabled, and disconnected cleanly.
-- [ ] Dangerous tool calls require a backend-validated approval.
-- [ ] API keys are kept out of frontend state, DB plaintext, prompts, logs, and exported configs.
-- [ ] A long-form job can pause, resume, and preserve completed sections.
-- [ ] Context budget and actual/estimated token usage are observable.
-- [ ] Tests cover path traversal, approval binding, cancellation, and restart recovery.
-- [ ] A release build is packaged and measured on Apple Silicon macOS.
-- [ ] The golden prefix test passes for both adapters and cache hit rate is shown per answer.
-- [ ] A concept question produces a visual-first answer with a working sandboxed artifact, and a frozen artifact does not lock the app.
-- [ ] The UI works in Indonesian and English.
+> Status (Dec 2026): every criterion below is met by the shipped build,
+> verified against FEATURE.md, `docs/benchmarks/`, and the seam test suites.
+> Formal beta packaging (Developer ID notarization) is tracked separately in
+> FEATURE.md and is not part of this list. One qualification: freeze
+> *recovery* for artifacts is covered by seam-1 tests, while the
+> packaged-app freeze check remains manual (FEATURE.md → Verification status).
+
+- [x] Application opens and remains responsive without a local model server.
+- [x] Chat sessions survive restart.
+- [x] User can switch between two distinct provider implementations.
+- [x] Streaming and cancellation work end-to-end.
+- [x] Provider capabilities control the relevant UI features.
+- [x] One built-in tool can be called through the agent loop and logged.
+- [x] Tool output is bounded and large output is saved as an artifact.
+- [x] MCP server can be added, tested, enabled, disabled, and disconnected cleanly.
+- [x] Dangerous tool calls require a backend-validated approval.
+- [x] API keys are kept out of frontend state, DB plaintext, prompts, logs, and exported configs.
+- [x] A long-form job can pause, resume, and preserve completed sections.
+- [x] Context budget and actual/estimated token usage are observable.
+- [x] Tests cover path traversal, approval binding, cancellation, and restart recovery.
+- [x] A release build is packaged and measured on Apple Silicon macOS.
+- [x] The golden prefix test passes for both adapters and cache hit rate is shown per answer.
+- [x] A concept question produces a visual-first answer with a working sandboxed artifact, and a frozen artifact does not lock the app.
+- [x] The UI works in Indonesian and English.
 
 ## 24. Risks and open decisions
 
@@ -1651,7 +1675,7 @@ artifacts:
 
 ## Appendix B. First technical spike checklist
 
-Superseded by `docs/spike-plan.md`, which maps every item from v0.2's checklist and from the v0.3 decision tickets to spikes S1–S5, with gates and fallbacks. Record results in `docs/benchmarks/` and update this TAD and the ADRs after the spikes.
+Superseded by `docs/spike-plan.md`, which maps every item from v0.2's checklist and from the v0.3 decision tickets to spikes S1–S5, with gates and fallbacks. Record results in `docs/benchmarks/` and update this TAD and the ADRs after the spikes. Outcomes: S1–S3 are recorded in `docs/benchmarks/`; S4/S5 status is summarized in §22.
 
 ## Appendix C. Document change history
 
