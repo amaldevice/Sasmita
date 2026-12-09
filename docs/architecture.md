@@ -20,19 +20,19 @@ flowchart LR
         Shell["MyGo shell<br/>window, menus, notifications"]
         Core["Go core (internal/desktop)<br/>typed IPC surface"]
         Svc["Application services (internal/appsvc)<br/>runs · providers · skills · projects · generation"]
-        Loop["Agent loop (internal/agent)<br/>Eino components, app-owned adapters"]
+        AgentLoop["Agent loop (internal/agent)<br/>Eino components, app-owned adapters"]
         Store[("SQLite + media/artifact<br/>files under ~/.sasmita")]
         Keys[("OS credential store<br/>Keychain — secret refs only in SQLite")]
         UI <-->|"generated TS client<br/>commands + streamed events"| Core
         Shell --- Core
         Core --- Svc
-        Svc --- Loop
+        Svc --- AgentLoop
         Svc --- Store
         Svc --- Keys
     end
-    Loop -->|"Anthropic / OpenAI-compatible<br/>HTTPS, app-owned adapters"| API["Model APIs"]
-    Loop -->|"ACP stdio / headless CLI<br/>user's own login inside the binary"| Agent["Local agent CLI<br/>Codex · Claude Code · Antigravity · …"]
-    Loop -->|"tools: files, search, web, MCP"| Tools["Tool registry<br/>(API turns only)"]
+    AgentLoop -->|"Anthropic / OpenAI-compatible<br/>HTTPS, app-owned adapters"| API["Model APIs"]
+    AgentLoop -->|"ACP stdio / headless CLI<br/>user's own login inside the binary"| Agent["Local agent CLI<br/>Codex · Claude Code · Antigravity · …"]
+    AgentLoop -->|"tools: files, search, web, MCP"| Tools["Tool registry<br/>(API turns only)"]
 ```
 
 Load-bearing boundaries, in one place:
@@ -62,7 +62,7 @@ sequenceDiagram
     participant U as User
     participant UI as Svelte UI
     participant Svc as appsvc
-    participant Loop as Agent loop / ACP adapter
+    participant Agent as Agent loop / ACP adapter
     participant P as Provider or local agent
     U->>UI: send (text + attachments)
     UI->>Svc: StartRun (conversation, model, media refs)
@@ -70,18 +70,18 @@ sequenceDiagram
     alt media unsupported
         Svc-->>UI: typed refusal + switch suggestion (no run stored)
     end
-    Svc->>Loop: build context (canonical history,<br/>Mode instructions, context notes,<br/>skills catalog)
-    Loop->>P: stream request
+    Svc->>Agent: build context (canonical history,<br/>Mode instructions, context notes,<br/>skills catalog)
+    Agent->>P: stream request
     loop until answer completes
-        P-->>Loop: text / tool-call events
+        P-->>Agent: text / tool-call events
         opt tool needs approval
-            Loop-->>UI: approval card (exact args + policy snapshot)
+            Agent-->>UI: approval card (exact args + policy snapshot)
             U->>UI: allow once / always (project) / deny
-            UI-->>Loop: decision
+            UI-->>Agent: decision
         end
-        Loop-->>UI: streamed events (persisted as run journal)
+        Agent-->>UI: streamed events (persisted as run journal)
     end
-    Loop-->>Svc: usage + final state
+    Agent-->>Svc: usage + final state
     Svc-->>UI: settled answer, usage line
 ```
 
