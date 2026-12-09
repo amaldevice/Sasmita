@@ -196,7 +196,9 @@
     height: 30px; padding: 0 11px; border: 1px solid var(--line-strong);
     border-radius: 999px; color: var(--text); font-size: 12.5px; white-space: nowrap;
   }
+  @media (hover: hover) and (pointer: fine) {
   .spot-open:hover { border-color: var(--accent); background: var(--raise); }
+  }
   .spot-body { padding: 10px 12px 12px; }
   /* Height comes from the frame's bounded resize() sizing (#211), not a
      fixed inline height; the frame keeps its own 240px readable minimum. */
@@ -218,5 +220,7 @@
     border-radius: 8px; color: var(--text); font-size: 12.5px;
   }
   .spot-action.primary { border-color: var(--accent); }
+  @media (hover: hover) and (pointer: fine) {
   .spot-action:hover { background: var(--raise); }
+  }
 </style>

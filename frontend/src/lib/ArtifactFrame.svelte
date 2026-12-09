@@ -10,6 +10,7 @@
   import type { ArtifactRecord } from './artifacts';
   import Icon from './Icon.svelte';
   import { i18n } from './i18n.svelte';
+  import { theme } from './theme.svelte';
 
   interface Props {
     artifact: ArtifactRecord;
@@ -34,15 +35,32 @@
   let displayHeight = $derived(dynamicHeight ? clampInlineHeight(height > 0 ? height : null) : null);
 
   function reload() {
+    // Clear the reported size and the persisted view state for this artifact
+    // (#17), but keep storedOverride: a code-only (unstored) artifact the user
+    // explicitly stored-and-ran must reload its stored doc, never fall back
+    // to the pending-code view.
+    try {
+      localStorage.removeItem(`artifact.state.${artifact.id}`);
+    } catch {
+      // storage unavailable: size/bridge reset below still applies
+    }
     width = 0;
     height = 0;
     error = '';
+    savedBytes = 0;
     reloadCount += 1;
   }
 
+
   // A froze_view artifact is never auto-run; an unstored artifact has no src.
   let storedOverride = $state('');
+  let boundId = $state('');
   let storedRef = $derived(storedOverride || (artifact.status === 'ok' ? artifact.ref : ''));
+  // The iframe src carries the host app theme so the Go handler injects the
+  // matching palette (#16); toggling the app theme reloads the document.
+  let frameSrc = $derived(
+    storedRef ? `${storedRef.replace(/\/+$/, '')}/?theme=${theme.theme}` : undefined,
+  );
   let versionCount = $derived(artifact.versions.length);
 
   // The bridge belongs to one artifact: rebind and drop the previous artifact's
@@ -59,8 +77,14 @@
     width = 0;
     height = 0;
     error = '';
-    savedBytes = 0;
-    storedOverride = '';
+    // Only a different artifact drops the store override (#17): this effect
+    // also re-runs when reload() remounts the iframe, and clearing the
+    // override there silently un-ran stored code-only artifacts.
+    if (boundId !== id) {
+      boundId = id;
+      savedBytes = 0;
+      storedOverride = '';
+    }
 
     resetBridgeLog();
     const options: ArtifactBridgeOptions = {
@@ -129,7 +153,7 @@
       data-testid="artifact-iframe"
       title="Sandboxed artifact {artifact.id}"
       sandbox="allow-scripts"
-      src={storedRef ? `${storedRef}/` : undefined}
+      src={frameSrc}
     ></iframe>
   {/key}
 

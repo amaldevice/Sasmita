@@ -123,6 +123,12 @@ test('#211 inline frame follows bounded resize() heights and reload resets the v
   await expect(spot.getByTestId('artifact-size')).toHaveCount(0);
   await expect(page.getByTestId('artifact-iframe')).toHaveCount(1);
   await expect.poll(iframeHeight).toBeCloseTo(320, 0);
+
+  // Host theme rides the iframe src (#16/#211): toggling the app theme
+  // re-points the frame at the matching injected palette.
+  await expect.poll(async () => await iframe.getAttribute('src')).toContain('theme=dark');
+  await page.getByTestId('toggle-theme').click();
+  await expect.poll(async () => await iframe.getAttribute('src')).toContain('theme=light');
 });
 
 test('persisted artifact survives reload and clickable artifact:// chip opens panel', async ({ page }) => {

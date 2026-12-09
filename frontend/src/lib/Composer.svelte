@@ -397,7 +397,9 @@
     transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 150ms var(--ease-out);
   }
   .attach :global(svg) { transition: transform 220ms var(--ease-out); }
+  @media (hover: hover) and (pointer: fine) {
   .attach:hover:not(:disabled) { background: var(--raise); color: var(--text); }
+  }
   @media (hover: hover) and (pointer: fine) {
     .attach:hover :global(svg) { transform: rotate(-12deg); }
   }
@@ -408,13 +410,15 @@
     transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out), transform 150ms var(--ease-out);
   }
   .send.ready { background: var(--ink-btn); color: var(--ink-btn-text); }
+  @media (hover: hover) and (pointer: fine) {
   .send.ready:hover:not(:disabled) { background: var(--ink-btn); }
+  }
 
   .attachments { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 12px 0; }
   .file {
     display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 6px;
     border-radius: 12px; background: var(--raise); border: 1px solid var(--line); font-size: 13.5px;
-    animation: pop 180ms var(--ease-out);
+    transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
   }
   .file-meta { font-size: 11.5px; color: var(--mute); white-space: nowrap; }
   .file-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--violet-wash); color: var(--accent); }
@@ -422,7 +426,9 @@
   .file-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-meta { color: var(--faint); font-size: 11px; white-space: nowrap; }
   .file-remove { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--faint); }
+  @media (hover: hover) and (pointer: fine) {
   .file-remove:hover:not(:disabled) { background: var(--line); color: var(--text); }
+  }
   .egress { display: inline-flex; align-items: center; font-size: 12.5px; color: var(--mute); }
 
   .skills { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 12px 0; }
@@ -430,10 +436,17 @@
     display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 4px 4px 12px;
     border-radius: 999px; background: var(--violet-wash); border: 1px solid var(--line-strong);
     color: var(--accent); font-size: 13px; font-family: var(--mono);
-    animation: pop 180ms var(--ease-out);
+    transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+  }
+  /* Chips enter like other menus: a transition from the @starting-style
+     state, never a restarting keyframe. */
+  @starting-style {
+    .file, .skill-chip { opacity: 0; transform: scale(0.96) translateY(4px); }
   }
   .skill-remove { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; color: var(--accent); }
+  @media (hover: hover) and (pointer: fine) {
   .skill-remove:hover:not(:disabled) { background: rgb(179 155 255 / 0.2); color: var(--text); }
+  }
 
   .slash-popover {
     position: absolute;

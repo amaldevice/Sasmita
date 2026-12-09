@@ -377,7 +377,9 @@
     color: var(--text);
   }
   button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); }
+  @media (hover: hover) and (pointer: fine) {
   button:hover { background: var(--raise); }
+  }
   .profile { display: flex; gap: 6px; align-items: stretch; margin-bottom: 6px; }
   .pick { flex: 1; text-align: left; }
   .pick.active { border-color: var(--flow); background: var(--raise); }

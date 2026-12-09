@@ -96,6 +96,47 @@ test('mermaid parser handles inline edge labels and quoted node labels', () => {
   expect(d.edges[0].label).toBe('proceed');
 });
 
+test('mermaid parser reads the -- |label| --> pre-label syntax', () => {
+  const d = parseMermaid('A[Start] -- |proceed here| --> B[End]');
+  expect(d.edges).toHaveLength(1);
+  expect(d.edges[0].label).toBe('proceed here');
+  expect(d.edges[0].from).toBe('A');
+  expect(d.edges[0].to).toBe('B');
+});
+
+test('mermaid layering visits each node of a diamond DAG once (no exponential blow-up)', () => {
+  const lines: string[] = [];
+  const diamonds = 24;
+  lines.push('s0 --> a1');
+  lines.push('s0 --> b1');
+  for (let i = 1; i <= diamonds; i++) {
+    lines.push(`a${i} --> s${i}`);
+    lines.push(`b${i} --> s${i}`);
+    if (i < diamonds) {
+      lines.push(`s${i} --> a${i + 1}`);
+      lines.push(`s${i} --> b${i + 1}`);
+    }
+  }
+  const started = performance.now();
+  const d = parseMermaid(lines.join('\n'));
+  const elapsed = performance.now() - started;
+  expect(elapsed).toBeLessThan(1000);
+  expect(d.nodes).toHaveLength(3 * diamonds + 1);
+  expect(new Set(d.nodes.map((n) => n.id)).size).toBe(d.nodes.length);
+  expect(d.nodes.find((n) => n.id === `s${diamonds}`)?.layer).toBe(2 * diamonds);
+});
+
+test('mermaid wraps long node labels into lines sized to the capped node width', () => {
+  const long = 'Menyiapkan laporan perbandingan hasil pengukuran kualitas udara di lima kota besar';
+  const d = parseMermaid(`A[${long}] --> B[End]`);
+  const node = d.nodes.find((n) => n.id === 'A')!;
+  expect(node.width).toBeLessThanOrEqual(200);
+  expect(node.labelLines.length).toBeGreaterThan(1);
+  expect(node.labelLines.join(' ')).toBe(long);
+  for (const line of node.labelLines) expect(line.length * 7).toBeLessThanOrEqual(node.width - 16);
+  expect(node.height).toBeGreaterThan(38);
+});
+
 /**
  * Seam 2: a recorded ui.block stream renders Tier 1 components with direct
  * labels, no colour-box legend, and no big-number + small-label rows.

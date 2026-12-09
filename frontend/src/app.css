@@ -1,6 +1,8 @@
 /* Design tokens from DESIGN.md: the brand board's world (aubergine night, cream
    ink, violet and gold). Dark is the default; light reuses the same token names.
-   Every neutral is tinted from the brand violet: one grey family. */
+   Every neutral is tinted from the brand violet: one grey family.
+   Palette values here MUST mirror the artifact host theme in
+   internal/artifacts/handler.go (hostThemeCSS) — that file points back here. */
 @font-face {
   font-family: 'Gilda Display';
   src: url('/fonts/GildaDisplay-Regular.ttf') format('truetype');
@@ -141,7 +143,9 @@ h1, h2, h3 { text-wrap: balance; }
 .view.wide { max-width: 1040px; }
 .view h1 { margin: 0 0 20px; font: 400 34px/1.15 var(--serif); letter-spacing: -0.01em; white-space: normal; }
 button.primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
-button.primary:hover:not(:disabled) { background: var(--ink-btn); }
+@media (hover: hover) and (pointer: fine) {
+  button.primary:hover:not(:disabled) { background: var(--ink-btn); }
+}
 .setting-button { height: 34px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); white-space: nowrap; }
 
 @keyframes rise {

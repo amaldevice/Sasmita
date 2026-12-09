@@ -2,6 +2,12 @@ package genui
 
 // skillDocs are the only per-component documentation the agent loads. Keep them
 // compact: render_ui stays generic and these are fetched only when relevant.
+//
+// Guidance vs parser (#209): these docs emit only the documented subset
+// (mermaid: LR/TD/TB, [rect]/(rounded)/{diamond}/((circle)), --> with |label|).
+// The frontend parser (frontend/src/lib/uiblocks/mermaid.ts) deliberately
+// tolerates a graceful superset — RL/BT, stadium shapes, `-- text -->`,
+// `-- |label| -->`, extra edges — so slightly-off model output still renders.
 var skillDocs = map[string]string{
 	"chart": `chart: put small series in "values" as objects {label, value, series?}; ` +
 		`for large series use "dataRef" to a declared data key with an artifact:// source. ` +

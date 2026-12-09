@@ -40,7 +40,9 @@
     border: 1px solid var(--line-strong); border-radius: 12px; cursor: pointer;
     background: linear-gradient(135deg, var(--violet-wash), var(--raise));
   }
+  @media (hover: hover) and (pointer: fine) {
   .video-poster:hover:not(:disabled) { border-color: var(--accent); }
+  }
   .play-triangle {
     position: absolute; top: 50%; left: 50%; width: 0; height: 0;
     transform: translate(-40%, -50%);

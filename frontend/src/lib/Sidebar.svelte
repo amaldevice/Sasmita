@@ -335,10 +335,15 @@
     border-radius: var(--r-control); color: var(--side-mute);
     transition: opacity 160ms var(--ease-out), background-color 120ms var(--ease-out), transform 150ms var(--ease-out);
   }
+  @media (hover: hover) and (pointer: fine) {
   .collapse:hover:not(:disabled) { background: var(--side-hover); color: var(--side-ink); }
+  }
   /* In the rail the whole mark cell is the expand button. */
   .collapsed .collapse { position: absolute; inset: 11px 0 11px 0; width: 48px; height: 34px; opacity: 0; }
-  .collapsed .collapse:hover, .collapsed .collapse:focus-visible { opacity: 1; background: var(--side-hover); }
+  .collapsed .collapse:focus-visible { opacity: 1; background: var(--side-hover); }
+  @media (hover: hover) and (pointer: fine) {
+    .collapsed .collapse:hover { opacity: 1; background: var(--side-hover); }
+  }
 
   nav, .foot { display: grid; gap: 2px; flex: none; }
   nav { padding: 4px 0 8px; }
@@ -349,10 +354,15 @@
     color: var(--side-ink); font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden;
     transition: background-color 120ms var(--ease-out), transform 150ms var(--ease-out);
   }
+  @media (hover: hover) and (pointer: fine) {
   .row:hover:not(:disabled) { background: var(--side-hover); }
+  }
   .row.active { background: var(--side-on); }
   .icon-cell { width: 48px; display: grid; place-items: center; flex: none; color: var(--side-mute); }
-  .row:hover .icon-cell, .row.active .icon-cell { color: var(--side-ink); }
+  .row.active .icon-cell { color: var(--side-ink); }
+  @media (hover: hover) and (pointer: fine) {
+    .row:hover .icon-cell { color: var(--side-ink); }
+  }
 
   .history { flex: 1; min-height: 0; overflow: auto; transition: opacity 180ms var(--ease-out); }
   .collapsed .history { opacity: 0; pointer-events: none; overflow: hidden; }
@@ -362,7 +372,9 @@
     height: 26px; padding: 0 10px; border: 1px solid var(--side-line);
     border-radius: 999px; color: var(--side-mute); font-size: 12.5px; white-space: nowrap;
   }
+  @media (hover: hover) and (pointer: fine) {
   .filter-chip:hover:not(:disabled) { background: var(--side-hover); color: var(--side-ink); }
+  }
   .filter-chip.active { background: var(--side-on); color: var(--side-ink); }
   .project-badge {
     flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -381,7 +393,10 @@
     width: 28px; height: 28px; flex: none; display: grid; place-items: center;
     border-radius: var(--r-control); color: var(--side-mute); opacity: 0.55;
   }
-  .dots-button:hover, .dots-button[aria-expanded='true'] { background: var(--side-hover); color: var(--side-ink); opacity: 1; }
+  .dots-button[aria-expanded='true'] { background: var(--side-hover); color: var(--side-ink); opacity: 1; }
+  @media (hover: hover) and (pointer: fine) {
+    .dots-button:hover { background: var(--side-hover); color: var(--side-ink); opacity: 1; }
+  }
   .rename-form { display: flex; gap: 4px; align-items: center; padding: 3px 0 3px 8px; }
   .rename-form input {
     flex: 1; min-width: 0; height: 30px; padding: 0 8px; font-size: 13px;
@@ -391,7 +406,9 @@
     height: 30px; padding: 0 8px; flex: none; font-size: 12.5px;
     border: 1px solid var(--side-line); border-radius: var(--r-control); color: var(--side-ink);
   }
+  @media (hover: hover) and (pointer: fine) {
   .rename-form button:hover { background: var(--side-hover); }
+  }
   .recent-menu {
     display: grid; gap: 2px; margin: 2px 0 6px 12px; padding: 6px;
     border: 1px solid var(--side-line); border-radius: var(--r-control);
@@ -401,7 +418,9 @@
     display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px;
     border-radius: var(--r-control); font-size: 13px; text-align: left; color: var(--side-ink);
   }
+  @media (hover: hover) and (pointer: fine) {
   .recent-menu button:hover { background: var(--side-hover); }
+  }
   .recent-menu button.danger { color: var(--danger); }
   .move-backdrop { position: fixed; inset: 0; z-index: 59; border: 0; padding: 0; background: rgb(0 0 0 / 45%); transition: opacity 200ms var(--ease-out); }
   .move-backdrop:active:not(:disabled) { transform: none; }
@@ -428,5 +447,7 @@
     height: 32px; padding: 0 14px; font-size: 13px;
     border: 1px solid var(--side-line); border-radius: var(--r-control); color: var(--side-ink);
   }
+  @media (hover: hover) and (pointer: fine) {
   .move-actions button:hover { background: var(--side-hover); }
+  }
 </style>

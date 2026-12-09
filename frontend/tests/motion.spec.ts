@@ -89,6 +89,84 @@ test('cursor field scopes pointer vars to masked layers, not the root', async ({
   expect(scoped.dotsMx).toContain('px');
 });
 
+test('approval ring animates only transform/opacity on the ::before ring', async ({ page }) => {
+  await page.goto('/?fake=1&approval=1&step=120');
+  await page.getByTestId('composer-input').fill('Timpa chart');
+  await page.getByTestId('send-button').click();
+  const card = page.getByTestId('approval-card');
+  await expect(card).toBeVisible();
+
+  const ring = await card.evaluate((el) => {
+    const before = getComputedStyle(el, '::before');
+    // Svelte scopes keyframe names (svelte-<hash>-approval-ring): suffix-match.
+    const keyframeProps = new Set<string>();
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList;
+      try { rules = sheet.cssRules; } catch { continue; }
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSKeyframesRule && rule.name.endsWith('approval-ring')) {
+          for (const m of rule.cssText.matchAll(/([a-z-]+)\s*:/g)) keyframeProps.add(m[1]);
+        }
+      }
+    }
+    return { animationName: before.animationName, keyframeProps: [...keyframeProps] };
+  });
+  expect(ring.animationName).toContain('approval-ring');
+  expect(ring.keyframeProps.length).toBeGreaterThan(0);
+  for (const prop of ring.keyframeProps) expect(['transform', 'opacity']).toContain(prop);
+});
+
+test('composer rim is a rotating transform layer (rim-spin keyframes)', async ({ page }) => {
+  await page.goto('/?fake=1');
+  await expect(page.getByTestId('composer-input')).toBeVisible();
+  const rim = await page.evaluate(() => {
+    const beam = document.querySelector('.rim-beam');
+    let beamAnimation = '';
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList;
+      try { rules = sheet.cssRules; } catch { continue; }
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSStyleRule && rule.selectorText.includes('rim-beam') && rule.style.animationName) {
+          beamAnimation = rule.style.animationName;
+        }
+      }
+    }
+    // Svelte scopes keyframe names (svelte-<hash>-rim-spin): suffix-match.
+    const keyframeProps = new Set<string>();
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList;
+      try { rules = sheet.cssRules; } catch { continue; }
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSKeyframesRule && rule.name.endsWith('rim-spin')) {
+          for (const m of rule.cssText.matchAll(/([a-z-]+)\s*:/g)) keyframeProps.add(m[1]);
+        }
+      }
+    }
+    return { hasBeam: beam !== null, beamAnimation, keyframeProps: [...keyframeProps] };
+  });
+  expect(rim.hasBeam).toBe(true);
+  expect(rim.beamAnimation).toContain('rim-spin');
+  expect(rim.keyframeProps).toEqual(['transform']);
+});
+
+test('slash menu and Cmd+\\ toggle state instantly (no transition wait)', async ({ page }) => {
+  await page.goto('/?fake=1');
+  await page.getByTestId('composer-input').click();
+  await page.keyboard.type('/');
+  // Present immediately after the keypress — asserted synchronously, not
+  // polled until some entrance animation would have finished.
+  const slashPresent = await page.evaluate(
+    () => document.querySelector('[data-testid="slash-popover"]') !== null,
+  );
+  expect(slashPresent).toBe(true);
+
+  await page.keyboard.press('Escape');
+  const before = await page.getByTestId('sidebar').getAttribute('data-state');
+  await page.keyboard.press('Meta+Backslash');
+  const after = await page.getByTestId('sidebar').getAttribute('data-state');
+  expect(after).not.toBe(before);
+});
+
 test('reduced motion kills transitions', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/?fake=1');

@@ -59,7 +59,10 @@ Source: the brand identity board and prototype variant D on branch `prototype/br
 
 - **Signature:** on the home screen a violet bloom trails the pointer, a gold light follows closer, a dot field lights up under it, and two brand lines (a violet arc and a gold horizon) brighten where the light passes. A sheen runs along the lines once on open. CSS and SVG only, no WebGL (the one WebGL slot belongs to artifacts); the rAF loop stops once the light settles. Home only: text being read never moves for style.
 - **While working:** a violet-to-gold edge of light travels the composer rim; Send becomes Stop.
-- **Feedback:** 120–360ms, `cubic-bezier(0.23, 1, 0.32, 1)`; blocks rise in with a small blur; menus pop from their trigger; press scales to 0.94–0.97.
+- **Feedback:** 120–360ms; blocks rise in; menus pop from their trigger; press scales to 0.94–0.97. Three easing tokens, one job each:
+  - `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)` — the default: entrances, press feedback, hovers and popovers (fast start, long gentle settle).
+  - `--ease-in-out: cubic-bezier(0.65, 0, 0.35, 1)` — symmetric travel between two resting states: switch knobs and the approval ring's breathing pulse.
+  - `--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)` — large surfaces sliding in space: the sidebar rail and the artifact panel.
 - `prefers-reduced-motion`: every animation and transition jumps to its end state, and the pointer light stays still.
 
 ## Avoid

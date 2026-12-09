@@ -222,7 +222,9 @@
   h3 { margin: 18px 0 4px; color: var(--mute); font-size: 13px; font-weight: 600; }
   .head-actions { display: flex; gap: 6px; }
   button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; }
+  @media (hover: hover) and (pointer: fine) {
   button:hover:not(:disabled) { background: var(--raise); }
+  }
   button:disabled { opacity: .4; }
   .hint { margin: 2px 0 10px; color: var(--faint); font-size: 12px; }
   .master { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }

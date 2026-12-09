@@ -313,24 +313,29 @@
   let deleteTarget = $derived(shell.conversationEdit.kind === 'deleting' ? shell.conversationEdit.target : null);
   let deleteError = $derived(shell.conversationEdit.error);
   let showOnboarding = $derived(shell.overlay.kind === 'onboarding');
-  let showConnections = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'connections');
-  let showWebSearch = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'websearch');
-  let showMCP = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'mcp');
-  let showModes = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'modes');
-  let showData = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'data');
-  let showDiagnostics = $derived(shell.overlay.kind === 'settings' && shell.overlay.panel === 'diagnostics');
+  // One data-driven map drives the settings cascade (#12): panel id -> modal
+  // title i18n key. The named showX deriveds stay (template/testid seam).
+  const SETTINGS_TITLES: Record<string, 'diagnostics' | 'providerConnections' | 'webSearch' | 'mcpServers' | 'customModes' | 'dataSection'> = {
+    diagnostics: 'diagnostics',
+    connections: 'providerConnections',
+    websearch: 'webSearch',
+    mcp: 'mcpServers',
+    modes: 'customModes',
+    data: 'dataSection',
+  };
+  let settingsPanel = $derived(shell.overlay.kind === 'settings' ? shell.overlay.panel : null);
+  let showConnections = $derived(settingsPanel === 'connections');
+  let showWebSearch = $derived(settingsPanel === 'websearch');
+  let showMCP = $derived(settingsPanel === 'mcp');
+  let showModes = $derived(settingsPanel === 'modes');
+  let showData = $derived(settingsPanel === 'data');
+  let showDiagnostics = $derived(settingsPanel === 'diagnostics');
   // The one shell overlay drives a single modal shell (#210); the active
   // panel's own testids and close buttons stay untouched inside it.
   let settingsPanelTitle = $derived(
-    showDiagnostics ? i18n.t('diagnostics')
-    : showConnections ? i18n.t('providerConnections')
-    : showWebSearch ? i18n.t('webSearch')
-    : showMCP ? i18n.t('mcpServers')
-    : showModes ? i18n.t('customModes')
-    : showData ? i18n.t('dataSection')
-    : '',
+    settingsPanel && SETTINGS_TITLES[settingsPanel] ? i18n.t(SETTINGS_TITLES[settingsPanel]) : '',
   );
-  let showSettingsModal = $derived(showDiagnostics || showConnections || showWebSearch || showMCP || showModes || showData);
+  let showSettingsModal = $derived(settingsPanel !== null && settingsPanel in SETTINGS_TITLES);
   let sendNotice = $derived(shell.notice);
   let sendRefusal = $derived(shell.refusal);
 
@@ -1035,6 +1040,32 @@
 
   function focusOnMount(node: HTMLElement) {
     node.focus();
+  }
+
+  // Tab trap for the settings modal (#18): cycle focus within the modal card
+  // instead of letting it reach the page behind. Background `inert` was
+  // rejected — the Settings list stays mounted/interactive under the modal
+  // in existing flows, and the trap alone keeps keyboard users inside.
+  function trapSettingsTab(event: KeyboardEvent) {
+    if (event.key !== 'Tab') return;
+    const shell = event.currentTarget as HTMLElement;
+    const focusable = [...shell.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )].filter((el) => el.getClientRects().length > 0 && el.tabIndex >= 0);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || !shell.contains(active))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (active === last || !shell.contains(active))) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   function shortcut(event: KeyboardEvent) {
@@ -1914,12 +1945,12 @@
               data-testid="view-chat"
               aria-pressed={readingView === 'chat'}
               onclick={() => setReadingView('chat')}
-            >{i18n.t('chatView')}</button>
+            ><Icon name="chat" size={15} />{i18n.t('chatView')}</button>
             <button
               data-testid="view-baca"
               aria-pressed={readingView === 'baca'}
               onclick={() => setReadingView('baca')}
-            >{i18n.t('bacaView')}</button>
+            ><Icon name="book" size={15} />{i18n.t('bacaView')}</button>
           </div>
           <div class="segmented icons format-bar" role="group" aria-label={i18n.t('readingFormat')}>
             <button data-testid="format-one" aria-pressed={format === 'one'} aria-label={i18n.t('formatOne')} title={i18n.t('formatOne')} onclick={() => dispatch({ type: 'SET_FORMAT', format: 'one' })}><Icon name="layoutOne" size={16} /></button>
@@ -2647,12 +2678,16 @@
       role="dialog"
       aria-modal="true"
       aria-label={settingsPanelTitle}
+      tabindex="-1"
+      onkeydown={trapSettingsTab}
     >
       <button
         type="button"
         class="settings-modal-backdrop-hit"
         data-testid="settings-modal-backdrop"
         aria-label={i18n.t('closeSettingsPanel')}
+        aria-hidden="true"
+        tabindex="-1"
         onclick={() => dispatch({ type: 'CLOSE_OVERLAY' })}
       ></button>
       <div class="settings-modal-card">
@@ -2813,13 +2848,17 @@
     border-radius: var(--r-control); color: var(--mute);
     transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), transform 150ms var(--ease-out);
   }
+  @media (hover: hover) and (pointer: fine) {
   .icon-button:hover:not(:disabled) { color: var(--text); }
+  }
   .icon-button.lang { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.04em; }
   .provider-select {
     max-width: 150px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px;
     background: transparent; color: var(--mute); font-size: 13px;
   }
+  @media (hover: hover) and (pointer: fine) {
   .provider-select:hover { border-color: var(--line-strong); color: var(--text); }
+  }
 
   .segmented { display: inline-flex; flex: none; padding: 3px; gap: 2px; border-radius: 12px; background: color-mix(in oklab, var(--surface) 70%, transparent); border: 1px solid var(--line); }
   .segmented button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 9px; color: var(--mute); font-size: 13px; white-space: nowrap; transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 150ms var(--ease-out); }
@@ -2876,7 +2915,9 @@
     display: block; padding: 0; overflow: hidden; aspect-ratio: 4 / 3;
     border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
   }
+  @media (hover: hover) and (pointer: fine) {
   .bubble-image-open:hover:not(:disabled) { border-color: var(--accent); }
+  }
   .bubble-image-open :global(img) { width: 100%; height: 100%; object-fit: cover; }
   .bubble-audio { grid-column: 1 / -1; width: 100%; max-width: 360px; height: 38px; }
   .answer-title { margin: 4px 0 10px; font: 400 30px/1.15 var(--serif); letter-spacing: -0.01em; }
@@ -2901,14 +2942,18 @@
     font-size: 13px; color: var(--mute); border: 1px solid var(--line);
     border-radius: 999px; padding: 4px 12px;
   }
+  @media (hover: hover) and (pointer: fine) {
   .skills-button:hover:not(:disabled) { color: var(--text); background: var(--raise); }
+  }
   .notice { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
   .send-refusal { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--r-card); background: var(--surface); font-size: 13.5px; }
   .send-refusal p { margin: 0 0 8px; }
   .send-refusal p:last-child { margin-bottom: 0; }
   .switch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .switch-actions button { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--text); font-size: 13px; }
+  @media (hover: hover) and (pointer: fine) {
   .switch-actions button:hover { background: var(--raise); }
+  }
 
   .answer-group { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 8px; }
   .answer-group[data-format='sideBySide'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2951,6 +2996,9 @@
     transition: opacity 200ms var(--ease-out);
   }
   .settings-modal-backdrop-hit { position: absolute; inset: 0; border: 0; padding: 0; background: transparent; cursor: default; }
+  /* The full-screen backdrop is a button only so it is clickable; the global
+     press scale must never shrink it (same fix as Sidebar .move-backdrop). */
+  .settings-modal-backdrop-hit:active:not(:disabled) { transform: none; }
   .settings-modal-card {
     position: relative;
     width: min(920px, 100%); max-height: calc(100dvh - 48px); display: flex; flex-direction: column;
@@ -2962,7 +3010,8 @@
     flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 8px 10px 8px 20px; border-bottom: 1px solid var(--line);
   }
-  .settings-modal-title { font-size: 14px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Settings titles are serif per DESIGN.md ("Settings: serif title"). */
+  .settings-modal-title { font-family: var(--serif); font-size: 16px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .settings-modal-body { overflow-y: auto; min-height: 0; padding: 4px 20px 20px; }
   @starting-style {
     .settings-modal-backdrop { opacity: 0; }
@@ -2996,8 +3045,10 @@
   .project-name { display: inline-flex; align-items: center; gap: 10px; }
   .project-name :global(svg) { color: var(--mute); }
   .switch { position: relative; width: 40px; height: 24px; flex: none; padding: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 180ms var(--ease-in-out), transform 150ms var(--ease-out); }
+  @media (hover: hover) and (pointer: fine) {
   .switch:hover:not(:disabled) { background: var(--line-strong); }
-  .switch[aria-pressed='true'], .switch[aria-pressed='true']:hover:not(:disabled) { background: var(--violet); }
+  }
+  .switch[aria-pressed='true'] { background: var(--violet); }
   .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 180ms var(--ease-in-out); }
   .switch[aria-pressed='true'] .knob { transform: translateX(16px); }
   .switch-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
