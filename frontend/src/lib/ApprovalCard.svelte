@@ -38,19 +38,19 @@
         data-testid="approve-conversation"
         onclick={() => onresolve('allow_conversation')}
       >
-        {i18n.t('allowConversation')}
+        <Icon name="check" size={15} />{i18n.t('allowConversation')}
       </button>
     {/if}
     <button class="primary" data-testid="approve-once" onclick={() => onresolve('allow_once')}>
-      {i18n.t('allowOnce')}
+      <Icon name="check" size={15} />{i18n.t('allowOnce')}
     </button>
     {#if (approval.toolId !== 'websearch' || approval.projectId) && !approval.toolId.startsWith('acp:')}
       <button class="secondary" data-testid="approve-always" onclick={() => onresolve('always')}>
-        {i18n.t('allowAlways')}
+        <Icon name="lock" size={15} />{i18n.t('allowAlways')}
       </button>
     {/if}
     <button class="ghost" data-testid="deny-approval" onclick={() => onresolve('deny')}>
-      {i18n.t('deny')}
+      <Icon name="close" size={15} />{i18n.t('deny')}
     </button>
   </div>
 </section>
@@ -88,7 +88,7 @@
   dt { color: var(--mute); }
   dd { margin: 0; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-  button { height: 36px; padding: 0 14px; border-radius: var(--r-control); color: var(--text); font-size: 14px; font-weight: 500; transition: transform 150ms var(--ease-out); }
+  button { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: var(--r-control); color: var(--text); font-size: 14px; font-weight: 500; white-space: nowrap; transition: transform 150ms var(--ease-out); }
   button.primary { background: var(--ink-btn); color: var(--ink-btn-text); }
   button.secondary { border-color: var(--line-strong); }
   button.ghost { color: var(--mute); }

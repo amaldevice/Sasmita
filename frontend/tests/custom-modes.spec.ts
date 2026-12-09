@@ -33,6 +33,9 @@ test('user Modes are created, selected, duplicated and deleted', async ({ page }
   await expect(page.getByTestId('mode-readonly-notice')).toBeVisible();
 
   // The new Mode is selectable from the composer chip like a built-in.
+  // The editor lives in the settings modal (#210); dismiss it first.
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
   await page.getByTestId('nav-new-chat').click();
   await page.getByTestId('mode-chip').click();
   const option = page.getByTestId('mode-option').filter({ hasText: 'Review' }).first();
@@ -65,6 +68,8 @@ test('switching to a user Mode keeps the re-read warning', async ({ page }) => {
   await page.getByTestId('mode-name').fill('Analisis');
   await page.getByTestId('mode-tools').fill('calculator');
   await page.getByTestId('mode-save').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('mode-editor-panel')).toHaveCount(0);
   await page.getByTestId('nav-new-chat').click();
 
   await page.getByTestId('composer-input').fill('a'.repeat(20000));
