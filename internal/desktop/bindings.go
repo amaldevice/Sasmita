@@ -351,6 +351,9 @@ type Bindings interface {
 	TestConnection(ctx context.Context, profileID string) (ConnectionResultDTO, error)
 	// ListACPAgentCatalog lists connectable ACP agents with install state.
 	ListACPAgentCatalog(ctx context.Context) ([]ACPAgentCatalogDTO, error)
+	// LaunchACPTerminal opens the user's terminal on a fixed catalog
+	// install/sign-in command for one agent (never a user-supplied command).
+	LaunchACPTerminal(ctx context.Context, agentName, action string) error
 	ListWebSearchProviders(ctx context.Context) ([]WebSearchProviderDTO, error)
 	UpdateWebSearchProvider(ctx context.Context, id string, req UpdateWebSearchProviderRequestDTO) (WebSearchProviderDTO, error)
 	SetWebSearchEnabled(ctx context.Context, enabled bool) error

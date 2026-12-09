@@ -29,6 +29,7 @@
   import type { BugReport } from './lib/bugreport';
   import {
     capabilityOf,
+    connectionResultMessage,
     createConnectionIPC,
     type ACPAgent,
     type ModelInfo,
@@ -1320,7 +1321,28 @@
     models = [];
     modelId = '';
     if (!id || !connectionIPC) return;
-    models = await safe(() => connectionIPC!.listModels(id), []);
+    try {
+      models = await connectionIPC.listModels(id);
+    } catch (cause) {
+      // Surface the failure (e.g. ACP agent not signed in / binary missing)
+      // instead of an silently empty model dropdown.
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const profile = profiles.find((item) => item.id === id);
+      const binary =
+        (profile?.acpCommand ?? '').trim().split(/\s+/)[0] ||
+        acpCatalog.find((entry) => entry.name === (profile?.acpAdapter ?? '').trim().toLowerCase())?.binary ||
+        (profile?.acpAdapter ?? '').trim() ||
+        '';
+      dispatch({
+        type: 'SET_NOTICE',
+        notice: connectionResultMessage(
+          { ok: false, code: /not found/i.test(message) ? 'acp_binary_missing' : undefined, message },
+          (key) => i18n.t(key),
+          binary,
+        ),
+      });
+      return;
+    }
     // A profile's configured ACP model wins over the first listed model.
     const wanted = (profiles.find((item) => item.id === id)?.acpModel ?? '').trim();
     modelId = wanted && models.some((item) => item.id === wanted) ? wanted : models[0]?.id ?? '';

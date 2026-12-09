@@ -93,7 +93,41 @@
 
   async function loadModels() {
     if (!selectedId) return;
-    models = await ipc.listModels(selectedId);
+    try {
+      models = await ipc.listModels(selectedId);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      models = [];
+      result = {
+        ok: false,
+        code: /not found/i.test(message) ? 'acp_binary_missing' : undefined,
+        message,
+      };
+    }
+  }
+
+  let terminalLaunched = $state(false);
+
+  async function launchTerminal(entry: ACPAgent, action: string) {
+    error = '';
+    try {
+      await ipc.launchACPTerminal(entry.name, action);
+      terminalLaunched = true;
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+
+  // After a guided install/sign-in in Terminal, re-detect the agent and —
+  // for an ACP profile — immediately retest and reload its (tier-scoped)
+  // model list so the user sees exactly what their signed-in agent offers.
+  async function recheckAgents() {
+    acpCatalog = await ipc.listACPAgentCatalog().catch(() => acpCatalog);
+    terminalLaunched = false;
+    if (selectedProfile?.kind === 'acp') {
+      result = await ipc.testConnection(selectedProfile.id);
+      await loadModels();
+    }
   }
 
   async function testConnection() {
@@ -208,20 +242,36 @@
           <p class="hint">{i18n.t('acpConnectAgent')}</p>
           <div class="acp-presets" data-testid="acp-presets">
             {#each acpCatalog as entry (entry.name)}
-              <button
-                type="button"
-                class="preset"
-                data-testid={`acp-preset-${entry.name}`}
-                disabled={!entry.installed}
-                title={entry.installed ? entry.path : i18n.t('acpNotInstalled').replace('{binary}', entry.binary)}
-                onclick={() => applyPreset(entry)}
-              >
-                <span>{entry.displayName}</span>
-                <small>{entry.installed ? entry.path : i18n.t('acpNotInstalled').replace('{binary}', entry.binary)} · {entry.transport}</small>
-              </button>
+              <div class="preset">
+                <button
+                  type="button"
+                  class="preset-main"
+                  data-testid={`acp-preset-${entry.name}`}
+                  disabled={!entry.installed}
+                  title={entry.installed ? entry.path : i18n.t('acpNotInstalled').replace('{binary}', entry.binary)}
+                  onclick={() => applyPreset(entry)}
+                >
+                  <span>{entry.displayName}</span>
+                  <small>{entry.installed ? entry.path : i18n.t('acpNotInstalled').replace('{binary}', entry.binary)} · {entry.transport}</small>
+                </button>
+                {#if !entry.installed && entry.installCommand}
+                  <button type="button" class="preset-action" data-testid={`acp-install-${entry.name}`} onclick={() => void launchTerminal(entry, 'install')}>{i18n.t('acpInstall')}</button>
+                {:else if !entry.installed && entry.docsURL}
+                  <button type="button" class="preset-action" data-testid={`acp-install-${entry.name}`} onclick={() => void ipc.openExternalURL(entry.docsURL!)}>{i18n.t('acpInstallGuide')}</button>
+                {/if}
+                {#if entry.installed && entry.signInCommand}
+                  <button type="button" class="preset-action" data-testid={`acp-signin-${entry.name}`} onclick={() => void launchTerminal(entry, 'signin')}>{i18n.t('acpSignIn')}</button>
+                {/if}
+              </div>
             {/each}
           </div>
           <p class="hint">{i18n.t('acpAgentSignInNote')}</p>
+          {#if terminalLaunched}
+            <p class="hint" data-testid="acp-terminal-hint">
+              {i18n.t('acpTerminalHint')}
+              <button type="button" data-testid="acp-recheck" onclick={() => void recheckAgents()}>{i18n.t('acpRecheck')}</button>
+            </p>
+          {/if}
         {/if}
         <label for="profile-acp-adapter">{i18n.t('acpAdapter')}</label>
         <input
@@ -338,9 +388,12 @@
   .model .num { display: inline-block; margin-right: 12px; color: var(--mute); font-size: 12px; }
   .model .limited { display: inline-block; margin-right: 12px; color: var(--gold); font-size: 12px; }
   .acp-presets { display: grid; gap: 6px; margin: 2px 0 8px; }
-  .preset { text-align: left; }
-  .preset small { display: block; color: var(--mute); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .preset:disabled { opacity: 0.55; cursor: default; }
+  .preset { display: flex; gap: 6px; align-items: stretch; }
+  .preset-main { flex: 1; min-width: 0; text-align: left; }
+  .preset-main small { display: block; color: var(--mute); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preset-main:disabled { opacity: 0.55; cursor: default; }
+  .preset-action { flex: none; }
+  [data-testid='acp-terminal-hint'] button { margin-left: 8px; padding: 2px 10px; }
   .result-ok { color: var(--ok); }
   .result-bad { color: var(--danger); }
   .form-error { margin-top: 8px; color: var(--danger); }

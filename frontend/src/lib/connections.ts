@@ -29,6 +29,9 @@ export interface ACPAgent {
   transport: 'acp-stdio' | 'cli';
   installed: boolean;
   path?: string;
+  installCommand?: string;
+  signInCommand?: string;
+  docsURL?: string;
 }
 
 export interface Capabilities {
@@ -143,6 +146,9 @@ export interface ConnectionIPC {
   listModels(profileId: string): Promise<ModelInfo[]>;
   testConnection(profileId: string): Promise<ConnectionResult>;
   listACPAgentCatalog(): Promise<ACPAgent[]>;
+  /** Open the user's terminal on a fixed catalog install/sign-in command. */
+  launchACPTerminal(agentName: string, action: string): Promise<void>;
+  openExternalURL(url: string): Promise<void>;
 }
 
 const bindings = {
@@ -158,6 +164,11 @@ const bindings = {
     (id) => [id],
   ),
   listACPAgentCatalog: bind<[], ACPAgent[]>('shellService.ListACPAgentCatalog', () => []),
+  launchACPTerminal: bind<[string, string], void>(
+    'shellService.LaunchACPTerminal',
+    (agentName, action) => [agentName, action],
+  ),
+  openExternalURL: bind<[string], void>('shellService.OpenExternalURL', (url: string) => [url]),
 };
 
 export class MyGoConnectionIPC implements ConnectionIPC {
@@ -178,6 +189,12 @@ export class MyGoConnectionIPC implements ConnectionIPC {
   }
   listACPAgentCatalog(): Promise<ACPAgent[]> {
     return bindings.listACPAgentCatalog();
+  }
+  launchACPTerminal(agentName: string, action: string): Promise<void> {
+    return bindings.launchACPTerminal(agentName, action);
+  }
+  openExternalURL(url: string): Promise<void> {
+    return bindings.openExternalURL(url);
   }
 }
 
@@ -236,11 +253,11 @@ function baseline(): StoredState {
 
 /** Mirrors the Go catalog subset the fake scenarios exercise. */
 export const FAKE_ACP_CATALOG: ACPAgent[] = [
-  { name: 'codex-acp', displayName: 'Codex (ChatGPT subscription)', binary: 'codex-acp', transport: 'acp-stdio', installed: true, path: '/opt/homebrew/bin/codex-acp' },
-  { name: 'claude', displayName: 'Claude Code', binary: 'claude', transport: 'cli', installed: true, path: '/usr/local/bin/claude' },
-  { name: 'agy-acp', displayName: 'Antigravity (subscription)', binary: 'agy', transport: 'acp-stdio', installed: false },
-  { name: 'gemini', displayName: 'Gemini CLI (API key)', binary: 'gemini', transport: 'acp-stdio', installed: true, path: '/opt/homebrew/bin/gemini' },
-  { name: 'commandcode-acp', displayName: 'Command Code', binary: 'cmd', transport: 'acp-stdio', installed: false },
+  { name: 'codex-acp', displayName: 'Codex (ChatGPT subscription)', binary: 'codex-acp', transport: 'acp-stdio', installed: true, path: '/opt/homebrew/bin/codex-acp', installCommand: 'npm install -g @agentclientprotocol/codex-acp', signInCommand: 'codex login' },
+  { name: 'claude', displayName: 'Claude Code', binary: 'claude', transport: 'cli', installed: true, path: '/usr/local/bin/claude', installCommand: 'curl -fsSL https://claude.ai/install.sh | bash', signInCommand: 'claude' },
+  { name: 'agy-acp', displayName: 'Antigravity (subscription)', binary: 'agy', transport: 'acp-stdio', installed: false, installCommand: 'curl -fsSL antigravity.google/cli/install.sh | bash', signInCommand: 'agy' },
+  { name: 'gemini', displayName: 'Gemini CLI (API key)', binary: 'gemini', transport: 'acp-stdio', installed: true, path: '/opt/homebrew/bin/gemini', installCommand: 'npm install -g @google/gemini-cli', signInCommand: 'gemini' },
+  { name: 'commandcode-acp', displayName: 'Command Code', binary: 'cmd', transport: 'acp-stdio', installed: false, installCommand: 'npm i -g command-code@latest', signInCommand: 'cmd login' },
 ];
 
 /** Fake IPC for seam 2. Keys are never stored here or rendered by the UI. */
@@ -323,6 +340,18 @@ export class FakeConnectionIPC implements ConnectionIPC {
 
   async listACPAgentCatalog(): Promise<ACPAgent[]> {
     return structuredClone(FAKE_ACP_CATALOG);
+  }
+
+  /** Recorded launches/URLs for seam-2 tests of the guided wizard. */
+  terminalLaunches: Array<{ agentName: string; action: string }> = [];
+  lastExternalURL = '';
+
+  async launchACPTerminal(agentName: string, action: string): Promise<void> {
+    this.terminalLaunches.push({ agentName, action });
+  }
+
+  async openExternalURL(url: string): Promise<void> {
+    this.lastExternalURL = url;
   }
 
   async testConnection(profileId: string): Promise<ConnectionResult> {

@@ -108,6 +108,10 @@ func (s *shellService) ListACPAgentCatalog(ctx context.Context) ([]desktop.ACPAg
 	return s.bindings.ListACPAgentCatalog(ctx)
 }
 
+func (s *shellService) LaunchACPTerminal(ctx context.Context, agentName, action string) error {
+	return s.bindings.LaunchACPTerminal(ctx, agentName, action)
+}
+
 func (s *shellService) ListWebSearchProviders(ctx context.Context) ([]desktop.WebSearchProviderDTO, error) {
 	return s.bindings.ListWebSearchProviders(ctx)
 }
