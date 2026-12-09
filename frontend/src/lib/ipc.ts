@@ -855,6 +855,12 @@ export class FakeIPC implements IPC {
   }
 
   async listProjects(): Promise<Project[]> {
+    // Counts derive from the stored rows at read time, like the real store:
+    // a move or delete is visible immediately without a separate recount.
+    for (const project of this.state.projects) {
+      project.conversationCount = this.state.conversations.filter((c) => c.projectId === project.id).length;
+      project.documentCount = (this.state.documents[project.id] ?? []).length;
+    }
     return structuredClone(this.state.projects);
   }
 

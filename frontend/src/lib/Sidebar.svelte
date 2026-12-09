@@ -21,6 +21,10 @@
     onselect,
     onfilter,
     ontogglecollapse,
+    onrenameconversation = () => {},
+    onmoveconversation = () => {},
+    ondeleteconversation = () => {},
+    onexportconversation = () => {},
   }: {
     collapsed?: boolean;
     view?: ShellView;
@@ -36,6 +40,11 @@
     onselect: (id: string) => void;
     onfilter?: (filter: string) => void;
     ontogglecollapse: () => void;
+    /** Recent ⋯ menu actions, acting on any conversation (not only the open one). */
+    onrenameconversation?: (id: string, title: string) => void;
+    onmoveconversation?: (id: string, projectId: string) => void;
+    ondeleteconversation?: (conversation: Conversation) => void;
+    onexportconversation?: (id: string) => void;
   } = $props();
 
   const projectNames = $derived(Object.fromEntries(projects.map((p) => [p.id, p.name])));
@@ -63,7 +72,65 @@
     onnavigate('chat');
     onselect(id);
   }
+
+  // Recent ⋯ menu: one open menu at a time, expanded in-flow below its row so
+  // the scrolling history never clips it. Any outside click (or Escape)
+  // closes it via the window handler below.
+  let menuForId = $state<string | null>(null);
+  let movingForId = $state<string | null>(null);
+  let moveDraftProjectId = $state('');
+  let renamingId = $state<string | null>(null);
+  let renameDraft = $state('');
+
+  function closeMenus() {
+    menuForId = null;
+  }
+
+  function toggleMenu(id: string) {
+    menuForId = menuForId === id ? null : id;
+  }
+
+  function startRename(conversation: Conversation) {
+    renamingId = conversation.id;
+    renameDraft = conversation.title;
+    closeMenus();
+  }
+
+  function saveRename(event: SubmitEvent, id: string) {
+    event.preventDefault();
+    const title = renameDraft.trim();
+    renamingId = null;
+    if (title) onrenameconversation(id, title);
+  }
+
+  function startMove(conversation: Conversation) {
+    menuForId = null;
+    movingForId = conversation.id;
+    moveDraftProjectId = conversation.projectId ?? '';
+  }
+
+  function saveMove() {
+    const id = movingForId;
+    movingForId = null;
+    if (id) onmoveconversation(id, moveDraftProjectId);
+  }
+
+  function focusInput(node: HTMLInputElement) {
+    node.focus();
+    node.select();
+  }
 </script>
+
+<svelte:window
+  onclick={closeMenus}
+  onkeydown={(event) => {
+    if (event.key === 'Escape') {
+      closeMenus();
+      movingForId = null;
+      renamingId = null;
+    }
+  }}
+/>
 
 <aside
   class={['sidebar', { collapsed }]}
@@ -119,27 +186,80 @@
       >{i18n.t('filterNoProject')}</button>
     </div>
     {#each visibleConversations as conversation (conversation.id)}
-      <button
-        class={['row', 'conversation', { active: conversation.id === selectedId && view === 'chat' }]}
-        data-testid="recent-conversation"
-        title={conversation.title}
-        tabindex={collapsed ? -1 : 0}
-        aria-current={conversation.id === selectedId ? 'true' : undefined}
-        onclick={() => open(conversation.id)}
-      >
-        <span class="label-text">{conversation.title}</span>
-        {#if conversation.projectId && projectNames[conversation.projectId]}
-          <span class="project-badge" data-testid="project-badge">{projectNames[conversation.projectId]}</span>
+      <div class="conversation-wrap" data-testid="recent-conversation-item">
+        {#if renamingId === conversation.id}
+          <form class="rename-form" onsubmit={(event) => saveRename(event, conversation.id)}>
+            <input
+              data-testid="sidebar-rename-input"
+              value={renameDraft}
+              use:focusInput
+              aria-label={i18n.t('rename')}
+              oninput={(event) => (renameDraft = event.currentTarget.value)}
+            />
+            <button type="submit" data-testid="sidebar-rename-save">{i18n.t('save')}</button>
+            <button type="button" data-testid="sidebar-rename-cancel" onclick={() => (renamingId = null)}>{i18n.t('cancel')}</button>
+          </form>
+        {:else}
+          <div class="conversation-line">
+            <button
+              class={['row', 'conversation', { active: conversation.id === selectedId && view === 'chat' }]}
+              data-testid="recent-conversation"
+              title={conversation.title}
+              tabindex={collapsed ? -1 : 0}
+              aria-current={conversation.id === selectedId ? 'true' : undefined}
+              onclick={() => open(conversation.id)}
+            >
+              <span class="label-text">{conversation.title}</span>
+              {#if conversation.projectId && projectNames[conversation.projectId]}
+                <span class="project-badge" data-testid="project-badge">{projectNames[conversation.projectId]}</span>
+              {/if}
+              {#if badges[conversation.id]}
+                <span
+                  class={['badge', { finished: badges[conversation.id] === 'finished' }]}
+                  data-testid="sidebar-badge"
+                  data-kind={badges[conversation.id]}
+                  title={badges[conversation.id] === 'waiting' ? i18n.t('waitingElsewhere') : i18n.t('finishedElsewhere')}
+                ></span>
+              {/if}
+            </button>
+            <button
+              class="dots-button"
+              data-testid="recent-conversation-menu"
+              aria-label={i18n.t('conversationActions')}
+              aria-haspopup="menu"
+              aria-expanded={menuForId === conversation.id}
+              title={i18n.t('conversationActions')}
+              onclick={(event) => {
+                event.stopPropagation();
+                toggleMenu(conversation.id);
+              }}
+            ><Icon name="dots" size={16} /></button>
+          </div>
         {/if}
-        {#if badges[conversation.id]}
-          <span
-            class={['badge', { finished: badges[conversation.id] === 'finished' }]}
-            data-testid="sidebar-badge"
-            data-kind={badges[conversation.id]}
-            title={badges[conversation.id] === 'waiting' ? i18n.t('waitingElsewhere') : i18n.t('finishedElsewhere')}
-          ></span>
+        {#if menuForId === conversation.id}
+          <div class="recent-menu" role="menu" data-testid="sidebar-conversation-menu">
+            <button role="menuitem" data-testid="sidebar-menu-rename" onclick={() => startRename(conversation)}><Icon name="pencil" size={15} />{i18n.t('rename')}</button>
+            <button role="menuitem" data-testid="sidebar-menu-move" onclick={() => startMove(conversation)}><Icon name="folder" size={15} />{i18n.t('moveConversation')}</button>
+            <button
+              role="menuitem"
+              data-testid="sidebar-menu-export"
+              onclick={() => {
+                closeMenus();
+                onexportconversation(conversation.id);
+              }}
+            ><Icon name="file" size={15} />{i18n.t('exportConversation')}</button>
+            <button
+              role="menuitem"
+              class="danger"
+              data-testid="sidebar-menu-delete"
+              onclick={() => {
+                closeMenus();
+                ondeleteconversation(conversation);
+              }}
+            ><Icon name="trash" size={15} />{i18n.t('deleteConversation')}</button>
+          </div>
         {/if}
-      </button>
+      </div>
     {/each}
   </div>
 
@@ -156,6 +276,34 @@
     </button>
   </div>
 </aside>
+
+{#if movingForId}
+  <button type="button" class="move-backdrop" aria-label={i18n.t('cancel')} onclick={() => (movingForId = null)}></button>
+  <div
+    class="move-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-label={i18n.t('moveConversation')}
+    data-testid="sidebar-move-dialog"
+  >
+    <h2>{i18n.t('moveConversation')}</h2>
+    <select
+      data-testid="sidebar-move-select"
+      value={moveDraftProjectId}
+      aria-label={i18n.t('project')}
+      onchange={(event) => (moveDraftProjectId = event.currentTarget.value)}
+    >
+      <option value="">{i18n.t('noProject')}</option>
+      {#each projects as project (project.id)}
+        <option value={project.id}>{project.name}</option>
+      {/each}
+    </select>
+    <div class="move-actions">
+      <button data-testid="sidebar-move-save" onclick={saveMove}>{i18n.t('save')}</button>
+      <button data-testid="sidebar-move-cancel" onclick={() => (movingForId = null)}>{i18n.t('cancel')}</button>
+    </div>
+  </div>
+{/if}
 
 <style>
   .sidebar {
@@ -222,4 +370,53 @@
   .conversation .label-text { flex: 1; }
   .badge { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--gold); }
   .badge.finished { background: var(--ok); }
+
+  .conversation-wrap { position: relative; }
+  .conversation-line { display: flex; align-items: center; gap: 2px; }
+  .conversation-line .conversation { flex: 1; min-width: 0; }
+  .dots-button {
+    width: 28px; height: 28px; flex: none; display: grid; place-items: center;
+    border-radius: var(--r-control); color: var(--side-mute); opacity: 0.55;
+  }
+  .dots-button:hover, .dots-button[aria-expanded='true'] { background: var(--side-hover); color: var(--side-ink); opacity: 1; }
+  .rename-form { display: flex; gap: 4px; align-items: center; padding: 3px 0 3px 8px; }
+  .rename-form input {
+    flex: 1; min-width: 0; height: 30px; padding: 0 8px; font-size: 13px;
+    background: transparent; border: 1px solid var(--side-line); border-radius: var(--r-control); color: var(--side-ink);
+  }
+  .rename-form button {
+    height: 30px; padding: 0 8px; flex: none; font-size: 12.5px;
+    border: 1px solid var(--side-line); border-radius: var(--r-control); color: var(--side-ink);
+  }
+  .rename-form button:hover { background: var(--side-hover); }
+  .recent-menu {
+    display: grid; gap: 2px; margin: 2px 0 6px 12px; padding: 6px;
+    border: 1px solid var(--side-line); border-radius: var(--r-control);
+    background: var(--surface); box-shadow: var(--shadow);
+  }
+  .recent-menu button {
+    display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px;
+    border-radius: var(--r-control); font-size: 13px; text-align: left; color: var(--side-ink);
+  }
+  .recent-menu button:hover { background: var(--side-hover); }
+  .recent-menu button.danger { color: var(--danger); }
+  .move-backdrop { position: fixed; inset: 0; z-index: 59; border: 0; padding: 0; background: rgb(0 0 0 / 45%); }
+  .move-dialog {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 60;
+    width: min(340px, 90vw); display: grid; gap: 12px; padding: 20px;
+    background: var(--surface); border: 1px solid var(--side-line);
+    border-radius: var(--r-control); box-shadow: var(--shadow); color: var(--side-ink);
+  }
+  .move-dialog h2 { font-size: 16px; }
+  .move-dialog select {
+    height: 36px; padding: 0 10px; font-size: 14px;
+    background: transparent; border: 1px solid var(--side-line);
+    border-radius: var(--r-control); color: var(--side-ink);
+  }
+  .move-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .move-actions button {
+    height: 32px; padding: 0 14px; font-size: 13px;
+    border: 1px solid var(--side-line); border-radius: var(--r-control); color: var(--side-ink);
+  }
+  .move-actions button:hover { background: var(--side-hover); }
 </style>

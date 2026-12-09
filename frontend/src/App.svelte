@@ -856,6 +856,7 @@
     );
     if (!created) return;
     conversations = [created, ...conversations];
+    await refreshProjects();
     activateNewConversation(await ipc.getConversation(created.id));
   }
 
@@ -1189,6 +1190,7 @@
     if (!ipc) return;
     const created = await ipc.createConversation('p1', i18n.t('newTitle'), 'chat');
     conversations = [created, ...conversations];
+    await refreshProjects();
     activateNewConversation(await ipc.getConversation(created.id));
   }
 
@@ -1436,11 +1438,15 @@
     compactionSummary = record.summary;
   }
 
-  async function exportConversation() {
-    if (!ipc || !selectedId) return;
+  async function exportConversationById(conversationId: string) {
+    if (!ipc || !conversationId) return;
     dispatch({ type: 'CLOSE_MENU' });
-    const result = await ipc.exportConversation(selectedId);
+    const result = await ipc.exportConversation(conversationId);
     if (result.path) exportPath = result.markdownPath;
+  }
+
+  async function exportConversation() {
+    return exportConversationById(selectedId);
   }
 
   // Built-in slash commands from the "/" popover run shell actions directly,
@@ -1719,15 +1725,26 @@
     dispatch({ type: 'START_RENAME', draft: detail.conversation.title });
   }
 
+  // Rename works for ANY conversation (header form or Recent ⋯ menu), not
+  // only the open one; read models update only when the target is open.
+  async function renameConversationById(conversationId: string, title: string): Promise<void> {
+    if (!ipc) return;
+    const updated = await ipc.renameConversation(conversationId, title);
+    conversations = conversations.map((c) => (c.id === updated.id ? updated : c));
+    if (detail?.conversation.id === updated.id) {
+      detail = { ...detail, conversation: updated };
+    }
+    searchResults = searchResults.map((r) =>
+      r.conversationId === updated.id ? { ...r, title: updated.title } : r,
+    );
+  }
+
   async function saveRename(event: SubmitEvent) {
     event.preventDefault();
     if (!ipc || !detail) return;
     const title = renameDraft.trim();
     if (!title) return;
-    const updated = await ipc.renameConversation(detail.conversation.id, title);
-    detail = { ...detail, conversation: updated };
-    conversations = conversations.map((c) => (c.id === updated.id ? updated : c));
-    searchResults = searchResults.map((r) => (r.conversationId === updated.id ? { ...r, title } : r));
+    await renameConversationById(detail.conversation.id, title);
     dispatch({ type: 'EDIT_SUCCEEDED' });
   }
 
@@ -1740,9 +1757,12 @@
   }
 
   // Deletion is always confirmed by the user, never inferred or automatic.
-  function askDelete() {
-    if (!detail) return;
-    dispatch({ type: 'ASK_DELETE', target: detail.conversation });
+  // The header menu deletes the open conversation; the Recent ⋯ menu passes
+  // its own target. confirmDelete already handles any target.
+  function askDelete(target?: Conversation) {
+    const conversation = target ?? detail?.conversation;
+    if (!conversation) return;
+    dispatch({ type: 'ASK_DELETE', target: conversation });
   }
 
   function cancelDelete() {
@@ -1799,6 +1819,7 @@
       if (next) await hydrateConversation(next.id);
     }
     await refreshBadges();
+    await refreshProjects();
     await refreshSearch();
   }
 </script>
@@ -1820,6 +1841,10 @@
     onselect={(id) => void select(id)}
     onfilter={(next) => (projectFilter = next)}
     ontogglecollapse={() => dispatch({ type: 'TOGGLE_SIDEBAR' })}
+    onrenameconversation={(id, title) => void renameConversationById(id, title)}
+    onmoveconversation={(id, projectId) => void moveConversationToProject(id, projectId)}
+    ondeleteconversation={(conversation) => askDelete(conversation)}
+    onexportconversation={(id) => void exportConversationById(id)}
   />
 
   <main class={['panel', { hidden: panelArtifact && panelState === 'fullscreen' }]}>
@@ -1898,7 +1923,7 @@
                 <button role="menuitem" data-testid="export-conversation" onclick={() => void exportConversation()}>
                   <Icon name="file" size={16} />{i18n.t('exportConversation')}
                 </button>
-                <button role="menuitem" class="danger" data-testid="delete-button" onclick={askDelete}>
+                <button role="menuitem" class="danger" data-testid="delete-button" onclick={() => askDelete()}>
                   <Icon name="trash" size={16} />{i18n.t('deleteConversation')}
                 </button>
               </div>
@@ -1936,30 +1961,6 @@
           <button data-testid="move-cancel" onclick={() => dispatch({ type: 'CANCEL_EDIT' })}>{i18n.t('cancel')}</button>
         </div>
       {/if}
-      {#if deleteTarget}
-        <div class="confirm-backdrop">
-          <div
-            class="confirm"
-            role="dialog"
-            aria-modal="true"
-            aria-label={i18n.t('deleteConversation')}
-            data-testid="delete-confirm"
-          >
-            <h2>{i18n.t('deleteConversation')}</h2>
-            <p>{i18n.t('deleteConversationBody').replace('{title}', deleteTarget.title)}</p>
-            {#if deleteError}
-              <p class="notice" role="alert">{deleteError}</p>
-            {/if}
-            <div class="confirm-actions">
-              <button data-testid="delete-cancel" onclick={cancelDelete}>{i18n.t('cancel')}</button>
-              <button class="danger" data-testid="delete-confirm-button" onclick={() => void confirmDelete()}>
-                {i18n.t('deleteConversationConfirm')}
-              </button>
-            </div>
-          </div>
-        </div>
-      {/if}
-
       <div class="thread" data-testid="thread" bind:this={threadEl} onscroll={trackThreadScroll}>
         {#if interrupted}
           <InterruptedRun run={interrupted} onContinue={() => void continueRun()} />
@@ -2663,6 +2664,32 @@
       onCopy={(text) => copyDiagnostics(text)}
     />
   {/if}
+  {#if deleteTarget}
+    <div class="confirm-backdrop">
+      <div
+        class="confirm"
+        role="dialog"
+        aria-modal="true"
+        aria-label={i18n.t('deleteConversation')}
+        data-testid="delete-confirm"
+      >
+        <h2>{i18n.t('deleteConversation')}</h2>
+        <p>{i18n.t('deleteConversationBody').replace('{title}', deleteTarget.title)}</p>
+        {#if deleteError}
+          <p class="notice" role="alert">{deleteError}</p>
+        {/if}
+        <div class="confirm-actions">
+          <button data-testid="delete-cancel" onclick={cancelDelete}>{i18n.t('cancel')}</button>
+          <button class="danger" data-testid="delete-confirm-button" onclick={() => void confirmDelete()}>
+            {i18n.t('deleteConversationConfirm')}
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+  {#if exportPath && view !== 'chat' && view !== 'baca'}
+    <p class="notice export-notice" data-testid="export-status" role="status">{i18n.t('exportDone')} <code>{exportPath}</code></p>
+  {/if}
   {#if skillsOpen}
     <SkillsDrawer
       open={skillsOpen}
@@ -2721,6 +2748,7 @@
   .menu button :global(svg) { color: var(--mute); }
 
   .confirm-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 35%); }
+  .export-notice { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 45; }
   .confirm { width: min(460px, 100%); padding: 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow); }
   .confirm h2 { margin: 0 0 10px; font-family: var(--serif); font-size: 22px; }
   .confirm p { margin: 0 0 16px; font-size: 14px; line-height: 1.6; }
