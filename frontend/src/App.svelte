@@ -1329,9 +1329,9 @@
       const message = cause instanceof Error ? cause.message : String(cause);
       const profile = profiles.find((item) => item.id === id);
       const binary =
-        profile?.acpCommand.trim().split(/\s+/)[0] ||
-        acpCatalog.find((entry) => entry.name === profile?.acpAdapter.trim().toLowerCase())?.binary ||
-        profile?.acpAdapter.trim() ||
+        (profile?.acpCommand ?? '').trim().split(/\s+/)[0] ||
+        acpCatalog.find((entry) => entry.name === (profile?.acpAdapter ?? '').trim().toLowerCase())?.binary ||
+        (profile?.acpAdapter ?? '').trim() ||
         '';
       dispatch({
         type: 'SET_NOTICE',
