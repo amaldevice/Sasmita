@@ -26,6 +26,9 @@ export interface AddProviderProfileRequestDTO {
   apiKey: string;
   auth: string;
   headers: Record<string, string>;
+  acpAdapter: string;
+  acpCommand: string;
+  acpModel: string;
 }
 
 /**
@@ -417,6 +420,9 @@ export interface ProviderProfileDTO {
   baseUrl: string;
   auth: string;
   headers: Record<string, string>;
+  acpAdapter: string;
+  acpCommand: string;
+  acpModel: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -537,12 +543,15 @@ export interface SkillSettingsDTO {
 
 /**
  * SkillSummaryDTO is one row of the skill catalog: Tier 1 metadata only,
- * never the body. The UI uses it for the "/" autocomplete and chips.
+ * never the body. AllowedTools rides along so the drawer can warn about
+ * Mode-incompatible tools without one GetSkill round-trip per visible skill.
+ * The UI uses it for the "/" autocomplete and chips.
  */
 export interface SkillSummaryDTO {
   name: string;
   description: string;
   source: string;
+  allowedTools?: string[];
   disableModelInvocation: boolean;
   internal: boolean;
 }
@@ -601,6 +610,9 @@ export interface UpdateProviderProfileRequestDTO {
   apiKey: string;
   auth: string | null;
   headers: Record<string, string>;
+  acpAdapter: string;
+  acpCommand: string;
+  acpModel: string;
 }
 
 export interface UpdateWebSearchProviderRequestDTO {

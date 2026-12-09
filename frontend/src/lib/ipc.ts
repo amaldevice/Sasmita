@@ -362,7 +362,7 @@ export class MyGoIPC implements IPC {
   async listSkills(): Promise<SkillList> {
     const report = await shellService.listSkills();
     return {
-      skills: report.skills,
+      skills: report.skills.map((skill) => ({ ...skill, allowedTools: skill.allowedTools ?? [] })),
       needsTrust: report.needsTrust ?? [],
       warnings: report.warnings ?? [],
     };
@@ -855,6 +855,12 @@ export class FakeIPC implements IPC {
   }
 
   async listProjects(): Promise<Project[]> {
+    // Counts derive from the stored rows at read time, like the real store:
+    // a move or delete is visible immediately without a separate recount.
+    for (const project of this.state.projects) {
+      project.conversationCount = this.state.conversations.filter((c) => c.projectId === project.id).length;
+      project.documentCount = (this.state.documents[project.id] ?? []).length;
+    }
     return structuredClone(this.state.projects);
   }
 
@@ -977,7 +983,7 @@ export class FakeIPC implements IPC {
   async listSkills(): Promise<SkillList> {
     const skills = [...this.state.skills].sort((a, b) => a.name.localeCompare(b.name));
     return structuredClone({
-      skills: skills.map(({ body: _body, dir: _dir, allowedTools: _t, tags: _g, version: _v, author: _a, ...summary }) => summary),
+      skills: skills.map(({ body: _body, dir: _dir, tags: _g, version: _v, author: _a, ...summary }) => summary),
       needsTrust: [...this.state.skillNeedsTrust],
       warnings: [],
     });

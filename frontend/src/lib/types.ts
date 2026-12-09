@@ -247,6 +247,8 @@ export interface SkillSummary {
   name: string;
   description: string;
   source: string;
+  /** Declared tools hint (UI warning only); rides along so the drawer needs no per-skill detail fetches. */
+  allowedTools?: string[];
   disableModelInvocation: boolean;
   internal: boolean;
 }

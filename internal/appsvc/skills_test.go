@@ -169,3 +169,69 @@ func TestSkillSettingsAndTrust(t *testing.T) {
 		t.Fatal("deleting an unlisted skill should fail")
 	}
 }
+
+// The scan is memoized per roots signature: a skill appearing on disk inside
+// the TTL stays invisible until a service mutation (save/delete/toggle)
+// invalidates the cache, which is what keeps the drawer instant.
+func TestListSkillsCacheInvalidatesOnMutations(t *testing.T) {
+	svc, home := newSkillService(t)
+	ctx := t.Context()
+
+	writeHomeSkill(t, home, "own", "Mine.")
+	report, err := svc.ListSkills(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := report.Skills["own"]; !ok {
+		t.Fatal("user skill must list")
+	}
+
+	// On-disk addition inside the TTL is served from cache.
+	writeHomeSkill(t, home, "ghost", "Sneaky.")
+	report, _ = svc.ListSkills(ctx)
+	if _, ok := report.Skills["ghost"]; ok {
+		t.Fatal("cached scan should not see the on-disk addition yet")
+	}
+
+	// SaveSkill invalidates: both the saved pack and the on-disk one list.
+	if _, err := svc.SaveSkill(ctx, "fresh", "---\nname: fresh\ndescription: New.\n---\nB.\n"); err != nil {
+		t.Fatal(err)
+	}
+	report, _ = svc.ListSkills(ctx)
+	if _, ok := report.Skills["fresh"]; !ok {
+		t.Fatal("saved skill must list immediately")
+	}
+	if _, ok := report.Skills["ghost"]; !ok {
+		t.Fatal("on-disk skill must list after invalidation")
+	}
+
+	// DeleteSkill invalidates too.
+	if err := svc.DeleteSkill(ctx, "fresh"); err != nil {
+		t.Fatal(err)
+	}
+	report, _ = svc.ListSkills(ctx)
+	if _, ok := report.Skills["fresh"]; ok {
+		t.Fatal("deleted skill must disappear immediately")
+	}
+
+	// The global-source toggle changes the roots signature.
+	agentsSkill := filepath.Join(home, ".agents", "skills", "shared")
+	if err := os.MkdirAll(agentsSkill, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := "---\nname: shared\ndescription: Shared.\n---\nS.\n"
+	if err := os.WriteFile(filepath.Join(agentsSkill, "SKILL.md"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, _ = svc.ListSkills(ctx)
+	if _, ok := report.Skills["shared"]; ok {
+		t.Fatal("global tree must stay hidden while the toggle is off")
+	}
+	if err := svc.SetSkillsIncludeGlobalAgents(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	report, _ = svc.ListSkills(ctx)
+	if _, ok := report.Skills["shared"]; !ok {
+		t.Fatal("global skill must list after toggling on")
+	}
+}

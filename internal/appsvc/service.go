@@ -122,6 +122,10 @@ type Service struct {
 	// modeResolver overlays persisted user Modes on the read-only catalog.
 	modeResolver *modes.Resolver
 
+	// skillsCache memoizes the last skill scan; see skills.go.
+	skillsMu    sync.Mutex
+	skillsCache *skillsScanCache
+
 	limitedMu      sync.RWMutex
 	limitedSupport map[string]bool
 

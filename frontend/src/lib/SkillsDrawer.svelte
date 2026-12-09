@@ -10,6 +10,7 @@
     settings,
     modeToolIds = [],
     activeSkills = [],
+    toggleBusy = false,
     onclose = () => {},
     onskilltoggle = () => {},
     onloaddetail = async () => null as unknown as SkillDetail,
@@ -25,6 +26,8 @@
     /** Declared toolset of the active Mode; empty means an open built-in. */
     modeToolIds?: string[];
     activeSkills?: string[];
+    /** True while the global-source toggle round-trip is in flight. */
+    toggleBusy?: boolean;
     onclose?: () => void;
     onskilltoggle?: (name: string) => void;
     onloaddetail?: (name: string) => Promise<SkillDetail>;
@@ -47,31 +50,15 @@
 
   const parsed = $derived(importText.trim() ? parseSkillMd(importText) : null);
 
-  // The installed tab needs each pack's allowedTools for the Mode warning,
-  // so details load once per visible skill (cached by name).
+  // A new drawer session starts clean: a failure from a previous toggle must
+  // not stick to the top of the drawer after the catalog has loaded fine.
   $effect(() => {
-    if (!open || tab !== 'installed') return;
-    for (const skill of report.skills) {
-      if (!details[skill.name] && loadingDetail !== skill.name) {
-        loadingDetail = skill.name;
-        void onloaddetail(skill.name)
-          .then((detail) => {
-            details[detail.name] = detail;
-          })
-          .catch((cause: unknown) => {
-            actionError = cause instanceof Error ? cause.message : String(cause);
-          })
-          .finally(() => {
-            if (loadingDetail === skill.name) loadingDetail = null;
-          });
-      }
-    }
+    if (open) actionError = null;
   });
 
   function warnTools(skill: SkillSummary): string[] {
     if (modeToolIds.length === 0) return [];
-    const detail = details[skill.name];
-    const tools = detail?.allowedTools ?? [];
+    const tools = skill.allowedTools ?? details[skill.name]?.allowedTools ?? [];
     return tools.filter((tool) => !modeToolIds.includes(tool));
   }
 
@@ -83,8 +70,10 @@
     expanded = name;
     if (!details[name]) {
       loadingDetail = name;
+      actionError = null;
       try {
         details[name] = await onloaddetail(name);
+        actionError = null;
       } catch (cause) {
         actionError = cause instanceof Error ? cause.message : String(cause);
         expanded = null;
@@ -149,9 +138,11 @@
             type="checkbox"
             data-testid="skills-global-toggle"
             checked={settings?.includeGlobalAgents ?? false}
+            disabled={toggleBusy}
             onchange={(e) => ontoggleglobal(e.currentTarget.checked)}
           />
           <span>{i18n.t('skillGlobalToggle')}</span>
+          {#if toggleBusy}<span class="loading" data-testid="skills-global-toggle-busy" aria-live="polite">…</span>{/if}
         </label>
         {#if (report.needsTrust ?? []).length > 0}
           <section aria-label={i18n.t('skillTrustTitle')}>
