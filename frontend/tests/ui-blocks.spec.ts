@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { initialCommitState, reduceCommit } from '../src/lib/uiblocks/commitState';
+import { parseMermaid } from '../src/lib/uiblocks/mermaid';
 
 /**
  * Ticket #128: a Tier 1 UI block commits view-local state through a small
@@ -19,6 +20,80 @@ test('commit state cancels the pending patch when the block id changes', () => {
   expect(s.phase).toBe('committing');
   s = reduceCommit(s, { type: 'SAVED' });
   expect(s.phase).toBe('saved');
+});
+
+/** Pure parser: linear chain layers nodes in order without leaking syntax. */
+test('mermaid parser layers a linear chain in order', () => {
+  const d = parseMermaid('A[Start] --> B[Round] --> C[End]');
+  expect(d.nodes.map((n) => n.label)).toEqual(['Start', 'Round', 'End']);
+  expect(d.edges.map((e) => [e.from, e.to])).toEqual([['A', 'B'], ['B', 'C']]);
+  expect(d.nodes.map((n) => n.layer)).toEqual([0, 1, 2]);
+  expect(d.nodes[0].y).toBeLessThan(d.nodes[1].y);
+  expect(d.nodes[1].y).toBeLessThan(d.nodes[2].y);
+  for (const e of d.edges) {
+    expect(e.path).toContain('M');
+    expect(e.arrowPoints).not.toBe('');
+  }
+});
+
+/** Pure parser: graph LR with diamond, labeled branches and a cycle. */
+test('mermaid parser handles graph LR diamonds, labels and cycle back-edges', () => {
+  const d = parseMermaid(
+    ['graph LR', 'A[Start] --> B{Valid?}', 'B -->|Yes| C[End]', 'B -->|No| B', 'C --> A'].join('\n'),
+  );
+  expect(d.direction).toBe('LR');
+  expect(d.nodes.map((n) => n.label)).toEqual(['Start', 'Valid?', 'End']);
+  expect(d.nodes.find((n) => n.id === 'B')?.shape).toBe('diamond');
+  for (const n of d.nodes) {
+    expect(n.label).not.toContain('graph');
+    expect(n.label).not.toContain('|');
+    expect(n.label).not.toContain('-->');
+  }
+  expect(d.edges.map((e) => e.label)).toEqual([undefined, 'Yes', 'No', undefined, undefined]);
+  expect(d.edges.map((e) => [e.from, e.to])).toContainEqual(['C', 'A']);
+  expect(d.edges.map((e) => [e.from, e.to])).toContainEqual(['B', 'B']);
+  const byId = Object.fromEntries(d.nodes.map((n) => [n.id, n]));
+  expect(byId.A.x).toBeLessThan(byId.B.x);
+  expect(byId.B.x).toBeLessThanOrEqual(byId.C.x);
+  for (const e of d.edges) expect(e.path.startsWith('M')).toBe(true);
+  expect(d.width).toBeGreaterThan(byId.C.x + byId.C.width / 2);
+  expect(d.height).toBeGreaterThan(0);
+});
+
+/** Pure parser: shapes, chained edges, TB header, comments and directives ignored. */
+test('mermaid parser handles shapes, chains and ignores directives', () => {
+  const d = parseMermaid(
+    [
+      'flowchart TB',
+      '%% a comment',
+      'A(first) --> B((Two)) --> C[Three]',
+      'D',
+      'classDef hot fill:#000',
+      'subgraph Group',
+      'E -->|labelled| F',
+      'end',
+    ].join('\n'),
+  );
+  expect(d.direction).toBe('TB');
+  const byId = Object.fromEntries(d.nodes.map((n) => [n.id, n]));
+  expect(byId.A.shape).toBe('rounded');
+  expect(byId.B.shape).toBe('circle');
+  expect(byId.C.shape).toBe('rect');
+  expect(byId.A.label).toBe('first');
+  expect(byId.D.label).toBe('D');
+  expect(byId.E.label).toBe('E');
+  expect(d.edges.find((e) => e.from === 'E' && e.to === 'F')?.label).toBe('labelled');
+  expect(d.nodes.map((n) => n.id)).not.toContain('classDef');
+  expect(d.nodes.map((n) => n.id)).not.toContain('subgraph');
+  expect(d.nodes.map((n) => n.id)).not.toContain('end');
+  expect(byId.A.y).toBeLessThan(byId.B.y);
+});
+
+/** Pure parser: `-- text -->` edge labels and quoted labels. */
+test('mermaid parser handles inline edge labels and quoted node labels', () => {
+  const d = parseMermaid('A["Start now"] -- proceed --> B[End]');
+  expect(d.nodes.map((n) => n.label)).toEqual(['Start now', 'End']);
+  expect(d.edges[0].label).toBe('proceed');
 });
 
 /**
@@ -41,6 +116,13 @@ test('renders chart, table, mermaid, KPI and math with direct labels', async ({ 
   await expect(block.getByTestId('ui-table').locator('tbody tr')).toHaveCount(5);
   await expect(block.getByTestId('ui-mermaid-node')).toHaveCount(3);
   await expect(block.getByTestId('ui-mermaid')).toContainText('Start');
+  const mermaid = block.getByTestId('ui-mermaid');
+  await expect(mermaid.locator('svg')).toBeVisible();
+  await expect(mermaid.locator('svg polygon.node-shape')).toHaveCount(1);
+  await expect(mermaid.locator('svg path')).not.toHaveCount(0);
+  await expect(mermaid).toContainText('Yes');
+  await expect(mermaid).not.toContainText('graph LR');
+  await expect(mermaid).not.toContainText('|Yes|');
   await expect(block.getByTestId('ui-kpi-metric')).toHaveCount(2);
   await expect(block.getByTestId('ui-math')).toContainText('E = mc^2');
   await expect(page.getByTestId('legend')).toHaveCount(0);

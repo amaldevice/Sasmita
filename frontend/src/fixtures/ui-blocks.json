@@ -36,7 +36,7 @@
           { "id": "show-errors", "type": "toggle", "label": "Show errors", "bind": "state.showErrors" },
           { "id": "err-chart", "type": "chart", "label": "Error by threshold", "values": [{ "label": "0", "value": 1 }, { "label": "1", "value": 4 }, { "label": "2", "value": 9 }] },
           { "id": "samples", "type": "table", "label": "Samples", "dataRef": "data.grid" },
-          { "id": "flow", "type": "mermaid", "label": "Flow", "source": "A[Start] --> B[Round] --> C[End]" },
+          { "id": "flow", "type": "mermaid", "label": "Flow", "source": "graph LR\nA[Start] --> B{Valid?}\nB -->|Yes| C[End]\nB -->|No| B\nC --> A" },
           { "id": "metrics", "type": "kpi", "label": "Summary", "values": [{ "label": "Bias", "value": "0.11" }, { "label": "Latency", "value": "12 ms" }] },
           { "id": "formula", "type": "math", "label": "Formula", "source": "E = mc^2" }
         ]
