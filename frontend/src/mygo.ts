@@ -26,6 +26,9 @@ export interface AddProviderProfileRequestDTO {
   apiKey: string;
   auth: string;
   headers: Record<string, string>;
+  acpAdapter: string;
+  acpCommand: string;
+  acpModel: string;
 }
 
 /**
@@ -417,6 +420,9 @@ export interface ProviderProfileDTO {
   baseUrl: string;
   auth: string;
   headers: Record<string, string>;
+  acpAdapter: string;
+  acpCommand: string;
+  acpModel: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -601,6 +607,9 @@ export interface UpdateProviderProfileRequestDTO {
   apiKey: string;
   auth: string | null;
   headers: Record<string, string>;
+  acpAdapter: string;
+  acpCommand: string;
+  acpModel: string;
 }
 
 export interface UpdateWebSearchProviderRequestDTO {
