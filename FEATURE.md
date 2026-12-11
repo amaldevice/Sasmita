@@ -64,6 +64,6 @@ This is the inventory of Sasmita's current early-preview build. It describes shi
 
 ## Verification status
 
-- Covered by automated checks: Go unit and seam-1 integration tests, 95 Playwright seam-2 tests, `svelte-check`, frontend build, and an arm64 cross-compile in CI.
+- Covered by automated checks: Go unit and seam-1 integration tests, Playwright seam-2 tests (`frontend/tests/`), `svelte-check`, the CSS motion lint (`npm run lint:css`), frontend build, and an arm64 cross-compile in CI.
 - Still manual on the packaged app: WKWebView enforcement of the artifact CSP and bridge isolation, real freeze detection and reload recovery, per-iframe memory, idle/chat RSS, and startup time. Evidence and remaining checks are in `docs/benchmarks/`.
-- Not in this build: MCP servers, Data Analyst Mode with spreadsheet/PDF parsing, long-form generation, Windows/Linux, auto-update, and Developer ID notarization.
+- Not in this build: Windows/Linux, auto-update, and Developer ID notarization. (MCP servers, Data Analyst Mode with spreadsheet/PDF parsing, and long-form generation ship in this build — see the sections above.)

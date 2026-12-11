@@ -1,0 +1,32 @@
+name: formal-verify
+
+on:
+  pull_request:
+    paths:
+      - 'internal/mcp/**'
+      - 'internal/domain/**'
+      - 'internal/runtime/**'
+      - 'internal/policy/**'
+      - 'internal/appsvc/**'
+      - 'internal/persistence/**'
+      - 'internal/agent/**'
+      - 'frontend/src/lib/runState.ts'
+      - 'frontend/src/lib/run.svelte.ts'
+      - 'frontend/src/App.svelte'
+      - 'frontend/src/lib/Activity.svelte'
+      - '.agents/skills/verify-*/**'
+      - '.agents/skills/statechart/**'
+      - 'scripts/verify-formal.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tla:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - name: Run TLA+ verification skills
+        run: bash scripts/verify-formal.sh

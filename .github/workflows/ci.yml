@@ -33,6 +33,9 @@ jobs:
       - name: Check frontend
         run: npm run check
 
+      - name: CSS motion lint
+        run: npm run lint:css
+
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
 
