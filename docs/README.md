@@ -14,5 +14,4 @@ Sasmita is macOS-first. Windows and Linux are planned for a later release.
 | See what TAD v0.3 still leaves open | [Development gaps](development.md) |
 | Understand product intent and terminology | [PRODUCT.md](../PRODUCT.md) and [GLOSSARY.md](../GLOSSARY.md) |
 | Review design and locked decisions | [DESIGN.md](../DESIGN.md), [TAD v0.3](../SASMITA_TAD_v0.3.0.md), and [ADRs](adr/) |
-| Follow repository conventions for issues and agents | [Agent conventions](agents/) |
 | Read build and verification evidence | [Benchmarks](benchmarks/) and [spike plan](spike-plan.md) |
