@@ -12,7 +12,7 @@
 | Target platform | macOS first, with a path to Windows and Linux |
 | Product name | Sasmita |
 | Primary stack | MyGo + Svelte 5 + TypeScript + Go |
-| Agent orchestration | Eino ADK (loop, interrupt/resume) behind `AgentEngine`; app-owned model adapters |
+| Agent orchestration | App-owned agent loop behind `AgentEngine` (Eino ADK removed, ADR-0012); app-owned model adapters |
 | Persistence | SQLite + filesystem artifact store |
 | Integration protocol | App-owned model adapters (Anthropic-compatible, OpenAI-compatible) + MCP |
 | Companion documents | `GLOSSARY.md`, `PRODUCT.md`, `DESIGN.md`, `docs/adr/0001`–`0005`, `docs/spike-plan.md`, `research/` |
@@ -49,8 +49,8 @@ The main design constraint is to support many capabilities without making the ap
 
 1. **Desktop shell:** MyGo (v0.10.x, pinned), with a Svelte 5 + TypeScript frontend in the OS WebView and typed Go-to-TypeScript IPC. Wails v3 is the named fallback if MyGo fails a fundamental gate.
 2. **Core/runtime:** Go. Keep application services in one process unless a capability needs isolation or its own lifecycle.
-3. **Agent orchestration:** Eino ADK for the agent loop, streaming events, cancellation, and interrupt/resume, wrapped by an application-owned `AgentEngine`. Eino's model components are not used (ADR-0002).
-4. **Provider abstraction:** app-owned adapters for **Anthropic-compatible** and **OpenAI-compatible** APIs (configurable base URL), implementing Eino's `ToolCallingChatModel`. The adapters own serialization so the request prefix stays byte-stable.
+3. **Agent orchestration:** Eino ADK for the agent loop, streaming events, cancellation, and interrupt/resume, wrapped by an application-owned `AgentEngine`. Eino's model components are not used (ADR-0002). **Amended:** Eino ADK is removed; the app-owned loop runs directly behind `AgentEngine` (ADR-0012).
+4. **Provider abstraction:** app-owned adapters for **Anthropic-compatible** and **OpenAI-compatible** APIs (configurable base URL), implementing the app-owned `model.ModelProvider` port (originally Eino's `ToolCallingChatModel`; see ADR-0012). The adapters own serialization so the request prefix stays byte-stable.
 5. **MCP:** official Go MCP SDK behind `ToolRegistry` and `MCPManager`. MCP Apps deferred (SDK has no support yet).
 6. **Persistence:** SQLite (modernc) for metadata, messages, events, checkpoints, approvals, and usage including cache counters; filesystem for attachments and artifacts. FTS first; vectors only when justified.
 7. **Context and caching:** append-only request layout `[frozen tools][static system][byte-identical history][new user turn + context note]`; threshold compaction at ~75% of the input budget; tool discovery through fixed meta-tools so the tool list never changes mid-conversation (ADR-0001, ADR-0003).
@@ -191,6 +191,8 @@ Large datasets, binary payloads, and full-resolution series are stored as artifa
 **Constraints:** The application still owns context budgets, context assembly, provider capability policy, tool permissions, audit logging, and database schemas. Before adoption is finalized, a spike must prove streaming, cancellation, custom events, approval/resume, and checkpoint persistence across app restart.
 
 **Fallback:** If the framework cannot meet those requirements cleanly, implement a minimal single-agent tool loop behind the same `AgentEngine` interface and use Eino for selected graph/workflow components only.
+
+**Amended (ADR-0012):** The fallback is the shipped design. Eino ADK is removed entirely; the app-owned loop runs behind `AgentEngine`, cancellation uses Go `context`, and interrupt/resume and checkpoints are application code.
 
 ### ADR-004: Provider abstraction belongs to the application
 

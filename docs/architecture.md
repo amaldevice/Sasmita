@@ -20,7 +20,7 @@ flowchart LR
         Shell["MyGo shell<br/>window, menus, notifications"]
         Core["Go core (internal/desktop)<br/>typed IPC surface"]
         Svc["Application services (internal/appsvc)<br/>runs · providers · skills · projects · generation"]
-        AgentLoop["Agent loop (internal/agent)<br/>Eino components, app-owned adapters"]
+        AgentLoop["Agent loop (internal/agent)<br/>app-owned loop & adapters"]
         Store[("SQLite + media/artifact<br/>files under ~/.sasmita")]
         Keys[("OS credential store<br/>Keychain — secret refs only in SQLite")]
         UI <-->|"generated TS client<br/>commands + streamed events"| Core
