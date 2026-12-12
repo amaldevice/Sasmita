@@ -180,9 +180,9 @@ func (s *Store) ListMessages(ctx context.Context, conversationID string, limit i
 
 func (s *Store) CreateRun(ctx context.Context, r *domain.Run) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id)
-		 VALUES(?,?,?,?,?,?,?,?,NULL,?)`,
-		r.ID, r.ConversationID, string(r.Status), r.ModelRef, r.ModeID, r.ProviderID, encodeAttachments(r.Attachments), stamp(r.StartedAt), nullableID(r.OriginalRunID))
+		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind)
+		 VALUES(?,?,?,?,?,?,?,?,NULL,?,?)`,
+		r.ID, r.ConversationID, string(r.Status), r.ModelRef, r.ModeID, r.ProviderID, encodeAttachments(r.Attachments), stamp(r.StartedAt), nullableID(r.OriginalRunID), r.ProviderKind)
 	return err
 }
 
@@ -255,9 +255,9 @@ func (s *Store) GetRun(ctx context.Context, id string) (*domain.Run, error) {
 	var original sql.NullString
 	var conversation sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id
+		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind
 		 FROM runs WHERE id = ?`, id,
-	).Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original)
+	).Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original, &r.ProviderKind)
 	if err == sql.ErrNoRows {
 		return nil, domain.ErrNotFound
 	}
@@ -339,11 +339,19 @@ func (s *Store) ListRunEvents(ctx context.Context, runID string) ([]domain.RunEv
 }
 
 func (s *Store) AddUsage(ctx context.Context, runID string, u domain.Usage) error {
+	return insertUsage(ctx, s.db, runID, u)
+}
+
+type usageExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func insertUsage(ctx context.Context, ex usageExecutor, runID string, u domain.Usage) error {
 	estimated := 0
 	if u.Estimated {
 		estimated = 1
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := ex.ExecContext(ctx,
 		`INSERT INTO usage_records(run_id, provider_id, model_id, input_tokens, output_tokens,
 		     cache_read_tokens, cache_write_tokens, uncached_tokens, estimated, cost_estimate,
 		     ttft_ms, generation_ms)
@@ -352,6 +360,75 @@ func (s *Store) AddUsage(ctx context.Context, runID string, u domain.Usage) erro
 		u.CacheReadTokens, u.CacheWriteTokens, u.UncachedTokens, estimated, u.CostEstimate,
 		u.TTFTMs, u.GenerationMs)
 	return err
+}
+
+// CommitTurnTx atomically persists one completed native Turn (#228): the
+// assistant tool-call message, the user tool-result message, and that
+// Turn's usage row land together or not at all. A nil message or usage is
+// skipped; callers pass exactly the assistant/results pair a completed Turn
+// produced.
+//
+// Replay-safe (finding 2): callers derive deterministic message IDs from the
+// root run plus the turn's call identity, so a crash between the emit and
+// the checkpoint clear replays into this function with the same IDs. When
+// every non-nil message already exists the commit is a conflict-ignore
+// no-op (usage is NOT counted twice); when only part of the pair exists the
+// commit fails rather than silently assuming a half-written turn.
+func (s *Store) CommitTurnTx(ctx context.Context, assistant, result *domain.Message, usage *domain.Usage, runID string) error {
+	if assistant != nil && result != nil && assistant.ID == result.ID {
+		return fmt.Errorf("commit turn: assistant and result share message id %q", assistant.ID)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	pair := []*domain.Message{assistant, result}
+	existing := 0
+	for _, m := range pair {
+		if m == nil {
+			continue
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE id = ?`, m.ID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			existing++
+		}
+	}
+	if existing > 0 {
+		present := 0
+		for _, m := range pair {
+			if m != nil {
+				present++
+			}
+		}
+		if existing == present {
+			return tx.Commit() // replay of a fully committed turn: no-op
+		}
+		return fmt.Errorf("commit turn: partial replay (%d of %d messages already stored)", existing, present)
+	}
+	for _, m := range pair {
+		if m == nil {
+			continue
+		}
+		content, err := model.MarshalDeterministic(m.Content)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO messages(id, conversation_id, role, content_json, created_at, run_id) VALUES(?,?,?,?,?,?)`,
+			m.ID, m.ConversationID, string(m.Role), string(content), stamp(m.CreatedAt), nullableID(m.RunID)); err != nil {
+			return err
+		}
+	}
+	if usage != nil {
+		if err := insertUsage(ctx, tx, runID, *usage); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // StartRunTx persists the run record and the user message atomically, before
@@ -367,9 +444,9 @@ func (s *Store) StartRunTx(ctx context.Context, run *domain.Run, msg *domain.Mes
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id)
-		 VALUES(?,?,?,?,?,?,?,?,NULL,?)`,
-		run.ID, run.ConversationID, string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID),
+		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind)
+		 VALUES(?,?,?,?,?,?,?,?,NULL,?,?)`,
+		run.ID, run.ConversationID, string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID), run.ProviderKind,
 	); err != nil {
 		tx.Rollback()
 		return err
@@ -392,7 +469,7 @@ func (s *Store) StartRunTx(ctx context.Context, run *domain.Run, msg *domain.Mes
 
 func (s *Store) ListRuns(ctx context.Context, conversationID string) ([]domain.Run, error) {
 	return s.queryRuns(ctx,
-		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id
+		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind
 		 FROM runs WHERE conversation_id = ? ORDER BY rowid ASC`, conversationID)
 }
 
@@ -407,7 +484,7 @@ func (s *Store) ListActiveRuns(ctx context.Context) ([]domain.Run, error) {
 		placeholders[i] = "?"
 	}
 	return s.queryRuns(ctx,
-		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id
+		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind
 		 FROM runs WHERE status IN (`+strings.Join(placeholders, ",")+`) ORDER BY rowid ASC`, args...)
 }
 
@@ -422,7 +499,7 @@ func (s *Store) queryRuns(ctx context.Context, query string, args ...any) ([]dom
 		var r domain.Run
 		var status, started, attachments string
 		var finished, original, conversation sql.NullString
-		if err := rows.Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original); err != nil {
+		if err := rows.Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original, &r.ProviderKind); err != nil {
 			return nil, err
 		}
 		r.ConversationID = conversation.String
@@ -449,9 +526,9 @@ func (s *Store) StartRetryTx(ctx context.Context, run *domain.Run, touchedAt tim
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id)
-		 VALUES(?,?,?,?,?,?,?,?,NULL,?)`,
-		run.ID, nullableID(run.ConversationID), string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID),
+		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind)
+		 VALUES(?,?,?,?,?,?,?,?,NULL,?,?)`,
+		run.ID, nullableID(run.ConversationID), string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID), run.ProviderKind,
 	); err != nil {
 		return err
 	}

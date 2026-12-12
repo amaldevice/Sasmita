@@ -38,6 +38,10 @@ var syntheticModelIDs = map[string]bool{"gpt-test": true, "default": true}
 type Adapter struct {
 	Inner   omniflowacp.Adapter
 	ModelID string
+	// Continuation is the explicit provider guarantee (#232). Zero (the
+	// default for every current transport) means: no native continuation,
+	// so an interrupted ACP run is never replayed.
+	Continuation model.ACPContinuationGuarantee
 }
 
 var _ model.ModelProvider = Adapter{}
@@ -45,6 +49,12 @@ var _ model.ModelLister = Adapter{}
 
 // ProviderKindAware lets the application service detect the wire format.
 func (a Adapter) ProviderKind() string { return model.ProviderACP }
+
+// ACPContinuationGuarantee exposes the provider contract (#232). A bare
+// session ID is not a guarantee: all four terms must hold.
+func (a Adapter) ACPContinuationGuarantee() model.ACPContinuationGuarantee {
+	return a.Continuation
+}
 
 func (a Adapter) adapterName() string {
 	if a.Inner == nil {
@@ -130,8 +140,9 @@ func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
 }
 
 // Stream runs one ephemeral ACP session for a single turn: InitSession
-// (without Ephemeral on v0.2.0) paired with a deferred CloseSession, so every
-// call is isolated and crash recovery replays from canonical history. The
+// paired with a deferred CloseSession. Crash recovery does NOT replay an
+// interrupted ACP turn (#232) unless an explicit continuation was proven;
+// the loop records observations in the separate ACP checkpoint instead. The
 // transcript carries Mode instructions via SystemPrompt; cli transports lack a
 // dedicated system-prompt flag, so SystemPrompt is folded into Prompt for them.
 func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(model.StreamEvent)) error {
@@ -162,10 +173,31 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		return err
 	}
 	defer cleanupImages()
-	session, err := a.Inner.InitSession(ctx, omniflowacp.SessionOptions{
+	if req.Continuation != nil {
+		// Finding 3: continuation requires the full explicit guarantee AND
+		// an opaque ref distinct from the session ID. A session ID alone —
+		// or a ref that merely repeats it — proves nothing.
+		if !a.ACPContinuationGuarantee().Valid() || req.Continuation.ContinuationRef == "" ||
+			req.Continuation.ContinuationRef == req.Continuation.ProviderSessionID {
+			return fmt.Errorf("acp continuation not proven for session %q", req.Continuation.ProviderSessionID)
+		}
+	}
+	sessionOpts := omniflowacp.SessionOptions{
 		WorkDir: workDir,
 		Model:   effectiveModel(req.Model, a.ModelID),
-	})
+	}
+	if req.Continuation != nil {
+		sessionOpts.SessionID = req.Continuation.ProviderSessionID
+		// Pass the caller's continuation cursor into InitSession so the
+		// provider resumes from the last confirmed position, not from a
+		// fresh transcript replay.
+		meta := map[string]string{"continuation_ref": req.Continuation.ContinuationRef}
+		if req.Continuation.Cursor != "" {
+			meta["cursor"] = req.Continuation.Cursor
+		}
+		sessionOpts.Metadata = meta
+	}
+	session, err := a.Inner.InitSession(ctx, sessionOpts)
 	if err != nil {
 		return err
 	}
@@ -182,9 +214,11 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		broker, runCtx := req.ApprovalBroker, ctx
 		handler = func(_ context.Context, payload omniflowacp.ToolCallPayload) omniflowacp.ApprovalDecision {
 			return approvalDecisionOf(broker.RequestApproval(runCtx, model.ToolApprovalRequest{
-				CallID:    strings.TrimSpace(payload.ID),
-				ToolID:    acpToolID(payload.Name),
-				Arguments: payload.Arguments,
+				CallID:            strings.TrimSpace(payload.ID),
+				ToolID:            acpToolID(payload.Name),
+				Arguments:         payload.Arguments,
+				ProviderSessionID: session.ID,
+				AttemptID:         req.RunID,
 			}))
 		}
 	}
@@ -215,6 +249,19 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 	}()
 	providerID := a.Name()
 	modelID := effectiveModel(req.Model, a.ModelID)
+	// Continuation identity (finding 3): only a provider-supplied opaque
+	// ref distinct from the session ID counts. Sources, in order: the
+	// caller's proven continuation, then session metadata. Per-event Raw
+	// payloads may refresh it below. Empty means the provider guarantees
+	// nothing — the run then cannot be proven continuable.
+	contRef := ""
+	if req.Continuation != nil {
+		contRef = req.Continuation.ContinuationRef
+	}
+	if ref := metadataRef(session.Metadata, "continuation_ref", "continuationRef"); ref != "" && ref != session.ID {
+		contRef = ref
+	}
+	guaranteeValid := a.ACPContinuationGuarantee().Valid()
 	for {
 		select {
 		case <-ctx.Done():
@@ -231,10 +278,17 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 				}
 				return nil
 			}
+			// Provider-supplied continuation/ordering hints ride in the
+			// event's Raw payload when the transport carries them; absent
+			// Raw (every current transport) leaves them empty.
+			evCont := parseEventContinuation(ev.Raw)
+			if evCont.ref != "" && evCont.ref != session.ID {
+				contRef = evCont.ref
+			}
 			switch ev.Type {
 			case omniflowacp.EventMessageDelta:
 				if ev.Text != "" {
-					emit(model.StreamEvent{Kind: model.EventTextDelta, Text: ev.Text})
+					emit(model.StreamEvent{Kind: model.EventTextDelta, Text: ev.Text, ProviderSessionID: session.ID, AttemptID: req.RunID, ContinuationRef: contRef})
 				}
 			case omniflowacp.EventSessionCompleted:
 				usage := &model.Usage{ProviderID: providerID, ModelID: modelID}
@@ -259,11 +313,30 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 				// Sasmita's built-in tool dispatcher.
 				if ev.ToolCall != nil {
 					args := append([]byte(nil), ev.ToolCall.Arguments...)
-					emit(model.StreamEvent{Kind: model.EventToolObserved, ToolCall: &model.ToolCall{
-						ID:    strings.TrimSpace(ev.ToolCall.ID),
-						Name:  acpToolID(ev.ToolCall.Name),
-						Input: args,
-					}})
+					tc := &model.ToolCall{
+						ID:                strings.TrimSpace(ev.ToolCall.ID),
+						Name:              acpToolID(ev.ToolCall.Name),
+						Input:             args,
+						ProviderSessionID: session.ID,
+						AttemptID:         req.RunID,
+						ContinuationRef:   contRef,
+						ObservedAt:        ev.Timestamp,
+					}
+					// Seq/cursor are populated only from provider-supplied
+					// Raw fields, and SeqGuaranteed only under the explicit
+					// continuation guarantee — Sasmita never invents
+					// ordering to dedupe on (#232, finding 3).
+					if evCont.hasSeq {
+						tc.Seq = evCont.seq
+						tc.HasSeq = true
+						tc.SeqGuaranteed = guaranteeValid
+					}
+					if evCont.cursor != "" {
+						tc.Cursor = evCont.cursor
+					} else if req.Continuation != nil {
+						tc.Cursor = req.Continuation.Cursor
+					}
+					emit(model.StreamEvent{Kind: model.EventToolObserved, ProviderSessionID: session.ID, AttemptID: req.RunID, ContinuationRef: contRef, ToolCall: tc})
 				}
 				continue
 			case omniflowacp.EventToolApprovalRequired:
@@ -466,6 +539,50 @@ func approvalDecisionOf(verdict model.ApprovalVerdict) omniflowacp.ApprovalDecis
 		return omniflowacp.ApprovalAllowOnce
 	}
 	return omniflowacp.ApprovalDeny
+}
+
+// metadataRef returns the first non-empty session-metadata value among keys.
+func metadataRef(meta map[string]string, keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(meta[k]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// eventContinuation carries provider-supplied continuation hints parsed from
+// an ACP event's Raw payload (finding 3). All fields stay zero when the
+// transport supplies none — the honest "provider guarantees nothing" case.
+type eventContinuation struct {
+	ref    string
+	cursor string
+	seq    int64
+	hasSeq bool
+}
+
+func parseEventContinuation(raw json.RawMessage) eventContinuation {
+	if len(raw) == 0 {
+		return eventContinuation{}
+	}
+	var probe struct {
+		ContinuationRef string `json:"continuationRef"`
+		ContinuationAlt string `json:"continuation_ref"`
+		Cursor          string `json:"cursor"`
+		Seq             *int64 `json:"seq"`
+	}
+	if json.Unmarshal(raw, &probe) != nil {
+		return eventContinuation{}
+	}
+	out := eventContinuation{ref: strings.TrimSpace(probe.ContinuationRef), cursor: strings.TrimSpace(probe.Cursor)}
+	if out.ref == "" {
+		out.ref = strings.TrimSpace(probe.ContinuationAlt)
+	}
+	if probe.Seq != nil {
+		out.seq = *probe.Seq
+		out.hasSeq = true
+	}
+	return out
 }
 
 // Resolve returns the omniflow adapter for a profile: a generic stdio wrapper

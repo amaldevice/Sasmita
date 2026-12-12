@@ -19,6 +19,7 @@ type ModeDTO struct {
 	Workspace         string   `json:"workspace"`
 	PermissionProfile string   `json:"permissionProfile"`
 	ContextPolicy     string   `json:"contextPolicy"`
+	MaxTurns          int      `json:"maxTurns"`
 	Available         bool     `json:"available"`
 	Phase             int      `json:"phase"`
 	BuiltIn           bool     `json:"builtIn"`
@@ -34,6 +35,7 @@ type ModeInputDTO struct {
 	Workspace         string   `json:"workspace"`
 	PermissionProfile string   `json:"permissionProfile"`
 	ContextPolicy     string   `json:"contextPolicy"`
+	MaxTurns          int      `json:"maxTurns"`
 }
 
 type SwitchEstimateRequestDTO struct {
@@ -63,7 +65,7 @@ func toModeDTO(mode modes.Mode) ModeDTO {
 		ToolsetIDs: append([]string(nil), mode.ToolsetIDs...),
 		SkillIDs:   append([]string(nil), mode.SkillIDs...),
 		Workspace:  mode.Workspace, PermissionProfile: mode.PermissionProfile,
-		ContextPolicy: mode.ContextPolicy, Available: mode.Available,
+		ContextPolicy: mode.ContextPolicy, MaxTurns: mode.MaxTurns, Available: mode.Available,
 		Phase: mode.Phase, BuiltIn: mode.BuiltIn,
 	}
 }
@@ -113,6 +115,6 @@ func modeInput(req ModeInputDTO) appsvc.UserModeInput {
 		Name: req.Name, Instructions: req.Instructions,
 		ToolIDs: req.ToolIDs, SkillIDs: req.SkillIDs,
 		Workspace: req.Workspace, PermissionProfile: req.PermissionProfile,
-		ContextPolicy: req.ContextPolicy,
+		ContextPolicy: req.ContextPolicy, MaxTurns: req.MaxTurns,
 	}
 }

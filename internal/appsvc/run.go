@@ -2,8 +2,11 @@ package appsvc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -69,17 +72,20 @@ func (h *RunHandle) Abort() { h.stream.abort() }
 
 func envelope() domain.Envelope { return domain.Envelope{Version: domain.RunEventSchemaVersion} }
 
-// maxTurnsForMode gives Mode Riset room for deep research without changing the
-// engine default for other Modes.
-func maxTurnsForMode(mode string) int {
-	_, _, turns := modes.WebSearchBudget(mode)
-	return turns
+// maxTurnsForMode resolves a Mode's Turn budget (#231). The web-search
+// budget is unrelated and lives in the websearch tool. Zero (a Mode record
+// predating the field) inherits DefaultMaxTurns.
+func maxTurnsForMode(mode modes.Mode) int {
+	if mode.MaxTurns > 0 {
+		return mode.MaxTurns
+	}
+	return modes.DefaultMaxTurns
 }
 
 // StartRun persists the run record and user message first, then returns a
 // handle whose event channel carries the versioned RunEvent stream.
 func (s *Service) StartRun(ctx context.Context, req domain.StartRunRequest) (*RunHandle, error) {
-	return s.start(ctx, req, "")
+	return s.start(ctx, req, "", nil)
 }
 
 // ResumeRun starts a new attempt tied to an interrupted run. The original user
@@ -96,15 +102,34 @@ func (s *Service) ResumeRun(ctx context.Context, originalRunID string) (*RunHand
 	if err != nil {
 		return nil, err
 	}
+	// Reconstruct the original user prompt (finding 4): the latest user
+	// turns after a committed tool turn are tool_result (and context_note)
+	// turns, whose Text() is empty. Scan back to the latest user turn that
+	// actually carries prompt text.
 	text := ""
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == domain.RoleUser {
+		if messages[i].Role == domain.RoleUser && strings.TrimSpace(messages[i].Text()) != "" {
 			text = messages[i].Text()
 			break
 		}
 	}
 	if strings.TrimSpace(text) == "" {
 		return nil, domain.ErrInvalidArgument
+	}
+	// ACP gate (#232): resume only with a proven native continuation. A
+	// session ID alone, a transport reconnect, or an absent guarantee means
+	// the run stays interrupted — no Turn replay, no Continue.
+	var continuation *model.ACPContinuationRequest
+	if s.effectiveKind(ctx, original).IsACP() {
+		provider, _, err := s.providerForRun(ctx, original.ProviderID)
+		if err != nil {
+			return nil, domain.ErrACPNotContinuable
+		}
+		cont, ok := s.acpContinuationFor(ctx, original, provider)
+		if !ok {
+			return nil, domain.ErrACPNotContinuable
+		}
+		continuation = cont
 	}
 	return s.start(ctx, domain.StartRunRequest{
 		ConversationID: original.ConversationID,
@@ -113,7 +138,100 @@ func (s *Service) ResumeRun(ctx context.Context, originalRunID string) (*RunHand
 		ModeID:         original.ModeID,
 		ProviderID:     original.ProviderID,
 		Attachments:    original.Attachments,
-	}, original.ID)
+	}, original.ID, continuation)
+}
+
+// effectiveKind reports a run's provider kind: the persisted kind first,
+// falling back to resolving the provider (pre-#232 rows).
+func (s *Service) effectiveKind(ctx context.Context, run *domain.Run) domain.ProviderKind {
+	if run.ProviderKind != "" {
+		return domain.ProviderKind(run.ProviderKind)
+	}
+	if _, kind, err := s.providerForRun(ctx, run.ProviderID); err == nil {
+		return kind
+	}
+	return ""
+}
+
+// acpContinuationFor proves continuation for one ACP run: explicit provider
+// guarantee (all four contract terms) plus a separate ACP checkpoint with a
+// stable session and opaque continuation reference (#232).
+func (s *Service) acpContinuationFor(ctx context.Context, run *domain.Run, provider model.ModelProvider) (*model.ACPContinuationRequest, bool) {
+	cp, ok := provider.(model.ACPContinuationProvider)
+	if !ok || !cp.ACPContinuationGuarantee().Valid() {
+		return nil, false
+	}
+	rootID := run.ID
+	if run.OriginalRunID != "" {
+		rootID = run.OriginalRunID
+	}
+	ck, err := s.loadACPCheckpoint(ctx, rootID)
+	// Finding 3: a continuation ref equal to the session ID is the session
+	// ID conflated with a proof — never sufficient evidence to resume.
+	if err != nil || ck == nil || ck.ProviderSessionID == "" || ck.ContinuationRef == "" ||
+		ck.ContinuationRef == ck.ProviderSessionID {
+		return nil, false
+	}
+	switch ck.StreamStatus {
+	case domain.ACPStreamCompleted, domain.ACPStreamFailed:
+		return nil, false
+	}
+	return &model.ACPContinuationRequest{
+		ProviderSessionID: ck.ProviderSessionID,
+		ContinuationRef:   ck.ContinuationRef,
+		Cursor:            ck.LastCursor,
+		AttemptID:         run.ID,
+	}, true
+}
+
+func (s *Service) loadACPCheckpoint(ctx context.Context, rootID string) (*domain.ACPCheckpoint, error) {
+	raw, ok, err := s.store.LoadCheckpoint(ctx, domain.ACPCheckpointKey(rootID))
+	if err != nil || !ok {
+		return nil, err
+	}
+	var ck domain.ACPCheckpoint
+	if err := json.Unmarshal(raw, &ck); err != nil || ck.Version != domain.ACPCheckpointVersion {
+		return nil, domain.ErrACPNotContinuable
+	}
+	return &ck, nil
+}
+
+// enrichRun fills ProviderKind/Continuable for UI surfaces (#232/#233):
+// native interrupted runs are continuable; ACP runs only with proof.
+func (s *Service) enrichRun(ctx context.Context, run *domain.Run) {
+	if run.ProviderKind == "" {
+		if kind := s.effectiveKind(ctx, run); kind != "" {
+			run.ProviderKind = string(kind)
+		}
+	}
+	run.Continuable = false
+	if run.Status != domain.RunInterrupted {
+		return
+	}
+	if !domain.ProviderKind(run.ProviderKind).IsACP() {
+		run.Continuable = true
+		return
+	}
+	provider, _, err := s.providerForRun(ctx, run.ProviderID)
+	if err != nil {
+		return
+	}
+	_, run.Continuable = s.acpContinuationFor(ctx, run, provider)
+}
+
+// lastRunUnresumableACP reports whether the conversation's most recent run
+// is an interrupted ACP run without proven continuation (#232).
+func (s *Service) lastRunUnresumableACP(ctx context.Context, conversationID string) bool {
+	runs, err := s.store.ListRuns(ctx, conversationID)
+	if err != nil || len(runs) == 0 {
+		return false
+	}
+	last := runs[len(runs)-1]
+	if last.Status != domain.RunInterrupted {
+		return false
+	}
+	s.enrichRun(ctx, &last)
+	return domain.ProviderKind(last.ProviderKind).IsACP() && !last.Continuable
 }
 
 // providerForRun resolves the adapter and wire kind for one run. An empty
@@ -167,7 +285,7 @@ func (s *Service) gateMedia(modelRef string, parts []domain.ContentPart) error {
 	return &domain.UnsupportedMediaError{ModelRef: modelRef, Modalities: modalities}
 }
 
-func (s *Service) start(ctx context.Context, req domain.StartRunRequest, originalRunID string) (*RunHandle, error) {
+func (s *Service) start(ctx context.Context, req domain.StartRunRequest, originalRunID string, continuation *model.ACPContinuationRequest) (*RunHandle, error) {
 	if strings.TrimSpace(req.Text) == "" {
 		return nil, domain.ErrInvalidArgument
 	}
@@ -205,6 +323,7 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 		ModelRef:       modelRef,
 		ModeID:         modeID,
 		ProviderID:     req.ProviderID,
+		ProviderKind:   string(kind),
 		Attachments:    append([]string(nil), req.Attachments...),
 		StartedAt:      now,
 		OriginalRunID:  originalRunID,
@@ -258,6 +377,12 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 			notes = append(notes, proj)
 		}
 	}
+	// A new user message after an unresumable ACP turn starts a NEW run
+	// (#232): it carries a concise uncertainty note; raw ACP events are
+	// never replayed as native tool calls/results.
+	if originalRunID == "" && s.lastRunUnresumableACP(ctx, req.ConversationID) {
+		notes = append(notes, domain.ACPUncertaintyNote)
+	}
 	for _, note := range notes {
 		content = append(content, domain.ContentPart{Type: "context_note", Text: note})
 	}
@@ -304,7 +429,7 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	s.runtime.Register(run.ID, cancel, func(eventType string, payload json.RawMessage, important bool) error {
 		return s.emitRaw(context.WithoutCancel(ctx), stream, run.ID, eventType, payload, important)
 	})
-	go s.execute(runCtx, run, stream, cancel, provider, kind)
+	go s.execute(runCtx, run, stream, cancel, provider, kind, continuation)
 	return handle, nil
 }
 
@@ -404,6 +529,10 @@ func (s *Service) RecoverStaleRuns(ctx context.Context) ([]domain.Run, error) {
 				}
 			}
 		}
+		// ACP recovery (#232): observed external steps without a proven
+		// result become outcome_unknown in the separate ACP checkpoint —
+		// never a synthetic native tool_result, never a replay.
+		s.markACPInterrupted(ctx, run)
 		raw, err := json.Marshal(domain.StatusPayload{
 			Envelope: envelope(), Status: string(domain.RunInterrupted),
 		})
@@ -417,6 +546,32 @@ func (s *Service) RecoverStaleRuns(ctx context.Context) ([]domain.Run, error) {
 		recovered = append(recovered, run)
 	}
 	return recovered, nil
+}
+
+// markACPInterrupted folds a stale ACP run's checkpoint to interrupted with
+// every unproven observation outcome_unknown. Native runs are untouched.
+func (s *Service) markACPInterrupted(ctx context.Context, run domain.Run) {
+	rootID := run.ID
+	if run.OriginalRunID != "" {
+		rootID = run.OriginalRunID
+	}
+	ck, err := s.loadACPCheckpoint(ctx, rootID)
+	if err != nil || ck == nil {
+		return
+	}
+	if !domain.ProviderKind(run.ProviderKind).IsACP() && !s.effectiveKind(ctx, &run).IsACP() {
+		return
+	}
+	for i := range ck.Observations {
+		if ck.Observations[i].Outcome == "" {
+			ck.Observations[i].Outcome = domain.ACPOutcomeUnknown
+		}
+	}
+	ck.StreamStatus = domain.ACPStreamInterrupted
+	ck.UpdatedAt = s.cfg.Now()
+	if raw, err := json.Marshal(ck); err == nil {
+		_ = s.store.SaveCheckpoint(ctx, domain.ACPCheckpointKey(rootID), raw)
+	}
 }
 
 func (s *Service) emit(ctx context.Context, stream *eventStream, runID, eventType string, payload any) error {
@@ -449,7 +604,7 @@ func (s *Service) emitTerminal(ctx context.Context, stream *eventStream, runID, 
 	stream.send(ev, true, true)
 }
 
-func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStream, cancel context.CancelFunc, provider model.ModelProvider, kind domain.ProviderKind) {
+func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStream, cancel context.CancelFunc, provider model.ModelProvider, kind domain.ProviderKind, continuation *model.ACPContinuationRequest) {
 	defer cancel()
 	defer s.runtime.Finish(run.ID)
 	// The per-run in-memory table database dies with the run; source files are
@@ -472,8 +627,8 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	s.emit(persistCtx, stream, run.ID, domain.EventModelRequestStarted, envelope())
 
 	// Active context is a derived view of canonical history: Mode instructions,
-	// provider filtering and compaction never rewrite stored messages. The ADK
-	// agent builds each request from this view plus appended tool pairs.
+	// provider filtering and compaction never rewrite stored messages. The agent
+	// builds each request from this view plus appended tool pairs.
 	_, view, err := s.activeContext(persistCtx, run.ConversationID, run.ModeID, kind)
 	if err != nil {
 		s.fail(ctx, persistCtx, run, stream, err)
@@ -530,6 +685,17 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	}
 
 	var full, pending strings.Builder
+	toolPairUsagePersisted := false
+	// persistErr records the first canonical-persistence failure (finding 2):
+	// the run fails explicitly with it instead of silently losing the turn
+	// and continuing from memory. Cancelling ctx stops the loop promptly.
+	var persistErr error
+	recordPersistErr := func(err error) {
+		if persistErr == nil {
+			persistErr = err
+		}
+		cancel()
+	}
 	var reasoning, pendingReasoning strings.Builder
 	var contentBlocks []json.RawMessage
 	var uiBlocks []json.RawMessage
@@ -550,7 +716,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		pendingReasoning.Reset()
 	}
 
-	// The ADK-backed agent owns the tool loop. It appends tool call/result
+	// The app-owned agent owns the tool loop. It appends tool call/result
 	// pairs to canonical history through the signals below; the earlier prefix
 	// is never rewritten (ADR-0001).
 	result, streamErr := s.cfg.Agent.Run(agentCtx, agent.Request{
@@ -558,8 +724,9 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		Mode: run.ModeID, ProjectID: conv.ProjectID, ScopeRoots: roots,
 		AllowedToolIDs: allowedToolIDs, EnforceToolset: enforceToolset,
 		ModelRef: run.ModelRef, LimitedSupport: s.isLimitedSupport(run.ModelRef),
-		MaxTurns: maxTurnsForMode(run.ModeID),
+		MaxTurns: maxTurnsForMode(activeMode),
 		History:  view, Provider: provider,
+		ProviderKind: string(kind), ACPContinuation: continuation,
 	}, func(sig domain.AgentSignal) {
 		switch sig.Kind {
 		case domain.AgentTextDelta:
@@ -582,7 +749,29 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 			domain.AgentToolFailed, domain.AgentToolDenied:
 			s.emitToolSignal(persistCtx, stream, run.ID, sig)
 		case domain.AgentToolPair:
-			s.appendToolPair(persistCtx, run, sig.Tool)
+			if err := s.appendToolPair(persistCtx, run, sig.Tool); err != nil {
+				recordPersistErr(err)
+				return
+			}
+			if sig.Tool.Usage != nil {
+				toolPairUsagePersisted = true
+			}
+		case domain.AgentTurnBudgetReached:
+			s.emit(persistCtx, stream, run.ID, domain.EventRunTurnBudgetReached,
+				domain.TurnBudgetPayload{Envelope: envelope(), MaxTurns: sig.MaxTurns})
+		case domain.AgentContextNote:
+			if sig.Message != nil {
+				note := *sig.Message
+				note.RunID = run.ID
+				if err := s.store.AddMessage(persistCtx, &note); err != nil {
+					// Deterministic note IDs (finding 2): a replayed note
+					// that is already stored is a no-op, not a failure.
+					if !s.messageStored(persistCtx, run.ConversationID, note.ID) {
+						recordPersistErr(fmt.Errorf("persist context note: %w", err))
+						return
+					}
+				}
+			}
 		case domain.AgentArtifactRejected:
 			s.emitArtifactRejected(persistCtx, stream, run.ID, sig.ArtifactRejection)
 		case domain.AgentUIBlock:
@@ -594,6 +783,12 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	})
 	flush()
 	flushReasoning()
+	if persistErr != nil {
+		// Finding 2: a lost canonical commit fails the run visibly. The
+		// loop was cancelled above, so no further tools ran from memory.
+		s.fail(ctx, persistCtx, run, stream, persistErr)
+		return
+	}
 	if result.Text != "" && full.Len() == 0 {
 		full.WriteString(result.Text)
 		s.emit(persistCtx, stream, run.ID, domain.EventModelTextDelta,
@@ -611,7 +806,14 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	if full.Len() > 0 || len(contentBlocks) > 0 {
 		s.persistAssistant(persistCtx, run, full.String(), reasoning.String(), contentBlocks)
 	}
-	s.persistUsage(persistCtx, run, result.Usage, result.TTFTMS, result.GenerationMS)
+	// Usage is recorded once per Turn (#228): tool turns were persisted with
+	// their atomic commit, so only the final turn's own usage remains. Runs
+	// without any per-turn usage keep the legacy aggregate row.
+	if toolPairUsagePersisted {
+		s.persistUsage(persistCtx, run, result.LastTurnUsage, result.TTFTMS, result.GenerationMS)
+	} else {
+		s.persistUsage(persistCtx, run, result.Usage, result.TTFTMS, result.GenerationMS)
+	}
 
 	if ctx.Err() != nil || errors.Is(streamErr, context.Canceled) {
 		// running -> cancelling -> cancelled (TAD §8.3). Each step is persisted.
@@ -620,6 +822,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 			domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunCancelling)})
 		now := s.cfg.Now()
 		_ = s.store.UpdateRunStatus(persistCtx, run.ID, domain.RunCancelled, &now)
+		s.deleteCheckpointForRun(persistCtx, run)
 		s.emitTerminal(persistCtx, stream, run.ID, domain.EventRunCancelled,
 			domain.ErrorPayload{Envelope: envelope(), Message: "run cancelled"})
 		return
@@ -635,6 +838,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 
 	now := s.cfg.Now()
 	_ = s.store.UpdateRunStatus(persistCtx, run.ID, domain.RunCompleted, &now)
+	s.deleteCheckpointForRun(persistCtx, run)
 	s.emitTerminal(persistCtx, stream, run.ID, domain.EventRunCompleted,
 		domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunCompleted)})
 }
@@ -642,6 +846,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 func (s *Service) fail(ctx, persistCtx context.Context, run *domain.Run, stream *eventStream, cause error) {
 	now := s.cfg.Now()
 	_ = s.store.UpdateRunStatus(persistCtx, run.ID, domain.RunFailed, &now)
+	s.deleteCheckpointForRun(persistCtx, run)
 	s.emitTerminal(persistCtx, stream, run.ID, domain.EventRunFailed,
 		domain.ErrorPayload{Envelope: envelope(), Message: cause.Error()})
 }
@@ -773,12 +978,18 @@ func (s *Service) emitToolSignal(ctx context.Context, stream *eventStream, runID
 	case domain.AgentToolDenied:
 		eventType, status = domain.EventToolDenied, "denied"
 	}
+	if sig.Tool.Stale {
+		status = "stale"
+	}
 	payload := domain.ToolPayload{
 		Envelope: envelope(), CallID: sig.Tool.CallID, Name: sig.Tool.Name,
 		Risk: sig.Tool.Risk, Input: sig.Tool.Input, Output: sig.Tool.Output,
 		Egress: sig.Tool.Egress, Summary: sig.Tool.Summary, ArtifactRef: sig.Tool.ArtifactRef,
 		Truncated: sig.Tool.Truncated, Executed: sig.Tool.Executed,
 		DurationMS: sig.Tool.DurationMS, Status: status, Error: sig.Tool.Error,
+		ProviderSessionID: sig.Tool.ProviderSessionID, AttemptID: sig.Tool.AttemptID,
+		Outcome: sig.Tool.Outcome, ObservedAt: sig.Tool.ObservedAt,
+		Seq: sig.Tool.Seq, Stale: sig.Tool.Stale,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -787,24 +998,90 @@ func (s *Service) emitToolSignal(ctx context.Context, stream *eventStream, runID
 	_ = s.emitRaw(ctx, stream, runID, eventType, raw, false)
 }
 
-// appendToolPair stores the assistant tool_use turn and its tool_result turn
-// without touching any earlier message. Canonical history is append-only.
-func (s *Service) appendToolPair(ctx context.Context, run *domain.Run, activity domain.ToolActivity) {
+// messageStored reports whether a message with this ID is already in the
+// conversation's canonical history (deterministic-ID replay check).
+func (s *Service) messageStored(ctx context.Context, conversationID, id string) bool {
+	msgs, err := s.store.ListMessages(ctx, conversationID, 0)
+	if err != nil {
+		return false
+	}
+	for _, m := range msgs {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// deleteCheckpointForRun removes the root run's checkpoints at a terminal
+// transition (#228, finding 9): the NATIVE checkpoint and the separate ACP
+// blob (acp.<rootRunID>). ACP observations stay auditable without the blob —
+// every observation was already persisted as a tool.* run event whose
+// payload carries session/attempt/outcome/seq and the raw input — so the
+// blob holding raw arguments is not retained past terminal. Interrupted
+// runs never reach here: RecoverStaleRuns leaves checkpoints in place.
+func (s *Service) deleteCheckpointForRun(ctx context.Context, run *domain.Run) {
+	checkpointID := run.ID
+	if run.OriginalRunID != "" {
+		checkpointID = run.OriginalRunID
+	}
+	_ = s.store.DeleteCheckpoint(ctx, "approval."+checkpointID)
+	// Only a genuinely terminal run deletes the ACP blob: a run already
+	// recovered to interrupted by a restart (its original process settling
+	// late as cancelled) must keep the blob its continuation proof needs.
+	if current, err := s.store.GetRun(ctx, run.ID); err == nil && current.Status.Terminal() {
+		_ = s.store.DeleteCheckpoint(ctx, domain.ACPCheckpointKey(checkpointID))
+	}
+}
+
+// appendToolPair atomically stores the assistant tool_use turn, its
+// tool_result turn, and that Turn's usage (#228). Canonical history is
+// append-only and untouched otherwise.
+//
+// Finding 2: message IDs are deterministic — derived from the root run plus
+// the turn's blocks (which carry the call identity from the checkpoint) —
+// so a replayed commit after a crash between emit and checkpoint-clear is
+// a conflict-ignore no-op in CommitTurnTx, never a duplicate pair or
+// double-counted usage. Commit errors are returned to the caller, which
+// fails the run (see persistErr in execute).
+func (s *Service) appendToolPair(ctx context.Context, run *domain.Run, activity domain.ToolActivity) error {
 	now := s.cfg.Now()
-	parts := rawParts(activity.AssistantBlocks)
-	if len(parts) > 0 {
-		_ = s.store.AddMessage(ctx, &domain.Message{
-			ID: s.cfg.NewID(), ConversationID: run.ConversationID,
+	rootID := run.ID
+	if run.OriginalRunID != "" {
+		rootID = run.OriginalRunID
+	}
+	// One hash over the whole turn (both sides): a replay of the identical
+	// turn reproduces both IDs exactly, while a later turn that happens to
+	// reuse a call ID but produces a different result gets fresh IDs.
+	h := sha256.New()
+	fmt.Fprintf(h, "%s|%s", rootID, run.ConversationID)
+	for _, b := range activity.AssistantBlocks {
+		h.Write(b)
+		h.Write([]byte{0})
+	}
+	h.Write([]byte{1})
+	for _, b := range activity.ResultBlocks {
+		h.Write(b)
+		h.Write([]byte{0})
+	}
+	turnHash := hex.EncodeToString(h.Sum(nil))[:32]
+	var assistant, result *domain.Message
+	if parts := rawParts(activity.AssistantBlocks); len(parts) > 0 {
+		assistant = &domain.Message{
+			ID: "turn-" + turnHash + "-assistant", ConversationID: run.ConversationID,
 			Role: domain.RoleAssistant, Content: parts, CreatedAt: now,
-		})
+		}
 	}
-	parts = rawParts(activity.ResultBlocks)
-	if len(parts) > 0 {
-		_ = s.store.AddMessage(ctx, &domain.Message{
-			ID: s.cfg.NewID(), ConversationID: run.ConversationID,
+	if parts := rawParts(activity.ResultBlocks); len(parts) > 0 {
+		result = &domain.Message{
+			ID: "turn-" + turnHash + "-result", ConversationID: run.ConversationID,
 			Role: domain.RoleUser, Content: parts, CreatedAt: now,
-		})
+		}
 	}
+	if err := s.store.CommitTurnTx(ctx, assistant, result, activity.Usage, run.ID); err != nil {
+		return fmt.Errorf("commit tool turn: %w", err)
+	}
+	return nil
 }
 
 // emitUIBlock persists the validated spec as a versioned RunEvent so a reload

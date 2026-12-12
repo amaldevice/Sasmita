@@ -385,7 +385,7 @@ func resolveMCPApproval(decision string) func(*testing.T, *appsvc.Service, strin
 		if !strings.Contains(strings.ToLower(approval.Impact), "persetujuan") {
 			t.Fatalf("approval impact does not ask for consent: %q", approval.Impact)
 		}
-		if err := svc.ResolveApproval(ctx, approvalID, decision, approval.Arguments); err != nil {
+		if _, err := svc.ResolveApproval(ctx, approvalID, decision, approval.Arguments); err != nil {
 			t.Fatal(err)
 		}
 		return drain(t, h)

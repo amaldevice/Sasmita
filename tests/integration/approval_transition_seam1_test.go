@@ -15,7 +15,7 @@ func TestSeam1SecondApprovalDecisionIsRejected(t *testing.T) {
 	ctx := context.Background()
 	svc, store := newApprovalService(t, filepath.Join(t.TempDir(), "sasmita.db"), &approvalProvider{})
 	h, _, approval := startUntilApproval(t, svc)
-	if err := svc.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
+	if _, err := svc.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
 		t.Fatal(err)
 	}
 	events := drain(t, h)
@@ -27,7 +27,7 @@ func TestSeam1SecondApprovalDecisionIsRejected(t *testing.T) {
 		t.Fatalf("run status = %+v (err %v), want completed", run, err)
 	}
 
-	err = svc.ResolveApproval(ctx, approval.ID, domain.ApprovalDeny, approval.Arguments)
+	_, err = svc.ResolveApproval(ctx, approval.ID, domain.ApprovalDeny, approval.Arguments)
 	if !errors.Is(err, domain.ErrApprovalResolved) && !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("second decision = %v, want a rejected transition", err)
 	}
@@ -51,7 +51,7 @@ func TestSeam1SupersededApprovalCannotBeResolved(t *testing.T) {
 	if err := store.SupersedeApproval(ctx, approval.ID); err != nil {
 		t.Fatal(err)
 	}
-	err := svc.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments)
+	_, err := svc.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments)
 	if !errors.Is(err, domain.ErrApprovalResolved) && !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("resolve of superseded approval = %v, want a rejected transition", err)
 	}
@@ -69,9 +69,11 @@ func TestSeam1SupersededApprovalCannotBeResolved(t *testing.T) {
 }
 
 // A card hydrated after a restart belongs to an interrupted run with no waiter
-// in memory. Resolving it records the decision but must not fabricate a running
-// state or a fresh run.started: the UI continues the run as a new attempt.
-func TestSeam1ResolvingInterruptedApprovalLeavesRunInterrupted(t *testing.T) {
+// in memory. Resolving it records the decision and auto-resumes the root run
+// as a new attempt (#230): the original row stays interrupted with
+// run.interrupted as its last event, and the new attempt completes on its own
+// stream.
+func TestSeam1ResolvingInterruptedApprovalAutoResumes(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "sasmita.db")
 	svc1, store := newApprovalService(t, path, &twoTurnApprovalProvider{})
@@ -82,12 +84,20 @@ func TestSeam1ResolvingInterruptedApprovalLeavesRunInterrupted(t *testing.T) {
 	if _, err := svc2.RecoverStaleRuns(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc2.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
+	handle, err := svc2.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments)
+	if err != nil {
 		t.Fatalf("ResolveApproval after restart: %v", err)
+	}
+	if handle == nil || handle.RunID == originalID {
+		t.Fatalf("auto-resume handle = %+v, want a new attempt of %s", handle, originalID)
+	}
+	events := drain(t, handle)
+	if !eventTypes(events)[domain.EventRunCompleted] {
+		t.Fatalf("auto-resumed attempt did not complete: %+v", events)
 	}
 	run, err := store.GetRun(ctx, originalID)
 	if err != nil || run.Status != domain.RunInterrupted {
-		t.Fatalf("run after resolving a hydrated card = %+v (err %v), want interrupted", run, err)
+		t.Fatalf("original run after resolving a hydrated card = %+v (err %v), want interrupted", run, err)
 	}
 	snapshot, err := svc2.GetRunSnapshot(ctx, originalID)
 	if err != nil {
@@ -95,7 +105,7 @@ func TestSeam1ResolvingInterruptedApprovalLeavesRunInterrupted(t *testing.T) {
 	}
 	last := snapshot.Events[len(snapshot.Events)-1]
 	if last.Type != domain.EventRunInterrupted {
-		t.Fatalf("last event after resolving a hydrated card = %q, want %q", last.Type, domain.EventRunInterrupted)
+		t.Fatalf("last event of original after auto-resume = %q, want %q", last.Type, domain.EventRunInterrupted)
 	}
 	stored, err := store.GetApproval(ctx, approval.ID)
 	if err != nil || stored.Decision != domain.ApprovalAllowOnce {

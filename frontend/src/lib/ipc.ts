@@ -17,7 +17,7 @@ import webSearchReplay from '../fixtures/websearch-events.json';
 import webSearchApprovalReplay from '../fixtures/websearch-approval-events.json';
 import { shellService } from '../mygo';
 import { isPlaceholderTitle } from './i18n.svelte';
-import { isActiveStatus, latestSeq } from './activity';
+import { isActiveStatus, isUncontinuableACP, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
 import { sortReportsNewest } from './reportScope';
@@ -123,7 +123,13 @@ export interface IPC {
   /** Native folder picker plus Markdown/media/artifact export. */
   exportConversation(conversationId: string): Promise<ConversationExport>;
   /** args is the exact bound payload; an empty or changed value must be rejected. */
-  resolveApproval(approvalId: string, decision: ApprovalDecision, args: string): Promise<void>;
+  /**
+   * Records the decision. When the card belongs to an interrupted run, the
+   * shell auto-resumes it (#230) and the new attempt streams through onEvent;
+   * the returned handle names that attempt. A live waiter instead keeps its
+   * existing stream and this resolves to null.
+   */
+  resolveApproval(approvalId: string, decision: ApprovalDecision, args: string, onEvent?: (event: RunEvent) => void): Promise<RunHandle | null>;
   /** Bounded, read-only fetch of a large dataset referenced by a UI block. */
   getUIData(ref: string, limit: number): Promise<UIData>;
   /** Persist a committed, debounced view-local state patch as an append-only event. */
@@ -183,8 +189,8 @@ function encodeBase64(bytes: Uint8Array): string {
 const listPendingApprovalsBinding = bind<[string], Approval[]>(
   'shellService.ListPendingApprovals', (conversationID: string) => [conversationID],
 );
-const resolveApprovalBinding = bind<[string, string, string], void>(
-  'shellService.ResolveApproval', (approvalID: string, decision: string, args: string) => [approvalID, decision, args],
+const resolveApprovalBinding = bind<[string, string, string, Channel<RunEvent>], string>(
+  'shellService.ResolveApproval', (approvalID: string, decision: string, args: string, events: Channel<RunEvent>) => [approvalID, decision, args, events],
 );
 const compactConversationBinding = bind<[string], CompactionRecord>(
   'shellService.CompactConversation', (conversationID: string) => [conversationID],
@@ -414,9 +420,11 @@ export class MyGoIPC implements IPC {
     return listPendingApprovalsBinding(conversationId);
   }
 
-  async resolveApproval(approvalId: string, decision: ApprovalDecision, args: string): Promise<void> {
+  async resolveApproval(approvalId: string, decision: ApprovalDecision, args: string, onEvent?: (event: RunEvent) => void): Promise<RunHandle | null> {
     if (!args) throw new Error('approval arguments are missing');
-    await resolveApprovalBinding(approvalId, decision, args);
+    const events = new Channel<RunEvent>((event) => onEvent?.(event));
+    const runId = await resolveApprovalBinding(approvalId, decision, args, events);
+    return runId ? { runId } : null;
   }
 
   compactConversation(conversationId: string): Promise<CompactionRecord> {
@@ -1170,20 +1178,49 @@ export class FakeIPC implements IPC {
       .map((stored) => structuredClone(stored.card));
   }
 
-  async resolveApproval(approvalId: string, decision: ApprovalDecision, args: string): Promise<void> {
+  async resolveApproval(
+    approvalId: string,
+    decision: ApprovalDecision,
+    args: string,
+    onEvent?: (event: RunEvent) => void,
+  ): Promise<RunHandle | null> {
     const stored = this.state.approvals[approvalId];
     if (!stored) throw new Error(`approval ${approvalId} not found`);
-    if (stored.decision !== null) return;
+    if (stored.decision !== null) return null;
     if (!args || args !== (stored.card.arguments ?? '')) {
       throw new Error('approval arguments changed');
     }
     stored.decision = decision;
     this.save();
+    // #230: a card on an interrupted run auto-resumes as a NEW attempt whose
+    // stream the caller follows. ACP without proven continuation (#232)
+    // never resumes — the run stays interrupted.
+    const original = this.state.runs.find((run) => run.runId === stored.runId);
+    const snapshot = this.state.snapshots[stored.runId];
+    const interrupted = original?.status === 'interrupted' || snapshot?.status === 'interrupted';
+    const uncontinuableACP = isUncontinuableACP(original);
+    if (onEvent && interrupted && !uncontinuableACP) {
+      const resumedId = this.newRunId();
+      this.state.runs.push({
+        runId: resumedId,
+        conversationId: stored.conversationId,
+        status: 'running',
+        answer: '',
+        originalRunId: stored.runId,
+        providerKind: original?.providerKind,
+        continuable: original?.continuable,
+      });
+      this.save();
+      await this.replay(resumedId, stored.conversationId, onEvent);
+      return { runId: resumedId };
+    }
     const wake = this.decisions.get(stored.runId);
     if (wake) {
       this.decisions.delete(stored.runId);
       wake(decision);
     }
+    // The fake replays on the run's existing stream, like a live waiter.
+    return null;
   }
 
   async getUIData(ref: string, limit: number): Promise<UIData> {
@@ -1325,6 +1362,11 @@ export class FakeIPC implements IPC {
   async resumeRun(runId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
     const original = this.state.runs.find((run) => run.runId === runId);
     if (!original || original.status !== 'interrupted') {
+      throw new Error(`run ${runId} cannot be continued`);
+    }
+    // #232: an ACP run without proven continuation (continuable affirmatively
+    // true) is never resumed — fail closed for legacy records too.
+    if (isUncontinuableACP(original)) {
       throw new Error(`run ${runId} cannot be continued`);
     }
     const resumedId = this.newRunId();

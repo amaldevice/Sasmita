@@ -39,6 +39,8 @@ export interface ChatRunState {
   artifactRejection: { ref: string; reason: string; attempts: number } | null;
   startedAt: string;
   lastEventAt: string;
+  /** Mode Turn budget once run.turn_budget_reached arrives (#231/#233); 0 = none. */
+  turnBudgetMaxTurns: number;
 }
 
 export type RunUIAction =
@@ -64,6 +66,7 @@ interface EventPayload {
   reason?: string;
   attempts?: number;
   egress?: string;
+  maxTurns?: number;
 }
 
 function blankFields(): Omit<ChatRunState, 'runId'> {
@@ -88,6 +91,7 @@ function blankFields(): Omit<ChatRunState, 'runId'> {
     artifactRejection: null,
     startedAt: '',
     lastEventAt: '',
+    turnBudgetMaxTurns: 0,
   };
 }
 
@@ -215,6 +219,10 @@ function reduceEvent(state: ChatRunState, event: RunEvent): ChatRunState {
       };
       return { ...next, steps: [...next.steps, step] };
     }
+    case 'run.turn_budget_reached':
+      // Informative only (#231): the run still produces its final answer on
+      // this stream; the limit is kept so the notice survives settling.
+      return { ...next, turnBudgetMaxTurns: payload.maxTurns ?? next.turnBudgetMaxTurns };
     case 'run.interrupted':
       return settle(next, 'interrupted');
     case 'artifact.rejected': {

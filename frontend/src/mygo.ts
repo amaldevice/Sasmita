@@ -332,6 +332,16 @@ export interface MessageDTO {
   createdAt: string;
   runId?: string;
   usage?: UsageDTO;
+  tools?: ToolPartDTO[];
+}
+
+/** ToolPartDTO is one tool call/result block of an intermediate Turn (#233). */
+export interface ToolPartDTO {
+  kind: string;
+  callId?: string;
+  name?: string;
+  input?: unknown;
+  content?: string;
 }
 
 /**
@@ -348,6 +358,7 @@ export interface ModeDTO {
   workspace: string;
   permissionProfile: string;
   contextPolicy: string;
+  maxTurns: number;
   available: boolean;
   phase: number;
   builtIn: boolean;
@@ -365,6 +376,7 @@ export interface ModeInputDTO {
   workspace: string;
   permissionProfile: string;
   contextPolicy: string;
+  maxTurns: number;
 }
 
 export interface ModelInfoDTO {
@@ -493,6 +505,8 @@ export interface RunDTO {
   status: string;
   answer: string;
   originalRunId?: string;
+  providerKind?: string;
+  continuable: boolean;
 }
 
 /**
@@ -513,6 +527,8 @@ export interface RunSnapshotDTO {
   status: string;
   answer: string;
   events: RunEvent[];
+  providerKind?: string;
+  continuable: boolean;
 }
 
 /** SearchResultDTO is one full-text search hit; Snippet is a plain-text excerpt. */
@@ -864,7 +880,7 @@ export const shellService = {
    * value to the sandboxed artifact; only the trusted renderer can call it.
    */
   reportLiveArtifacts: bind<[string[]], void>("shellService.ReportLiveArtifacts", (ids: string[]) => [ids]),
-  resolveApproval: bind<[string, string, string], void>("shellService.ResolveApproval", (approvalID: string, decision: string, arguments_: string) => [approvalID, decision, arguments_]),
+  resolveApproval: bind<[string, string, string, Channel<RunEvent>], string>("shellService.ResolveApproval", (approvalID: string, decision: string, arguments_: string, events: Channel<RunEvent>) => [approvalID, decision, arguments_, events]),
   /**
    * RestoreData asks for an archive and restores it. A successful swap replaces
    * every service built in setup, so the service graph is rebuilt here; the

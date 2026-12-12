@@ -30,7 +30,13 @@ _Avoid_: permission, izin tool selamanya
 **Policy snapshot**: Versi dari aturan policy (TAD §15.3) yang disimpan bersama approval. Perubahan policy membuat approval dan grant lama tidak berlaku.
 _Avoid_: config, setting
 
-**Checkpoint**: Rekaman state run di SQLite saat run dijeda menunggu approval. Memungkinkan run dilanjutkan setelah aplikasi dimulai ulang tanpa meminta persetujuan yang sama dua kali.
+**Run**: Satu pekerjaan agent untuk menjawab satu pesan pengguna, dari antre sampai selesai, gagal, atau dibatalkan. Run yang dilanjutkan setelah restart adalah attempt baru yang terikat ke run asalnya.
+_Avoid_: request, job, session
+
+**Turn**: Satu panggilan model di dalam run, beserta eksekusi tool yang diminta model pada panggilan itu.
+_Avoid_: step, iteration, round
+
+**Checkpoint**: Rekaman turn yang sedang berjalan dalam sebuah run, termasuk status tiap tool call-nya. Memungkinkan run dilanjutkan setelah aplikasi dimulai ulang tanpa memanggil model ulang, tanpa meminta approval yang sama dua kali, dan tanpa menjalankan tool dua kali.
 _Avoid_: cache, session
 
 **Web search**: Pencarian web remote yang dibatasi satu query per panggilan dan mengembalikan hasil ternormalisasi; bukan pengambilan halaman penuh.

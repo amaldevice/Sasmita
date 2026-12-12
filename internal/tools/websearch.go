@@ -57,7 +57,7 @@ func newWebSearchBudget() *webSearchBudget {
 func (b *webSearchBudget) allow(runID, mode string, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	limit, window, _ := modes.WebSearchBudget(mode)
+	limit, window := modes.WebSearchBudget(mode)
 	entry := b.runs[runID]
 	if entry == nil || now.Sub(entry.start) > window {
 		entry = &webSearchRunBudget{start: now}

@@ -10,7 +10,7 @@ import (
 )
 
 const userModeColumns = `id, name, instructions, tool_ids_json, skill_ids_json,
-	workspace, permission_profile, context_policy, created_at, updated_at`
+	workspace, permission_profile, context_policy, max_turns, created_at, updated_at`
 
 // normalizeModeIDs makes the persisted tool set deterministic: blank entries
 // and duplicates go away, and the remaining IDs are sorted. The same JSON is
@@ -32,10 +32,10 @@ func normalizeModeIDs(ids []string) []string {
 
 func (s *Store) CreateUserMode(ctx context.Context, mode *domain.UserMode) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO user_modes(`+userModeColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO user_modes(`+userModeColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		mode.ID, mode.Name, mode.Instructions,
 		encodeJSON(normalizeModeIDs(mode.ToolIDs)), encodeJSON(normalizeModeIDs(mode.SkillIDs)),
-		mode.Workspace, mode.PermissionProfile, mode.ContextPolicy,
+		mode.Workspace, mode.PermissionProfile, mode.ContextPolicy, mode.MaxTurns,
 		stamp(mode.CreatedAt), stamp(mode.UpdatedAt))
 	return err
 }
@@ -44,7 +44,7 @@ func scanUserMode(row rowScanner) (*domain.UserMode, error) {
 	var mode domain.UserMode
 	var tools, skills, created, updated string
 	if err := row.Scan(&mode.ID, &mode.Name, &mode.Instructions, &tools, &skills,
-		&mode.Workspace, &mode.PermissionProfile, &mode.ContextPolicy, &created, &updated); err != nil {
+		&mode.Workspace, &mode.PermissionProfile, &mode.ContextPolicy, &mode.MaxTurns, &created, &updated); err != nil {
 		return nil, err
 	}
 	mode.ToolIDs = decodeStrings(tools)
@@ -82,10 +82,10 @@ func (s *Store) ListUserModes(ctx context.Context) ([]domain.UserMode, error) {
 func (s *Store) UpdateUserMode(ctx context.Context, mode *domain.UserMode) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE user_modes SET name = ?, instructions = ?, tool_ids_json = ?, skill_ids_json = ?,
-		 workspace = ?, permission_profile = ?, context_policy = ?, updated_at = ? WHERE id = ?`,
+		 workspace = ?, permission_profile = ?, context_policy = ?, max_turns = ?, updated_at = ? WHERE id = ?`,
 		mode.Name, mode.Instructions,
 		encodeJSON(normalizeModeIDs(mode.ToolIDs)), encodeJSON(normalizeModeIDs(mode.SkillIDs)),
-		mode.Workspace, mode.PermissionProfile, mode.ContextPolicy,
+		mode.Workspace, mode.PermissionProfile, mode.ContextPolicy, mode.MaxTurns,
 		stamp(mode.UpdatedAt), mode.ID)
 	if err != nil {
 		return err

@@ -26,6 +26,13 @@ type ApprovalStore interface {
 	HasGrant(ctx context.Context, projectID, toolID, resourceHash, policyHash string) (bool, error)
 }
 
+// pendingApprovalFinder is an optional ApprovalStore capability (#229): the
+// newest still-pending card for one call, whatever binding it was created
+// under. Stores without it keep the legacy create-a-duplicate behavior.
+type pendingApprovalFinder interface {
+	FindPendingApprovalByCall(ctx context.Context, runID, callID string) (*domain.Approval, error)
+}
+
 // ApprovalRequest is one proposed tool call as seen by the approval gate. Args
 // are the exact bytes from the model; the gate never rewrites them.
 type ApprovalRequest struct {
@@ -47,6 +54,9 @@ type ApprovalRequest struct {
 	AllowedToolIDs []string
 	EnforceToolset bool
 	OnPending      func(*domain.Approval) error
+	// ACP binding (#232): external session/attempt that made the call.
+	ProviderSessionID string
+	AttemptID         string
 }
 
 // ApprovalResult is what the agent loop needs: proceed, skip with a denial, or
@@ -95,6 +105,15 @@ func NewApprovalCoordinator(store ApprovalStore, engine *policy.Engine) *Approva
 // SetWebSearchChainHash wires the current provider-chain identity into grant
 // validation. A chain change makes old web search grants stale.
 func (c *ApprovalCoordinator) SetWebSearchChainHash(fn func() string) { c.webSearchChainHash = fn }
+
+// HasWaiter reports whether a live goroutine is currently blocked on this
+// approval in this process. After a restart there is none: the decision is
+// recorded, but nothing wakes until the run is resumed (#230).
+func (c *ApprovalCoordinator) HasWaiter(approvalID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.waiters[approvalID] != nil
+}
 
 // ClearConversationAllowance is the explicit invalidation for a deleted or
 // restarted conversation. A process-local allowance must never outlive it.
@@ -149,6 +168,20 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	if err != nil && !errors.Is(err, domain.ErrApprovalNotFound) {
 		return ApprovalResult{}, err
 	}
+	// ACP reuse proof (#232): same provider session, external call ID and
+	// tool, exact args and policy (the last three via FindApproval's key).
+	// Anything else can never execute under the old decision — retire a
+	// pending card and fall through to a fresh one.
+	if err == nil && string(req.Source) == "acp" {
+		if existing.ToolID != req.ToolID || existing.ProviderSessionID == "" || existing.ProviderSessionID != req.ProviderSessionID {
+			if existing.Status == domain.ApprovalPending {
+				if serr := c.store.SupersedeApproval(ctx, existing.ID); serr != nil && !errors.Is(serr, domain.ErrIllegalTransition) {
+					return ApprovalResult{}, serr
+				}
+			}
+			existing, err = nil, domain.ErrApprovalNotFound
+		}
+	}
 	if err == nil {
 		switch existing.Status {
 		case domain.ApprovalResolved:
@@ -174,6 +207,22 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 		}
 	}
 
+	// The exact-binding lookup missed. A card still pending for this call
+	// under a stale policy snapshot (or stale arguments) is set aside before
+	// the fresh card opens, so it can never hydrate a stale decision (#229).
+	if finder, ok := c.store.(pendingApprovalFinder); ok {
+		stale, ferr := finder.FindPendingApprovalByCall(ctx, checkpointID, req.CallID)
+		if ferr != nil && !errors.Is(ferr, domain.ErrApprovalNotFound) {
+			return ApprovalResult{}, ferr
+		}
+		if ferr == nil && stale != nil {
+			if err := c.store.SupersedeApproval(ctx, stale.ID); err != nil &&
+				!errors.Is(err, domain.ErrIllegalTransition) {
+				return ApprovalResult{}, err
+			}
+		}
+	}
+
 	a := &domain.Approval{
 		ID: c.newID(), RunID: checkpointID, ConversationID: req.ConversationID,
 		CallID: req.CallID, ToolID: req.ToolID, Mode: req.Mode, ProjectID: req.ProjectID,
@@ -181,6 +230,7 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 		ArgsHash: argsHash, PolicyHash: snapshot.Hash,
 		Action: decision.Action, Resource: decision.Resource, Impact: decision.Impact,
 		Message: fmt.Sprintf("%s — %s", decision.Action, decision.Impact), CreatedAt: c.now(),
+		ProviderSessionID: req.ProviderSessionID, AttemptID: req.AttemptID,
 	}
 	if err := c.store.CreateApproval(ctx, a); err != nil {
 		return ApprovalResult{}, err

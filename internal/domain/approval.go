@@ -29,6 +29,9 @@ type Approval struct {
 	Message        string
 	CreatedAt      time.Time
 	ResolvedAt     *time.Time
+	// ACP binding (#232): reuse requires the same provider session.
+	ProviderSessionID string `json:"providerSessionId,omitempty"`
+	AttemptID         string `json:"attemptId,omitempty"`
 }
 
 const (
