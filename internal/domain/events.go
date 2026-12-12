@@ -20,6 +20,7 @@ const (
 	EventRunCancelled         = "run.cancelled"
 	EventRunInterrupted       = "run.interrupted"
 	EventRunEgress            = "run.egress"
+	EventRunTurnBudgetReached = "run.turn_budget_reached"
 	EventApprovalRequired     = "tool.approval_required"
 	EventModelRequestStarted  = "model.request_started"
 	EventModelTextDelta       = "model.text_delta"
@@ -45,7 +46,7 @@ type CompactionPayload struct {
 func IsImportantEvent(eventType string) bool {
 	switch eventType {
 	case EventRunCompleted, EventRunFailed, EventRunCancelled, EventApprovalRequired,
-		EventGenerationSection, EventGenerationBudget:
+		EventRunTurnBudgetReached, EventGenerationSection, EventGenerationBudget:
 		return true
 	default:
 		return false
@@ -88,6 +89,14 @@ type ReasoningDeltaPayload struct {
 type UsagePayload struct {
 	Envelope
 	Usage `json:"usage"`
+}
+
+// TurnBudgetPayload reports that a run reached its Mode's Turn budget (#231):
+// the final Turn was instructed to answer, and any tool it still requested was
+// not executed.
+type TurnBudgetPayload struct {
+	Envelope
+	MaxTurns int `json:"maxTurns"`
 }
 
 type ErrorPayload struct {

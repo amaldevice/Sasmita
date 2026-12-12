@@ -11,7 +11,7 @@ import (
 )
 
 // Latest is the highest migration version known to this build.
-const Latest = 28
+const Latest = 29
 
 //go:embed *.sql
 var files embed.FS

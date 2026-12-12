@@ -69,11 +69,14 @@ func (h *RunHandle) Abort() { h.stream.abort() }
 
 func envelope() domain.Envelope { return domain.Envelope{Version: domain.RunEventSchemaVersion} }
 
-// maxTurnsForMode gives Mode Riset room for deep research without changing the
-// engine default for other Modes.
-func maxTurnsForMode(mode string) int {
-	_, _, turns := modes.WebSearchBudget(mode)
-	return turns
+// maxTurnsForMode resolves a Mode's Turn budget (#231). The web-search
+// budget is unrelated and lives in the websearch tool. Zero (a Mode record
+// predating the field) inherits DefaultMaxTurns.
+func maxTurnsForMode(mode modes.Mode) int {
+	if mode.MaxTurns > 0 {
+		return mode.MaxTurns
+	}
+	return modes.DefaultMaxTurns
 }
 
 // StartRun persists the run record and user message first, then returns a
@@ -559,7 +562,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		Mode: run.ModeID, ProjectID: conv.ProjectID, ScopeRoots: roots,
 		AllowedToolIDs: allowedToolIDs, EnforceToolset: enforceToolset,
 		ModelRef: run.ModelRef, LimitedSupport: s.isLimitedSupport(run.ModelRef),
-		MaxTurns: maxTurnsForMode(run.ModeID),
+		MaxTurns: maxTurnsForMode(activeMode),
 		History:  view, Provider: provider,
 	}, func(sig domain.AgentSignal) {
 		switch sig.Kind {
@@ -586,6 +589,15 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 			s.appendToolPair(persistCtx, run, sig.Tool)
 			if sig.Tool.Usage != nil {
 				toolPairUsagePersisted = true
+			}
+		case domain.AgentTurnBudgetReached:
+			s.emit(persistCtx, stream, run.ID, domain.EventRunTurnBudgetReached,
+				domain.TurnBudgetPayload{Envelope: envelope(), MaxTurns: sig.MaxTurns})
+		case domain.AgentContextNote:
+			if sig.Message != nil {
+				note := *sig.Message
+				note.RunID = run.ID
+				_ = s.store.AddMessage(persistCtx, &note)
 			}
 		case domain.AgentArtifactRejected:
 			s.emitArtifactRejected(persistCtx, stream, run.ID, sig.ArtifactRejection)

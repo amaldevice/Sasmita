@@ -15,6 +15,9 @@ type UserMode struct {
 	Workspace         string // none | attached | project
 	PermissionProfile string
 	ContextPolicy     string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// MaxTurns is this Mode's per-run Turn budget (#231); zero inherits the
+	// default (8).
+	MaxTurns  int
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
