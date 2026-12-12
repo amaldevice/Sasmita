@@ -40,6 +40,12 @@ const (
 	AgentApprovalResolved AgentSignalKind = "approval_resolved"
 	AgentToolPair         AgentSignalKind = "tool_pair"
 	AgentUIBlock          AgentSignalKind = "ui_block"
+	// AgentTurnBudgetReached marks the final Turn of a run whose Mode Turn
+	// budget (#231) is exhausted; the caller emits run.turn_budget_reached.
+	AgentTurnBudgetReached AgentSignalKind = "turn_budget_reached"
+	// AgentContextNote carries one append-only canonical user message (a
+	// context_note part) the caller must persist (#231 budget note).
+	AgentContextNote AgentSignalKind = "context_note"
 )
 
 // UIBlockSignal is the app-owned shape of a validated render_ui outcome. The
@@ -62,6 +68,10 @@ type AgentSignal struct {
 	UI       *UIBlockSignal
 	// ArtifactRejection is set once, when the bounded revision loop is exhausted.
 	ArtifactRejection *ArtifactRejectionSignal
+	// Message is set for AgentContextNote: the canonical user message to store.
+	Message *Message
+	// MaxTurns is set for AgentTurnBudgetReached: the exhausted Mode budget.
+	MaxTurns int
 }
 
 // ToolActivity is the provider-neutral description of one tool step.

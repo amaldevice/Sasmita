@@ -348,6 +348,7 @@ export interface ModeDTO {
   workspace: string;
   permissionProfile: string;
   contextPolicy: string;
+  maxTurns: number;
   available: boolean;
   phase: number;
   builtIn: boolean;
@@ -365,6 +366,7 @@ export interface ModeInputDTO {
   workspace: string;
   permissionProfile: string;
   contextPolicy: string;
+  maxTurns: number;
 }
 
 export interface ModelInfoDTO {

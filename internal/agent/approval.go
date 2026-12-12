@@ -85,6 +85,10 @@ type agentCheckpoint struct {
 	Version   int           `json:"version"`
 	Turn      *inFlightTurn `json:"turn,omitempty"`
 	TurnsUsed int           `json:"turnsUsed"`
+	// TurnBudgetNoted records that the final-turn budget note (#231) is
+	// already in canonical history, so a resumed attempt does not append or
+	// announce it twice.
+	TurnBudgetNoted bool `json:"turnBudgetNoted,omitempty"`
 	// Revisions carries the bounded revision budget across the pause, so a
 	// resume or restart cannot reset an artifact's attempts to zero (#144).
 	Revisions map[string]*artifactRevision `json:"revisions,omitempty"`
@@ -107,6 +111,7 @@ func (l *loopAgent) saveCheckpoint(ctx context.Context) {
 	raw, err := json.Marshal(agentCheckpoint{
 		Version: checkpointVersion, Turn: l.inFlight,
 		TurnsUsed: l.turnsUsed, Revisions: l.revisions,
+		TurnBudgetNoted: l.budgetNoted,
 	})
 	if err != nil {
 		return
@@ -150,5 +155,6 @@ func (l *loopAgent) restoreCheckpoint(ctx context.Context) {
 		l.revisions = state.Revisions
 	}
 	l.turnsUsed = state.TurnsUsed
+	l.budgetNoted = state.TurnBudgetNoted
 	l.inFlight = state.Turn
 }

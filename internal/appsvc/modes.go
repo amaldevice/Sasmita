@@ -20,6 +20,9 @@ type UserModeInput struct {
 	Workspace         string
 	PermissionProfile string
 	ContextPolicy     string
+	// MaxTurns overrides the Mode Turn budget (#231); zero inherits the
+	// default (8).
+	MaxTurns int
 }
 
 func userModeLister(store *repositories.Store) modes.UserListFunc {
@@ -40,13 +43,17 @@ func userModeLister(store *repositories.Store) modes.UserListFunc {
 }
 
 func userMode(record domain.UserMode) modes.Mode {
+	maxTurns := record.MaxTurns
+	if maxTurns <= 0 {
+		maxTurns = modes.DefaultMaxTurns
+	}
 	return modes.Mode{
 		ID: record.ID, Name: record.Name, Instructions: record.Instructions,
 		ToolsetIDs: append([]string(nil), record.ToolIDs...),
 		SkillIDs:   append([]string(nil), record.SkillIDs...),
 		Workspace:  record.Workspace, PermissionProfile: record.PermissionProfile,
-		ContextPolicy: record.ContextPolicy,
-		Available:     true, BuiltIn: false,
+		ContextPolicy: record.ContextPolicy, MaxTurns: maxTurns,
+		Available: true, BuiltIn: false,
 	}
 }
 
@@ -103,6 +110,9 @@ func normalizeUserModeInput(in UserModeInput) UserModeInput {
 	if in.ContextPolicy == "" {
 		in.ContextPolicy = "full-history"
 	}
+	if in.MaxTurns <= 0 {
+		in.MaxTurns = modes.DefaultMaxTurns
+	}
 	return in
 }
 
@@ -154,7 +164,7 @@ func (s *Service) CreateUserMode(ctx context.Context, in UserModeInput) (modes.M
 		ID: s.newID(), Name: in.Name, Instructions: in.Instructions,
 		ToolIDs: in.ToolIDs, SkillIDs: in.SkillIDs,
 		Workspace: in.Workspace, PermissionProfile: in.PermissionProfile,
-		ContextPolicy: in.ContextPolicy, CreatedAt: now, UpdatedAt: now,
+		ContextPolicy: in.ContextPolicy, MaxTurns: in.MaxTurns, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.store.CreateUserMode(ctx, &record); err != nil {
 		return modes.Mode{}, err
@@ -206,6 +216,7 @@ func (s *Service) UpdateUserMode(ctx context.Context, id string, in UserModeInpu
 	record.Name, record.Instructions = in.Name, in.Instructions
 	record.ToolIDs, record.SkillIDs = in.ToolIDs, in.SkillIDs
 	record.Workspace, record.PermissionProfile, record.ContextPolicy = in.Workspace, in.PermissionProfile, in.ContextPolicy
+	record.MaxTurns = in.MaxTurns
 	record.UpdatedAt = s.now()
 	if err := s.store.UpdateUserMode(ctx, &record); err != nil {
 		return modes.Mode{}, err

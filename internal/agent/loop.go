@@ -40,6 +40,9 @@ type loopAgent struct {
 	// resumed attempt does not silently reset either (#229 uses both).
 	inFlight  *inFlightTurn
 	turnsUsed int
+	// budgetNoted is checkpointed (#231) so a resumed attempt does not
+	// append the final-turn note or re-emit the budget event.
+	budgetNoted bool
 }
 
 type artifactRevision struct {
@@ -70,7 +73,11 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 	// (#229): dispatchCalls skips done calls, converts executing calls to an
 	// explicit unknown result, and routes pending calls through the normal
 	// approval path. The turn was already counted when it first streamed, so
-	// the loop below continues from turnsUsed.
+	// the loop below continues from turnsUsed — the same counter the Turn
+	// budget (#231) is measured against, so a resumed attempt does not reset
+	// it. A restored final Turn (turnsUsed at the limit) is the exception:
+	// its calls were suppressed, never executed, so replay answers them
+	// with budget-exhausted results instead of dispatching (#231).
 	if l.inFlight != nil && len(l.inFlight.Calls) > 0 {
 		if l.turnsUsed < 1 {
 			l.turnsUsed = 1
@@ -82,14 +89,37 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 				Input: append(json.RawMessage(nil), c.Input...),
 			})
 		}
-		if err := l.dispatchCalls(ctx, resumed, nil, emit); err != nil {
+		if l.budgetNoted && l.turnsUsed >= maxTurns {
+			l.suppressBudgetCalls(ctx, resumed, l.inFlight.AssistantBlocks, l.inFlight.Usage, emit)
+		} else if err := l.dispatchCalls(ctx, resumed, nil, emit); err != nil {
 			result.Reasoning = allReasoning.String()
 			return result, err
 		}
 	}
-	for turn := l.turnsUsed; turn < maxTurns; turn++ {
+	// Unbounded below: the final turn and the one extra request both return
+	// or fail from inside the loop (#231), so turn never runs away.
+	for turn := l.turnsUsed; ; turn++ {
 		if err := ctx.Err(); err != nil {
 			return result, err
+		}
+		isFinal := turn == maxTurns-1
+		isExtra := turn >= maxTurns
+		if isFinal && !l.budgetNoted {
+			// Append-only budget note on a new user turn (#231): it joins
+			// canonical history and only ever extends the request prefix,
+			// so prompt caches stay valid (no tool_choice forcing).
+			note := domain.Message{
+				ID: l.newID(), ConversationID: l.req.ConversationID, Role: domain.RoleUser,
+				Content: []domain.ContentPart{{Type: "context_note", Text: fmt.Sprintf(
+					"[Turn budget: this is the final turn (%d of %d). Answer with the results available now, do not request more tools, and clearly identify any unfinished work.]",
+					turn+1, maxTurns)}},
+				CreatedAt: time.Now(),
+			}
+			l.working = append(l.working, note)
+			l.budgetNoted = true
+			emit(domain.AgentSignal{Kind: domain.AgentContextNote, Message: &note})
+			emit(domain.AgentSignal{Kind: domain.AgentTurnBudgetReached, MaxTurns: maxTurns})
+			l.saveCheckpoint(ctx)
 		}
 		request := l.builder.Build(l.req.ConversationID, l.req.ModelRef, l.req.RunID, l.working)
 		request.WorkDir = agentWorkDir(l.req.ScopeRoots)
@@ -169,15 +199,37 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		}
 		allText.WriteString(text.String())
 		if len(calls) == 0 {
+			if isExtra && strings.TrimSpace(allText.String()) == "" {
+				result.Reasoning = allReasoning.String()
+				return result, fmt.Errorf("agent exceeded %d tool turns without producing an answer", maxTurns)
+			}
 			result.Text = allText.String()
 			result.Reasoning = allReasoning.String()
 			result.Blocks = blocks
 			result.LastTurnUsage = turnUsage
 			return result, nil
 		}
-		if turn == maxTurns-1 {
+		if isExtra {
+			// The one extra request still asked for tools: never execute
+			// past the budget. Complete only with answer text already
+			// produced; otherwise this is the failure case (#231).
+			if strings.TrimSpace(allText.String()) != "" {
+				result.Text = allText.String()
+				result.Reasoning = allReasoning.String()
+				result.Blocks = blocks
+				result.LastTurnUsage = turnUsage
+				return result, nil
+			}
 			result.Reasoning = allReasoning.String()
-			return result, fmt.Errorf("agent exceeded %d tool turns", maxTurns)
+			return result, fmt.Errorf("agent exceeded %d tool turns without producing an answer", maxTurns)
+		}
+		if isFinal {
+			// Final-turn tools are not executed (#231): each call gets a
+			// budget-exhausted result, the pair commits like any answered
+			// turn, and the loop takes its one extra request.
+			l.turnsUsed = turn + 1
+			l.suppressBudgetCalls(ctx, calls, blocks, turnUsage, emit)
+			continue
 		}
 		// The model stream is complete: checkpoint the whole in-flight Turn
 		// (complete assistant blocks, every call pending, this Turn's usage)
@@ -192,8 +244,44 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			return result, err
 		}
 	}
-	result.Reasoning = allReasoning.String()
-	return result, fmt.Errorf("agent exceeded %d tool turns", maxTurns)
+}
+
+// suppressBudgetCalls answers every final-turn call with a budget-exhausted
+// tool result instead of executing it (#231), then commits the answered pair
+// through the same AgentToolPair signal as an executed turn.
+func (l *loopAgent) suppressBudgetCalls(ctx context.Context, calls []model.ToolCall, blocks []json.RawMessage, usage *model.Usage, emit func(domain.AgentSignal)) {
+	const reason = "turn budget exhausted: this tool call was not executed because the run reached its turn limit. Answer with the results available now and identify unfinished work; do not retry the tool."
+	l.inFlight = newInFlightTurn(calls, blocks, usage)
+	l.saveCheckpoint(ctx)
+	assistantBlocks := l.inFlight.AssistantBlocks
+	resultBlocks := make([]json.RawMessage, 0, len(calls))
+	for _, call := range calls {
+		emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: domain.ToolActivity{
+			CallID: call.ID, Name: call.Name, Executed: false, Error: reason,
+		}})
+		block := toolResultBlock(call.ID, "error: "+reason)
+		resultBlocks = append(resultBlocks, block)
+		l.markCall(ctx, call.ID, callDone, block)
+	}
+	l.working = append(l.working,
+		domain.Message{
+			ID: l.newID(), ConversationID: l.req.ConversationID, Role: domain.RoleAssistant,
+			Content: rawParts(assistantBlocks), CreatedAt: time.Now(),
+		},
+		domain.Message{
+			ID: l.newID(), ConversationID: l.req.ConversationID, Role: domain.RoleUser,
+			Content: rawParts(resultBlocks), CreatedAt: time.Now(),
+		},
+	)
+	emit(domain.AgentSignal{
+		Kind: domain.AgentToolPair,
+		Tool: domain.ToolActivity{
+			AssistantBlocks: assistantBlocks, ResultBlocks: resultBlocks, Executed: true,
+			Usage: toDomainUsage(l.turnUsageOf()),
+		},
+	})
+	l.inFlight = nil
+	l.saveCheckpoint(ctx)
 }
 
 // The bounded revision loop spans provider turns, so its state lives on the
