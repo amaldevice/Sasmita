@@ -3,8 +3,21 @@ import type { RunEvent, RunRecord, ToolStep } from './types';
 
 export { ACTIVE_STATUSES, SETTLED_STATUSES, answerFromSnapshot, isActiveStatus } from './runStatus';
 
+/**
+ * Continue is offered only for interrupted runs the shell proved resumable
+ * (#232/#233). Fail closed for ACP (finding 7): an ACP run may Continue only
+ * when continuable is affirmed true — a legacy ACP record with the flag
+ * absent (undefined) proves nothing and must never offer Continue. Native
+ * records without the flag keep the old behavior.
+ */
 export function canContinue(run: RunRecord | null | undefined): boolean {
-  return run?.status === 'interrupted';
+  if (run?.status !== 'interrupted') return false;
+  if (run.providerKind === 'acp') return run.continuable === true;
+  return run.continuable !== false;
+}
+
+export function isUncontinuableACP(run: RunRecord | null | undefined): boolean {
+  return run?.providerKind === 'acp' && run?.continuable !== true;
 }
 
 export function activityLabel(status: string): string {

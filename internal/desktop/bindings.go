@@ -112,6 +112,18 @@ type MessageDTO struct {
 	CreatedAt time.Time       `json:"createdAt"`
 	RunID     string          `json:"runId,omitempty"`
 	Usage     *UsageDTO       `json:"usage,omitempty"`
+	// Tools carries this Turn's tool calls/results for the timeline (#233),
+	// in canonical order, separate from prose and reasoning.
+	Tools []ToolPartDTO `json:"tools,omitempty"`
+}
+
+// ToolPartDTO is one tool_use/tool_result block of an intermediate Turn.
+type ToolPartDTO struct {
+	Kind    string          `json:"kind"`
+	CallID  string          `json:"callId,omitempty"`
+	Name    string          `json:"name,omitempty"`
+	Input   json.RawMessage `json:"input,omitempty"`
+	Content string          `json:"content,omitempty"`
 }
 
 // UsageRowDTO is one per-model or per-day line in Settings › Diagnostics.
@@ -196,6 +208,9 @@ type RunSnapshotDTO struct {
 	Status         string            `json:"status"`
 	Answer         string            `json:"answer"`
 	Events         []domain.RunEvent `json:"events"`
+	// #232 seam for #233: ACP interrupted runs must not offer Continue.
+	ProviderKind string `json:"providerKind,omitempty"`
+	Continuable  bool   `json:"continuable"`
 }
 
 // RunDTO is the UI-facing lifecycle record used to show interrupted runs and
@@ -206,6 +221,9 @@ type RunDTO struct {
 	Status         string `json:"status"`
 	Answer         string `json:"answer"`
 	OriginalRunID  string `json:"originalRunId,omitempty"`
+	// #232 seam for #233 timeline rendering/gating.
+	ProviderKind string `json:"providerKind,omitempty"`
+	Continuable  bool   `json:"continuable"`
 }
 
 // ApprovalDTO is the inline card's data. The exact arguments cross IPC so the
@@ -335,7 +353,7 @@ type Bindings interface {
 	ListRuns(ctx context.Context, conversationID string) ([]RunDTO, error)
 	GetRunSnapshot(ctx context.Context, runID string) (RunSnapshotDTO, error)
 	ListPendingApprovals(ctx context.Context, conversationID string) ([]ApprovalDTO, error)
-	ResolveApproval(ctx context.Context, approvalID, decision, arguments string) error
+	ResolveApproval(ctx context.Context, approvalID, decision, arguments string) (RunHandleDTO, error)
 	GetUIData(ctx context.Context, ref string, limit int) (UIDataDTO, error)
 	SaveUIState(ctx context.Context, runID, blockID string, patch json.RawMessage) error
 	ListArtifacts(ctx context.Context) ([]ArtifactDTO, error)
@@ -469,6 +487,34 @@ func (s *Service) ListRecentConversations(ctx context.Context, cursor string, li
 	return ConversationPageDTO{Items: items, NextCursor: next}, nil
 }
 
+// toolPartDTO projects one raw tool block for the #233 timeline. Non-tool
+// blocks report false so the caller can still surface their thinking text.
+func toolPartDTO(raw json.RawMessage) (ToolPartDTO, bool) {
+	var probe struct {
+		Type      string          `json:"type"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Input     json.RawMessage `json:"input"`
+		ToolUseID string          `json:"tool_use_id"`
+		Content   json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(raw, &probe) != nil {
+		return ToolPartDTO{}, false
+	}
+	switch probe.Type {
+	case "tool_use":
+		return ToolPartDTO{Kind: "tool_use", CallID: probe.ID, Name: probe.Name, Input: probe.Input}, true
+	case "tool_result":
+		content := string(probe.Content)
+		var text string
+		if json.Unmarshal(probe.Content, &text) == nil {
+			content = text
+		}
+		return ToolPartDTO{Kind: "tool_result", CallID: probe.ToolUseID, Content: content}, true
+	}
+	return ToolPartDTO{}, false
+}
+
 func (s *Service) GetConversation(ctx context.Context, conversationID string) (ConversationDetailDTO, error) {
 	detail, err := s.svc.GetConversation(ctx, conversationID)
 	if err != nil {
@@ -478,10 +524,35 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 	for _, m := range detail.Messages {
 		var blocks []json.RawMessage
 		var mediaDTOs []AttachmentDTO
-		var reasoning strings.Builder
+		var reasoning, text strings.Builder
+		var tools []ToolPartDTO
 		for _, part := range m.Content {
 			if part.Type == domain.PartReasoning {
 				reasoning.WriteString(part.Text)
+			}
+			if part.Type == "text" {
+				if part.Text != "" {
+					text.WriteString(part.Text)
+				} else if len(part.Raw) > 0 {
+					var probe struct {
+						Text string `json:"text"`
+					}
+					if json.Unmarshal(part.Raw, &probe) == nil {
+						text.WriteString(probe.Text)
+					}
+				}
+			}
+			if len(part.Raw) > 0 {
+				if tool, ok := toolPartDTO(part.Raw); ok {
+					tools = append(tools, tool)
+				} else {
+					var probe struct {
+						Thinking string `json:"thinking"`
+					}
+					if json.Unmarshal(part.Raw, &probe) == nil && probe.Thinking != "" {
+						reasoning.WriteString(probe.Thinking)
+					}
+				}
 			}
 			if part.Type == "ui_block" && len(part.Raw) > 0 {
 				blocks = append(blocks, append(json.RawMessage(nil), part.Raw...))
@@ -497,8 +568,8 @@ func (s *Service) GetConversation(ctx context.Context, conversationID string) (C
 		}
 		messages = append(messages, MessageDTO{
 			ID: m.ID, ConversationID: m.ConversationID, Role: string(m.Role),
-			Text: m.Text(), Reasoning: reasoning.String(), Blocks: blocks, Media: mediaDTOs,
-			CreatedAt: m.CreatedAt, RunID: m.RunID, Usage: usageDTO(m.Usage),
+			Text: text.String(), Reasoning: reasoning.String(), Blocks: blocks, Media: mediaDTOs,
+			CreatedAt: m.CreatedAt, RunID: m.RunID, Usage: usageDTO(m.Usage), Tools: tools,
 		})
 	}
 	return ConversationDetailDTO{Conversation: conversationDTO(detail.Conversation), Messages: messages}, nil
@@ -794,6 +865,7 @@ func (s *Service) ListRuns(ctx context.Context, conversationID string) ([]RunDTO
 		out = append(out, RunDTO{
 			RunID: run.ID, ConversationID: run.ConversationID, Status: string(run.Status),
 			OriginalRunID: run.OriginalRunID,
+			ProviderKind:  run.ProviderKind, Continuable: run.Continuable,
 		})
 	}
 	return out, nil
@@ -810,6 +882,8 @@ func (s *Service) GetRunSnapshot(ctx context.Context, runID string) (RunSnapshot
 		Status:         string(snapshot.Run.Status),
 		Answer:         snapshot.Answer,
 		Events:         snapshot.Events,
+		ProviderKind:   snapshot.Run.ProviderKind,
+		Continuable:    snapshot.Run.Continuable,
 	}, nil
 }
 
@@ -954,12 +1028,25 @@ func (s *Service) GetUsageReport(ctx context.Context) (UsageReportDTO, error) {
 	return out, nil
 }
 
-func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision, arguments string) error {
+// ResolveApproval records the decision and, when the approval belongs to an
+// interrupted run with no live waiter, auto-resumes the root run (#230). The
+// returned handle is the new attempt's stream; an empty RunID means a live
+// run was woken on its existing stream instead.
+func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision, arguments string) (RunHandleDTO, error) {
 	var raw json.RawMessage
 	if arguments != "" {
 		raw = json.RawMessage(arguments)
 	}
-	return s.svc.ResolveApproval(ctx, approvalID, decision, raw)
+	handle, err := s.svc.ResolveApproval(ctx, approvalID, decision, raw)
+	if err != nil || handle == nil {
+		return RunHandleDTO{}, err
+	}
+	return RunHandleDTO{
+		RunID:          handle.RunID,
+		ConversationID: handle.ConversationID,
+		Events:         handle.Events(),
+		Abort:          handle.Abort,
+	}, nil
 }
 
 func approvalDTO(a domain.Approval) ApprovalDTO {

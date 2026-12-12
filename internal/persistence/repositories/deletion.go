@@ -116,7 +116,9 @@ func (s *Store) DeleteConversation(ctx context.Context, id string) (Conversation
 		return cleanup, err
 	}
 	for _, runID := range runIDs {
-		for _, key := range []string{runID, "approval." + runID} {
+		// "acp."+runID covers the ACP blob keyed by its root run (finding 9):
+		// the root is itself one of these run IDs.
+		for _, key := range []string{runID, "approval." + runID, "acp." + runID} {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM checkpoints WHERE id = ?`, key); err != nil {
 				return cleanup, err
 			}

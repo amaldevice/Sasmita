@@ -132,6 +132,11 @@ type Run struct {
 	StartedAt      time.Time
 	FinishedAt     *time.Time
 	OriginalRunID  string
+	// ProviderKind is persisted at start (#232) so an interrupted ACP run is
+	// identifiable after restart; Continuable is derived by appsvc (native
+	// interrupted runs are continuable; ACP only with proven continuation).
+	ProviderKind string `json:"providerKind,omitempty"`
+	Continuable  bool   `json:"continuable"`
 }
 
 // Usage is a provider-reported (or explicitly estimated) token measurement.

@@ -1,6 +1,9 @@
 package domain
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Tool events extend the versioned RunEvent stream. The policy engine pauses
 // on a proposal; these events describe what was proposed, executed or denied.
@@ -20,8 +23,8 @@ const (
 	EventUIState = "ui.state"
 )
 
-// AgentSignalKind identifies a normalized agent-runtime signal. No provider or
-// ADK type is visible at this boundary.
+// AgentSignalKind identifies a normalized agent-runtime signal. No provider
+// SDK type is visible at this boundary.
 type AgentSignalKind string
 
 const (
@@ -40,6 +43,12 @@ const (
 	AgentApprovalResolved AgentSignalKind = "approval_resolved"
 	AgentToolPair         AgentSignalKind = "tool_pair"
 	AgentUIBlock          AgentSignalKind = "ui_block"
+	// AgentTurnBudgetReached marks the final Turn of a run whose Mode Turn
+	// budget (#231) is exhausted; the caller emits run.turn_budget_reached.
+	AgentTurnBudgetReached AgentSignalKind = "turn_budget_reached"
+	// AgentContextNote carries one append-only canonical user message (a
+	// context_note part) the caller must persist (#231 budget note).
+	AgentContextNote AgentSignalKind = "context_note"
 )
 
 // UIBlockSignal is the app-owned shape of a validated render_ui outcome. The
@@ -62,6 +71,10 @@ type AgentSignal struct {
 	UI       *UIBlockSignal
 	// ArtifactRejection is set once, when the bounded revision loop is exhausted.
 	ArtifactRejection *ArtifactRejectionSignal
+	// Message is set for AgentContextNote: the canonical user message to store.
+	Message *Message
+	// MaxTurns is set for AgentTurnBudgetReached: the exhausted Mode budget.
+	MaxTurns int
 }
 
 // ToolActivity is the provider-neutral description of one tool step.
@@ -83,6 +96,16 @@ type ToolActivity struct {
 	Error           string
 	AssistantBlocks []json.RawMessage
 	ResultBlocks    []json.RawMessage
+	// Usage is the model usage of the single Turn that produced this tool
+	// pair (#228). It is recorded once, in the same transaction as the pair.
+	Usage *Usage
+	// ACP observation binding (#232).
+	ProviderSessionID string    `json:"providerSessionId,omitempty"`
+	AttemptID         string    `json:"attemptId,omitempty"`
+	Outcome           string    `json:"outcome,omitempty"`
+	ObservedAt        time.Time `json:"observedAt,omitempty"`
+	Seq               *int64    `json:"seq,omitempty"`
+	Stale             bool      `json:"stale,omitempty"`
 }
 
 // ToolPayload is carried by every tool.* RunEvent (TAD §14.2 envelope).
@@ -101,4 +124,12 @@ type ToolPayload struct {
 	DurationMS  int64           `json:"durationMs,omitempty"`
 	Status      string          `json:"status,omitempty"`
 	Error       string          `json:"error,omitempty"`
+	// ACP observation binding (#232); stale events stay auditable here
+	// without having changed active run state.
+	ProviderSessionID string    `json:"providerSessionId,omitempty"`
+	AttemptID         string    `json:"attemptId,omitempty"`
+	Outcome           string    `json:"outcome,omitempty"`
+	ObservedAt        time.Time `json:"observedAt,omitempty"`
+	Seq               *int64    `json:"seq,omitempty"`
+	Stale             bool      `json:"stale,omitempty"`
 }

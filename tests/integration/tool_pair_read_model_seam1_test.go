@@ -16,9 +16,9 @@ import (
 )
 
 // Seam 1: canonical history keeps the assistant tool_use and user tool_result
-// turns byte-identical for active context replay (ADR-0001), while the chat
-// thread read model projects only the prompt and the answer, so a reload never
-// renders empty bubbles or repeated Answer headings.
+// turns byte-identical for active context replay (ADR-0001). Since #233 the
+// chat thread read model also carries those intermediate Turns (the UI renders
+// them as a timeline, never as empty bubbles or repeated Answer headings).
 func TestSeam1ToolPairMessagesStayOutOfConversationReadModel(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
@@ -57,14 +57,20 @@ func TestSeam1ToolPairMessagesStayOutOfConversationReadModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(detail.Messages) != 2 {
-		t.Fatalf("read model = %+v, want only the prompt and the answer", detail.Messages)
+	if len(detail.Messages) != 4 {
+		t.Fatalf("read model = %+v, want prompt, intermediate tool pair, and answer (#233)", detail.Messages)
 	}
 	if detail.Messages[0].Role != domain.RoleUser || detail.Messages[0].Text() != "compute for me" {
 		t.Fatalf("first read-model message = %+v", detail.Messages[0])
 	}
-	if detail.Messages[1].Role != domain.RoleAssistant || detail.Messages[1].Text() != "The answer is 2." {
-		t.Fatalf("second read-model message = %+v", detail.Messages[1])
+	if detail.Messages[1].Role != domain.RoleAssistant || len(detail.Messages[1].Content) == 0 || detail.Messages[1].Content[0].Type != "tool_use" {
+		t.Fatalf("intermediate assistant message = %+v, want tool_use turn", detail.Messages[1])
+	}
+	if detail.Messages[2].Role != domain.RoleUser || len(detail.Messages[2].Content) == 0 || detail.Messages[2].Content[0].Type != "tool_result" {
+		t.Fatalf("tool-result message = %+v, want tool_result turn", detail.Messages[2])
+	}
+	if detail.Messages[3].Role != domain.RoleAssistant || detail.Messages[3].Text() != "The answer is 2." {
+		t.Fatalf("final read-model message = %+v", detail.Messages[3])
 	}
 
 	canonical, err := store.ListMessages(ctx, conv.ID, 0)

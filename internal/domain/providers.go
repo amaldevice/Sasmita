@@ -24,6 +24,10 @@ func (k ProviderKind) Valid() bool {
 	return k == ProviderOpenAICompatible || k == ProviderAnthropicCompatible || k == ProviderACP
 }
 
+// IsACP is the single typed check for the acp kind (finding 12): callers
+// compare kinds through it instead of scattering the "acp" literal.
+func (k ProviderKind) IsACP() bool { return k == ProviderACP }
+
 // AuthScheme names the header that carries a profile's API key. Empty means
 // the kind's default: Bearer for OpenAI-compatible, x-api-key for
 // Anthropic-compatible. Values match model.Auth*.

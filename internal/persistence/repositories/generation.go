@@ -523,9 +523,9 @@ func (s *Store) startGenerationRunTxOnce(ctx context.Context, run *domain.Run, t
 		return domain.ErrIllegalTransition
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id)
-		 VALUES(?,?,?,?,?,?,?,?,NULL,?)`,
-		run.ID, nullableID(run.ConversationID), string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID),
+		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind)
+		 VALUES(?,?,?,?,?,?,?,?,NULL,?,?)`,
+		run.ID, nullableID(run.ConversationID), string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID), run.ProviderKind,
 	); err != nil {
 		return err
 	}

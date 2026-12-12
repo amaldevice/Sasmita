@@ -151,7 +151,7 @@ func TestSeam1AllowOnceExecutesAndCompletes(t *testing.T) {
 		t.Fatalf("stored approval = %+v", approval)
 	}
 
-	if err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
+	if _, err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
 		t.Fatalf("ResolveApproval: %v", err)
 	}
 	events := drain(t, h)
@@ -175,7 +175,7 @@ func TestSeam1AllowOnceExecutesAndCompletes(t *testing.T) {
 func TestSeam1DenyDoesNotExecuteTool(t *testing.T) {
 	svc, _ := newApprovalService(t, filepath.Join(t.TempDir(), "sasmita.db"), &approvalProvider{})
 	h, _, approval := startUntilApproval(t, svc)
-	if err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalDeny, approval.Arguments); err != nil {
+	if _, err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalDeny, approval.Arguments); err != nil {
 		t.Fatalf("ResolveApproval: %v", err)
 	}
 	events := drain(t, h)
@@ -194,11 +194,11 @@ func TestSeam1ChangedArgumentsInvalidateApproval(t *testing.T) {
 	svc, _ := newApprovalService(t, filepath.Join(t.TempDir(), "sasmita.db"), &approvalProvider{})
 	h, _, approval := startUntilApproval(t, svc)
 	changed := json.RawMessage(`{"name":"chart","content":"DIFFERENT","overwrite":true}`)
-	err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAllowOnce, changed)
+	_, err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAllowOnce, changed)
 	if !errors.Is(err, domain.ErrApprovalStale) {
 		t.Fatalf("ResolveApproval with changed args = %v, want ErrApprovalStale", err)
 	}
-	if err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
+	if _, err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
 		t.Fatalf("ResolveApproval with original args: %v", err)
 	}
 	_ = drain(t, h)
@@ -219,7 +219,7 @@ func TestSeam1ResolveRequiresBoundArguments(t *testing.T) {
 	if len(payload.Arguments) == 0 || string(payload.Arguments) != string(approval.Arguments) {
 		t.Fatalf("card does not carry the bound arguments: %s", ev.Payload)
 	}
-	if err := svc.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, nil); !errors.Is(err, domain.ErrApprovalStale) {
+	if _, err := svc.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, nil); !errors.Is(err, domain.ErrApprovalStale) {
 		t.Fatalf("resolve without arguments = %v, want ErrApprovalStale", err)
 	}
 	run, err := store.GetRun(ctx, h.RunID)
@@ -230,7 +230,7 @@ func TestSeam1ResolveRequiresBoundArguments(t *testing.T) {
 	if err != nil || stored.Status != domain.ApprovalPending {
 		t.Fatalf("approval after unverifiable resolve = %+v (err %v)", stored, err)
 	}
-	if err := svc.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
+	if _, err := svc.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
 		t.Fatalf("resolve with bound arguments: %v", err)
 	}
 	if !eventTypes(drain(t, h))[domain.EventToolExecuted] {
@@ -260,12 +260,14 @@ func TestSeam1ApprovalAndCheckpointResumeAfterRestart(t *testing.T) {
 	if _, ok, err := store.LoadCheckpoint(ctx, "approval."+originalID); err != nil || !ok {
 		t.Fatalf("checkpoint after restart: found=%v err=%v", ok, err)
 	}
-	if err := svc2.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
+	// #230: resolving the hydrated card auto-resumes the root run; the
+	// returned handle is the new attempt's stream (no manual ResumeRun).
+	h2, err := svc2.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments)
+	if err != nil {
 		t.Fatalf("ResolveApproval after restart: %v", err)
 	}
-	h2, err := svc2.ResumeRun(ctx, originalID)
-	if err != nil {
-		t.Fatalf("ResumeRun: %v", err)
+	if h2 == nil {
+		t.Fatal("ResolveApproval after restart returned no resumed handle, want auto-resume")
 	}
 	events := drain(t, h2)
 	types := eventTypes(events)
@@ -320,7 +322,7 @@ func TestSeam1AlwaysAllowUsesProjectGrant(t *testing.T) {
 	provider := &approvalProvider{}
 	svc, store := newApprovalService(t, path, provider)
 	h1, _, approval := startUntilApproval(t, svc)
-	if err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAlways, approval.Arguments); err != nil {
+	if _, err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAlways, approval.Arguments); err != nil {
 		t.Fatalf("ResolveApproval: %v", err)
 	}
 	_ = drain(t, h1)
@@ -367,7 +369,7 @@ func TestSeam1AlwaysAllowWithoutArtifactNameMatchesGrant(t *testing.T) {
 	provider := &unnamedWriteProvider{}
 	svc, store := newApprovalService(t, path, provider)
 	h1, _, approval := startUntilApproval(t, svc)
-	if err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAlways, approval.Arguments); err != nil {
+	if _, err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAlways, approval.Arguments); err != nil {
 		t.Fatalf("ResolveApproval: %v", err)
 	}
 	_ = drain(t, h1)
@@ -396,7 +398,7 @@ func TestSeam1AlwaysAllowWithoutArtifactNameMatchesGrant(t *testing.T) {
 func TestSeam1ApprovalResumeEmitsSingleRunStarted(t *testing.T) {
 	svc, _ := newApprovalService(t, filepath.Join(t.TempDir(), "sasmita.db"), &approvalProvider{})
 	h, _, approval := startUntilApproval(t, svc)
-	if err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
+	if _, err := svc.ResolveApproval(context.Background(), approval.ID, domain.ApprovalAllowOnce, approval.Arguments); err != nil {
 		t.Fatalf("ResolveApproval: %v", err)
 	}
 	events := drain(t, h)

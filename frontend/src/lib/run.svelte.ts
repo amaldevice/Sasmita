@@ -45,6 +45,8 @@ export class ChatRun {
   get artifactRejection(): { ref: string; reason: string; attempts: number } | null {
     return this.read().artifactRejection;
   }
+  /** Mode Turn budget reached on this run (#231/#233); 0 when not reached. */
+  get turnBudgetMaxTurns(): number { return this.read().turnBudgetMaxTurns; }
   get startedAt(): string { return this.read().startedAt; }
   get lastEventAt(): string { return this.read().lastEventAt; }
 

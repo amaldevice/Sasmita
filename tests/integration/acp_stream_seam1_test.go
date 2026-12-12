@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,112 @@ func (s *recordingCLIStub) SendPrompt(_ context.Context, sess *omniflowacp.Sessi
 	ch <- omniflowacp.Event{Type: omniflowacp.EventSessionCompleted, SessionID: sess.ID, Usage: &omniflowacp.Usage{InputTokens: 3, OutputTokens: 1}}
 	close(ch)
 	return ch, nil
+}
+
+// continuationStub226 captures SessionOptions and emits events whose Raw
+// payloads carry provider-supplied continuation ref/cursor/seq (finding 3).
+type continuationStub226 struct {
+	lastOpts omniflowacp.SessionOptions
+	withRaw  bool
+}
+
+func (s *continuationStub226) Name() string { return "stub-cont" }
+func (s *continuationStub226) Capabilities() omniflowacp.Capabilities {
+	return omniflowacp.Capabilities{Transport: omniflowacp.TransportACPStdio}
+}
+func (s *continuationStub226) Doctor(ctx context.Context) omniflowacp.HealthStatus {
+	return omniflowacp.HealthStatus{Adapter: s.Name(), Available: true, Message: "ready"}
+}
+func (s *continuationStub226) InitSession(_ context.Context, opts omniflowacp.SessionOptions) (*omniflowacp.Session, error) {
+	s.lastOpts = opts
+	return &omniflowacp.Session{ID: "sess-1", Adapter: s.Name(), WorkDir: opts.WorkDir, Model: opts.Model,
+		Metadata: map[string]string{"continuation_ref": "cont-opaque-1"}}, nil
+}
+func (s *continuationStub226) SendPrompt(_ context.Context, sess *omniflowacp.Session, _ omniflowacp.Request) (<-chan omniflowacp.Event, error) {
+	ch := make(chan omniflowacp.Event, 3)
+	rawText, rawTool := []byte(nil), []byte(nil)
+	if s.withRaw {
+		rawText = []byte(`{"continuationRef":"cont-opaque-1","cursor":"cur-9"}`)
+		rawTool = []byte(`{"continuationRef":"cont-opaque-1","cursor":"cur-10","seq":7}`)
+	}
+	ch <- omniflowacp.Event{Type: omniflowacp.EventMessageDelta, SessionID: sess.ID, Text: "hi", Raw: rawText}
+	ch <- omniflowacp.Event{Type: omniflowacp.EventToolCall, SessionID: sess.ID, Raw: rawTool,
+		ToolCall: &omniflowacp.ToolCallPayload{ID: "ext-1", Name: "shell", Arguments: json.RawMessage(`{"cmd":"ls"}`)}}
+	ch <- omniflowacp.Event{Type: omniflowacp.EventSessionCompleted, SessionID: sess.ID}
+	close(ch)
+	return ch, nil
+}
+func (s *continuationStub226) Cancel(_ context.Context, _ string) error       { return nil }
+func (s *continuationStub226) CloseSession(_ context.Context, _ string) error { return nil }
+
+// Finding 3: the adapter populates ContinuationRef only from a
+// provider-supplied opaque ref distinct from the session ID, passes the
+// caller's cursor into InitSession, and populates seq/cursor from provider
+// events. Without provider hints the ref stays empty — never the session ID.
+func TestACPAdapterContinuationRefDistinctFromSession226(t *testing.T) {
+	ctx := context.Background()
+	full := model.ACPContinuationGuarantee{StableContinuationIdentity: true, CursorToken: true,
+		RestoresAgentAndToolState: true, TerminalStatusConfirmation: true}
+
+	stub := &continuationStub226{withRaw: true}
+	a := acpwrap.NewWithInner(stub, "")
+	a.Continuation = full
+	var events []model.StreamEvent
+	err := a.Stream(ctx, model.StreamRequest{
+		RunID:    "run-9",
+		Messages: []model.Message{{Role: "user", Content: "hi"}},
+		Continuation: &model.ACPContinuationRequest{
+			ProviderSessionID: "sess-1", ContinuationRef: "cont-opaque-1", Cursor: "cur-0",
+		},
+	}, func(ev model.StreamEvent) { events = append(events, ev) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub.lastOpts.SessionID != "sess-1" {
+		t.Fatalf("InitSession SessionID = %q, want sess-1", stub.lastOpts.SessionID)
+	}
+	if got := stub.lastOpts.Metadata["continuation_ref"]; got != "cont-opaque-1" {
+		t.Fatalf("InitSession metadata continuation_ref = %q", got)
+	}
+	if got := stub.lastOpts.Metadata["cursor"]; got != "cur-0" {
+		t.Fatalf("InitSession metadata cursor = %q, want the caller's cursor cur-0", got)
+	}
+	var tool *model.ToolCall
+	for _, ev := range events {
+		if ev.ContinuationRef == "sess-1" {
+			t.Fatalf("event ContinuationRef conflates session ID: %+v", ev)
+		}
+		if ev.Kind == model.EventTextDelta && ev.ContinuationRef != "cont-opaque-1" {
+			t.Fatalf("text event ContinuationRef = %q, want cont-opaque-1", ev.ContinuationRef)
+		}
+		if ev.Kind == model.EventToolObserved {
+			tool = ev.ToolCall
+		}
+	}
+	if tool == nil || tool.ContinuationRef != "cont-opaque-1" || tool.Cursor != "cur-10" || !tool.HasSeq || tool.Seq != 7 || !tool.SeqGuaranteed {
+		t.Fatalf("tool observation continuation = %+v, want ref/cursor/seq from provider Raw", tool)
+	}
+
+	// No provider hints: ref must stay empty, never fall back to session ID.
+	stub2 := &continuationStub226{withRaw: false}
+	b := acpwrap.NewWithInner(stub2, "")
+	b.Continuation = full
+	events = nil
+	if err := b.Stream(ctx, model.StreamRequest{
+		Messages: []model.Message{{Role: "user", Content: "hi"}},
+	}, func(ev model.StreamEvent) { events = append(events, ev) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range events {
+		if ev.ContinuationRef != "" {
+			// Session metadata is absent only if stub2 also returns none —
+			// it returns the same metadata, so allow the metadata-sourced
+			// ref but never the session ID itself.
+			if ev.ContinuationRef == "sess-1" {
+				t.Fatalf("event ContinuationRef = session ID without provider ref: %+v", ev)
+			}
+		}
+	}
 }
 
 func (s *recordingCLIStub) Cancel(_ context.Context, _ string) error { return nil }

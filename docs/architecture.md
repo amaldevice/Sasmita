@@ -20,7 +20,7 @@ flowchart LR
         Shell["MyGo shell<br/>window, menus, notifications"]
         Core["Go core (internal/desktop)<br/>typed IPC surface"]
         Svc["Application services (internal/appsvc)<br/>runs · providers · skills · projects · generation"]
-        AgentLoop["Agent loop (internal/agent)<br/>Eino components, app-owned adapters"]
+        AgentLoop["Agent loop (internal/agent)<br/>app-owned loop & adapters"]
         Store[("SQLite + media/artifact<br/>files under ~/.sasmita")]
         Keys[("OS credential store<br/>Keychain — secret refs only in SQLite")]
         UI <-->|"generated TS client<br/>commands + streamed events"| Core
@@ -44,7 +44,13 @@ Load-bearing boundaries, in one place:
   same-process sandboxed iframe with no network (ADR-0004).
 - **Canonical history is append-only** (ADR-0001). Context sent to a model is
   a deterministic view built per turn; history is never rewritten, which is
-  what makes crash recovery a replay from stored turns.
+  what makes crash recovery a replay from stored turns. One explicit
+  exception (#232, ADR-0011 amendment): an interrupted **ACP** run is never
+  replayed unless the provider proves native continuation (all four
+  guarantee terms, plus a provider-supplied opaque continuation ref distinct
+  from the session ID and its cursor). Without that proof the run stays
+  interrupted with its observations recorded as `outcome_unknown`; a new
+  user message starts a new run carrying an uncertainty note instead.
 - **Tools are privileged operations.** Every tool carries a risk level,
   timeout, output cap, and egress label. Approvals bind the decision to the
   exact arguments and the policy snapshot taken at request time
@@ -117,8 +123,14 @@ ACP specifics that shape the UI:
   credentials never pass through Sasmita.
 - **Sessions are ephemeral per turn.** Each turn opens a session, replays the
   active transcript, and closes it; long chats therefore cost more than API
-  turns, and crash recovery is the same replay. There is no prompt-caching
-  guarantee on ACP turns.
+  turns. There is no prompt-caching guarantee on ACP turns. Crash recovery
+  is the exception (#232): an interrupted ACP turn is **not** replayed by
+  default — replay could repeat a side effect whose outcome is unknown.
+  Resume happens only through a provider-proven native continuation
+  (explicit capability contract: stable continuation identity, cursor token,
+  restored agent/tool state, terminal-status confirmation, plus a distinct
+  opaque continuation ref and cursor); otherwise the run remains
+  interrupted and uncontinuable in the UI.
 - **Model lists are account-scoped.** stdio agents report the models the
   signed-in plan offers; that list is what the picker shows. CLI adapters
   have no listing endpoint at all.

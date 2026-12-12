@@ -12,6 +12,7 @@ export interface Mode {
   workspace: string;
   permissionProfile: string;
   contextPolicy: string;
+  maxTurns: number;
   available: boolean;
   phase: number;
   /** Built-in Modes are read-only; user Modes are editable in Settings. */
@@ -27,6 +28,7 @@ export interface ModeInput {
   workspace: string;
   permissionProfile: string;
   contextPolicy: string;
+  maxTurns: number;
 }
 
 export interface SwitchEstimate {
@@ -77,7 +79,7 @@ export function parseToolIds(text: string): string[] {
 export function emptyModeInput(): ModeInput {
   return {
     name: '', instructions: '', toolIds: [], skillIds: [],
-    workspace: 'none', permissionProfile: 'read-only', contextPolicy: 'full-history',
+    workspace: 'none', permissionProfile: 'read-only', contextPolicy: 'full-history', maxTurns: 8,
   };
 }
 
@@ -86,7 +88,7 @@ export function modeInputOf(mode: Mode): ModeInput {
     name: mode.name, instructions: mode.instructions,
     toolIds: [...mode.toolsetIds], skillIds: [...mode.skillIds],
     workspace: mode.workspace, permissionProfile: mode.permissionProfile,
-    contextPolicy: mode.contextPolicy,
+    contextPolicy: mode.contextPolicy, maxTurns: mode.maxTurns || 8,
   };
 }
 
@@ -209,6 +211,7 @@ class FakeModeIPC implements ModeIPC {
       skillIds: [...input.skillIds], workspace: input.workspace || 'none',
       permissionProfile: input.permissionProfile || 'read-only',
       contextPolicy: input.contextPolicy || 'full-history',
+      maxTurns: input.maxTurns || 8,
       available: true, phase: 0, builtIn: false,
     };
     const all = this.stored();
@@ -228,6 +231,7 @@ class FakeModeIPC implements ModeIPC {
       skillIds: [...input.skillIds], workspace: input.workspace || 'none',
       permissionProfile: input.permissionProfile || 'read-only',
       contextPolicy: input.contextPolicy || 'full-history',
+      maxTurns: input.maxTurns || 8,
     };
     this.save(all.map((mode) => mode.id === id ? updated : mode));
     return structuredClone(updated);
