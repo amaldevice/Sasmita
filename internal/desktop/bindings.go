@@ -335,7 +335,7 @@ type Bindings interface {
 	ListRuns(ctx context.Context, conversationID string) ([]RunDTO, error)
 	GetRunSnapshot(ctx context.Context, runID string) (RunSnapshotDTO, error)
 	ListPendingApprovals(ctx context.Context, conversationID string) ([]ApprovalDTO, error)
-	ResolveApproval(ctx context.Context, approvalID, decision, arguments string) error
+	ResolveApproval(ctx context.Context, approvalID, decision, arguments string) (RunHandleDTO, error)
 	GetUIData(ctx context.Context, ref string, limit int) (UIDataDTO, error)
 	SaveUIState(ctx context.Context, runID, blockID string, patch json.RawMessage) error
 	ListArtifacts(ctx context.Context) ([]ArtifactDTO, error)
@@ -954,12 +954,25 @@ func (s *Service) GetUsageReport(ctx context.Context) (UsageReportDTO, error) {
 	return out, nil
 }
 
-func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision, arguments string) error {
+// ResolveApproval records the decision and, when the approval belongs to an
+// interrupted run with no live waiter, auto-resumes the root run (#230). The
+// returned handle is the new attempt's stream; an empty RunID means a live
+// run was woken on its existing stream instead.
+func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision, arguments string) (RunHandleDTO, error) {
 	var raw json.RawMessage
 	if arguments != "" {
 		raw = json.RawMessage(arguments)
 	}
-	return s.svc.ResolveApproval(ctx, approvalID, decision, raw)
+	handle, err := s.svc.ResolveApproval(ctx, approvalID, decision, raw)
+	if err != nil || handle == nil {
+		return RunHandleDTO{}, err
+	}
+	return RunHandleDTO{
+		RunID:          handle.RunID,
+		ConversationID: handle.ConversationID,
+		Events:         handle.Events(),
+		Abort:          handle.Abort,
+	}, nil
 }
 
 func approvalDTO(a domain.Approval) ApprovalDTO {

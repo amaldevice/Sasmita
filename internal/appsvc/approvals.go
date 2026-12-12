@@ -49,8 +49,44 @@ func (s *Service) PendingApprovals(ctx context.Context, conversationID string) (
 
 // ResolveApproval records allow once / always in this project / deny. If the
 // arguments on the table differ from the bound hash, the decision is rejected
-// and the run keeps waiting for a fresh approval (TAD §15.8). The run state is
-// not touched here: the resumed run owns the waiting -> running transition.
-func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision string, arguments json.RawMessage) error {
-	return s.approvals.Resolve(ctx, approvalID, decision, arguments)
+// and the run keeps waiting for a fresh approval (TAD §15.8).
+//
+// A live waiter is woken in place and keeps its stream (nil handle). When no
+// waiter exists — the card was hydrated after a restart and its root run is
+// interrupted — the decision auto-resumes the root run (#230): the returned
+// handle is the new attempt's stream, which replaces the old one. The
+// original run row stays interrupted; replay re-Authorizes the pending call
+// against the recorded decision (#229), so Allow executes it and Deny feeds
+// the denied result back to the model. If the auto-resume cannot start, the
+// decision stays recorded and the run remains interrupted (Continue stays
+// available as the fallback).
+func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision string, arguments json.RawMessage) (*RunHandle, error) {
+	approval, err := s.store.GetApproval(ctx, approvalID)
+	if err != nil {
+		return nil, err
+	}
+	hadWaiter := s.approvals.HasWaiter(approvalID)
+	if err := s.approvals.Resolve(ctx, approvalID, decision, arguments); err != nil {
+		return nil, err
+	}
+	if hadWaiter {
+		return nil, nil
+	}
+	rootID := approval.RunID
+	if run, err := s.store.GetRun(ctx, approval.RunID); err == nil {
+		if run.OriginalRunID != "" {
+			rootID = run.OriginalRunID
+		}
+		root, err := s.store.GetRun(ctx, rootID)
+		if err != nil || root.Status != domain.RunInterrupted {
+			return nil, nil
+		}
+	} else {
+		return nil, nil
+	}
+	handle, err := s.ResumeRun(ctx, rootID)
+	if err != nil {
+		return nil, nil
+	}
+	return handle, nil
 }

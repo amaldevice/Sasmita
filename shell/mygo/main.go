@@ -205,8 +205,15 @@ func (s *shellService) ListPendingApprovals(ctx context.Context, conversationID 
 	return s.bindings.ListPendingApprovals(ctx, conversationID)
 }
 
-func (s *shellService) ResolveApproval(ctx context.Context, approvalID, decision, arguments string) error {
-	return s.bindings.ResolveApproval(ctx, approvalID, decision, arguments)
+// ResolveApproval streams the auto-resumed attempt when the decision resumed
+// an interrupted run (#230); with a live waiter it returns "" immediately and
+// the run keeps streaming on its existing channel.
+func (s *shellService) ResolveApproval(ctx context.Context, approvalID, decision, arguments string, events *mygo.Channel[domain.RunEvent]) (string, error) {
+	handle, err := s.bindings.ResolveApproval(ctx, approvalID, decision, arguments)
+	if err != nil || handle.RunID == "" {
+		return "", err
+	}
+	return streamRun(ctx, handle, events)
 }
 
 // NotifyApproval is the one-way binding used by the renderer's focus-gated
