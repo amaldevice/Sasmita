@@ -180,9 +180,9 @@ func (s *Store) ListMessages(ctx context.Context, conversationID string, limit i
 
 func (s *Store) CreateRun(ctx context.Context, r *domain.Run) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id)
-		 VALUES(?,?,?,?,?,?,?,?,NULL,?)`,
-		r.ID, r.ConversationID, string(r.Status), r.ModelRef, r.ModeID, r.ProviderID, encodeAttachments(r.Attachments), stamp(r.StartedAt), nullableID(r.OriginalRunID))
+		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind)
+		 VALUES(?,?,?,?,?,?,?,?,NULL,?,?)`,
+		r.ID, r.ConversationID, string(r.Status), r.ModelRef, r.ModeID, r.ProviderID, encodeAttachments(r.Attachments), stamp(r.StartedAt), nullableID(r.OriginalRunID), r.ProviderKind)
 	return err
 }
 
@@ -255,9 +255,9 @@ func (s *Store) GetRun(ctx context.Context, id string) (*domain.Run, error) {
 	var original sql.NullString
 	var conversation sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id
+		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind
 		 FROM runs WHERE id = ?`, id,
-	).Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original)
+	).Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original, &r.ProviderKind)
 	if err == sql.ErrNoRows {
 		return nil, domain.ErrNotFound
 	}
@@ -408,9 +408,9 @@ func (s *Store) StartRunTx(ctx context.Context, run *domain.Run, msg *domain.Mes
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id)
-		 VALUES(?,?,?,?,?,?,?,?,NULL,?)`,
-		run.ID, run.ConversationID, string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID),
+		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind)
+		 VALUES(?,?,?,?,?,?,?,?,NULL,?,?)`,
+		run.ID, run.ConversationID, string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID), run.ProviderKind,
 	); err != nil {
 		tx.Rollback()
 		return err
@@ -433,7 +433,7 @@ func (s *Store) StartRunTx(ctx context.Context, run *domain.Run, msg *domain.Mes
 
 func (s *Store) ListRuns(ctx context.Context, conversationID string) ([]domain.Run, error) {
 	return s.queryRuns(ctx,
-		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id
+		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind
 		 FROM runs WHERE conversation_id = ? ORDER BY rowid ASC`, conversationID)
 }
 
@@ -448,7 +448,7 @@ func (s *Store) ListActiveRuns(ctx context.Context) ([]domain.Run, error) {
 		placeholders[i] = "?"
 	}
 	return s.queryRuns(ctx,
-		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id
+		`SELECT id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind
 		 FROM runs WHERE status IN (`+strings.Join(placeholders, ",")+`) ORDER BY rowid ASC`, args...)
 }
 
@@ -463,7 +463,7 @@ func (s *Store) queryRuns(ctx context.Context, query string, args ...any) ([]dom
 		var r domain.Run
 		var status, started, attachments string
 		var finished, original, conversation sql.NullString
-		if err := rows.Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original); err != nil {
+		if err := rows.Scan(&r.ID, &conversation, &status, &r.ModelRef, &r.ModeID, &r.ProviderID, &attachments, &started, &finished, &original, &r.ProviderKind); err != nil {
 			return nil, err
 		}
 		r.ConversationID = conversation.String
@@ -490,9 +490,9 @@ func (s *Store) StartRetryTx(ctx context.Context, run *domain.Run, touchedAt tim
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id)
-		 VALUES(?,?,?,?,?,?,?,?,NULL,?)`,
-		run.ID, nullableID(run.ConversationID), string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID),
+		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind)
+		 VALUES(?,?,?,?,?,?,?,?,NULL,?,?)`,
+		run.ID, nullableID(run.ConversationID), string(run.Status), run.ModelRef, run.ModeID, run.ProviderID, encodeAttachments(run.Attachments), stamp(run.StartedAt), nullableID(run.OriginalRunID), run.ProviderKind,
 	); err != nil {
 		return err
 	}

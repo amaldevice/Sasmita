@@ -29,25 +29,25 @@ func (s *Store) CreateApproval(ctx context.Context, a *domain.Approval) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO approvals(id, run_id, conversation_id, call_id, tool_id, mode, project_id,
 		    status, decision, arguments_json, args_hash, policy_hash, action_text, resource_text,
-		    impact_text, message, created_at, resolved_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		    impact_text, message, created_at, resolved_at, provider_session_id, attempt_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		a.ID, a.RunID, a.ConversationID, a.CallID, a.ToolID, a.Mode, a.ProjectID,
 		a.Status, a.Decision, string(a.Arguments), a.ArgsHash, a.PolicyHash,
-		a.Action, a.Resource, a.Impact, a.Message, stamp(a.CreatedAt), resolved)
+		a.Action, a.Resource, a.Impact, a.Message, stamp(a.CreatedAt), resolved, a.ProviderSessionID, a.AttemptID)
 	return err
 }
 
 func (s *Store) GetApproval(ctx context.Context, id string) (*domain.Approval, error) {
 	return s.scanApproval(ctx, `SELECT id, run_id, conversation_id, call_id, tool_id, mode, project_id,
 		status, decision, arguments_json, args_hash, policy_hash, action_text, resource_text,
-		impact_text, message, created_at, resolved_at FROM approvals WHERE id = ?`, id)
+		impact_text, message, created_at, resolved_at, provider_session_id, attempt_id FROM approvals WHERE id = ?`, id)
 }
 
 // FindApproval returns the newest approval for one exact tool-call binding.
 func (s *Store) FindApproval(ctx context.Context, runID, callID, argsHash, policyHash string) (*domain.Approval, error) {
 	return s.scanApproval(ctx, `SELECT id, run_id, conversation_id, call_id, tool_id, mode, project_id,
 		status, decision, arguments_json, args_hash, policy_hash, action_text, resource_text,
-		impact_text, message, created_at, resolved_at FROM approvals
+		impact_text, message, created_at, resolved_at, provider_session_id, attempt_id FROM approvals
 		WHERE run_id = ? AND call_id = ? AND args_hash = ? AND policy_hash = ?
 		ORDER BY rowid DESC LIMIT 1`, runID, callID, argsHash, policyHash)
 }
@@ -58,7 +58,7 @@ func (s *Store) FindApproval(ctx context.Context, runID, callID, argsHash, polic
 func (s *Store) FindPendingApprovalByCall(ctx context.Context, runID, callID string) (*domain.Approval, error) {
 	return s.scanApproval(ctx, `SELECT id, run_id, conversation_id, call_id, tool_id, mode, project_id,
 		status, decision, arguments_json, args_hash, policy_hash, action_text, resource_text,
-		impact_text, message, created_at, resolved_at FROM approvals
+		impact_text, message, created_at, resolved_at, provider_session_id, attempt_id FROM approvals
 		WHERE run_id = ? AND call_id = ? AND status = ?
 		ORDER BY rowid DESC LIMIT 1`, runID, callID, domain.ApprovalPending)
 }
@@ -70,7 +70,7 @@ func (s *Store) scanApproval(ctx context.Context, query string, args ...any) (*d
 	err := s.db.QueryRowContext(ctx, query, args...).Scan(
 		&a.ID, &a.RunID, &a.ConversationID, &a.CallID, &a.ToolID, &a.Mode, &a.ProjectID,
 		&a.Status, &a.Decision, &raw, &a.ArgsHash, &a.PolicyHash, &a.Action, &a.Resource,
-		&a.Impact, &a.Message, &created, &resolved)
+		&a.Impact, &a.Message, &created, &resolved, &a.ProviderSessionID, &a.AttemptID)
 	if err == sql.ErrNoRows {
 		return nil, domain.ErrApprovalNotFound
 	}
@@ -152,7 +152,7 @@ func (s *Store) SupersedeApproval(ctx context.Context, id string) error {
 func (s *Store) ListApprovals(ctx context.Context, conversationID string) ([]domain.Approval, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, run_id, conversation_id, call_id, tool_id, mode, project_id,
 		status, decision, arguments_json, args_hash, policy_hash, action_text, resource_text,
-		impact_text, message, created_at, resolved_at FROM approvals
+		impact_text, message, created_at, resolved_at, provider_session_id, attempt_id FROM approvals
 		WHERE conversation_id = ? ORDER BY rowid ASC`, conversationID)
 	if err != nil {
 		return nil, err
@@ -166,7 +166,7 @@ func (s *Store) ListApprovals(ctx context.Context, conversationID string) ([]dom
 		if err := rows.Scan(
 			&a.ID, &a.RunID, &a.ConversationID, &a.CallID, &a.ToolID, &a.Mode, &a.ProjectID,
 			&a.Status, &a.Decision, &raw, &a.ArgsHash, &a.PolicyHash, &a.Action, &a.Resource,
-			&a.Impact, &a.Message, &created, &resolved); err != nil {
+			&a.Impact, &a.Message, &created, &resolved, &a.ProviderSessionID, &a.AttemptID); err != nil {
 			return nil, err
 		}
 		a.Arguments = json.RawMessage(raw)

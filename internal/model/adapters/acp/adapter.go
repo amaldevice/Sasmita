@@ -38,6 +38,10 @@ var syntheticModelIDs = map[string]bool{"gpt-test": true, "default": true}
 type Adapter struct {
 	Inner   omniflowacp.Adapter
 	ModelID string
+	// Continuation is the explicit provider guarantee (#232). Zero (the
+	// default for every current transport) means: no native continuation,
+	// so an interrupted ACP run is never replayed.
+	Continuation model.ACPContinuationGuarantee
 }
 
 var _ model.ModelProvider = Adapter{}
@@ -45,6 +49,12 @@ var _ model.ModelLister = Adapter{}
 
 // ProviderKindAware lets the application service detect the wire format.
 func (a Adapter) ProviderKind() string { return model.ProviderACP }
+
+// ACPContinuationGuarantee exposes the provider contract (#232). A bare
+// session ID is not a guarantee: all four terms must hold.
+func (a Adapter) ACPContinuationGuarantee() model.ACPContinuationGuarantee {
+	return a.Continuation
+}
 
 func (a Adapter) adapterName() string {
 	if a.Inner == nil {
@@ -130,8 +140,9 @@ func (a Adapter) ListModels(ctx context.Context) ([]model.ModelInfo, error) {
 }
 
 // Stream runs one ephemeral ACP session for a single turn: InitSession
-// (without Ephemeral on v0.2.0) paired with a deferred CloseSession, so every
-// call is isolated and crash recovery replays from canonical history. The
+// paired with a deferred CloseSession. Crash recovery does NOT replay an
+// interrupted ACP turn (#232) unless an explicit continuation was proven;
+// the loop records observations in the separate ACP checkpoint instead. The
 // transcript carries Mode instructions via SystemPrompt; cli transports lack a
 // dedicated system-prompt flag, so SystemPrompt is folded into Prompt for them.
 func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(model.StreamEvent)) error {
@@ -162,10 +173,17 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		return err
 	}
 	defer cleanupImages()
-	session, err := a.Inner.InitSession(ctx, omniflowacp.SessionOptions{
+	if req.Continuation != nil && !a.ACPContinuationGuarantee().Valid() {
+		return fmt.Errorf("acp continuation not proven for session %q", req.Continuation.ProviderSessionID)
+	}
+	sessionOpts := omniflowacp.SessionOptions{
 		WorkDir: workDir,
 		Model:   effectiveModel(req.Model, a.ModelID),
-	})
+	}
+	if req.Continuation != nil {
+		sessionOpts.SessionID = req.Continuation.ProviderSessionID
+	}
+	session, err := a.Inner.InitSession(ctx, sessionOpts)
 	if err != nil {
 		return err
 	}
@@ -182,9 +200,11 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 		broker, runCtx := req.ApprovalBroker, ctx
 		handler = func(_ context.Context, payload omniflowacp.ToolCallPayload) omniflowacp.ApprovalDecision {
 			return approvalDecisionOf(broker.RequestApproval(runCtx, model.ToolApprovalRequest{
-				CallID:    strings.TrimSpace(payload.ID),
-				ToolID:    acpToolID(payload.Name),
-				Arguments: payload.Arguments,
+				CallID:            strings.TrimSpace(payload.ID),
+				ToolID:            acpToolID(payload.Name),
+				Arguments:         payload.Arguments,
+				ProviderSessionID: session.ID,
+				AttemptID:         req.RunID,
 			}))
 		}
 	}
@@ -234,7 +254,7 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 			switch ev.Type {
 			case omniflowacp.EventMessageDelta:
 				if ev.Text != "" {
-					emit(model.StreamEvent{Kind: model.EventTextDelta, Text: ev.Text})
+					emit(model.StreamEvent{Kind: model.EventTextDelta, Text: ev.Text, ProviderSessionID: session.ID, AttemptID: req.RunID, ContinuationRef: session.ID})
 				}
 			case omniflowacp.EventSessionCompleted:
 				usage := &model.Usage{ProviderID: providerID, ModelID: modelID}
@@ -259,10 +279,17 @@ func (a Adapter) Stream(ctx context.Context, req model.StreamRequest, emit func(
 				// Sasmita's built-in tool dispatcher.
 				if ev.ToolCall != nil {
 					args := append([]byte(nil), ev.ToolCall.Arguments...)
-					emit(model.StreamEvent{Kind: model.EventToolObserved, ToolCall: &model.ToolCall{
-						ID:    strings.TrimSpace(ev.ToolCall.ID),
-						Name:  acpToolID(ev.ToolCall.Name),
-						Input: args,
+					emit(model.StreamEvent{Kind: model.EventToolObserved, ProviderSessionID: session.ID, AttemptID: req.RunID, ContinuationRef: session.ID, ToolCall: &model.ToolCall{
+						ID:                strings.TrimSpace(ev.ToolCall.ID),
+						Name:              acpToolID(ev.ToolCall.Name),
+						Input:             args,
+						ProviderSessionID: session.ID,
+						AttemptID:         req.RunID,
+						ContinuationRef:   session.ID,
+						ObservedAt:        ev.Timestamp,
+						// No provider-guaranteed seq/cursor on this wire:
+						// HasSeq/SeqGuaranteed stay false, so Sasmita never
+						// dedupes on invented ordering (#232).
 					}})
 				}
 				continue

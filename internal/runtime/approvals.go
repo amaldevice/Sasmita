@@ -54,6 +54,9 @@ type ApprovalRequest struct {
 	AllowedToolIDs []string
 	EnforceToolset bool
 	OnPending      func(*domain.Approval) error
+	// ACP binding (#232): external session/attempt that made the call.
+	ProviderSessionID string
+	AttemptID         string
 }
 
 // ApprovalResult is what the agent loop needs: proceed, skip with a denial, or
@@ -165,6 +168,20 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 	if err != nil && !errors.Is(err, domain.ErrApprovalNotFound) {
 		return ApprovalResult{}, err
 	}
+	// ACP reuse proof (#232): same provider session, external call ID and
+	// tool, exact args and policy (the last three via FindApproval's key).
+	// Anything else can never execute under the old decision — retire a
+	// pending card and fall through to a fresh one.
+	if err == nil && string(req.Source) == "acp" {
+		if existing.ToolID != req.ToolID || existing.ProviderSessionID == "" || existing.ProviderSessionID != req.ProviderSessionID {
+			if existing.Status == domain.ApprovalPending {
+				if serr := c.store.SupersedeApproval(ctx, existing.ID); serr != nil && !errors.Is(serr, domain.ErrIllegalTransition) {
+					return ApprovalResult{}, serr
+				}
+			}
+			existing, err = nil, domain.ErrApprovalNotFound
+		}
+	}
 	if err == nil {
 		switch existing.Status {
 		case domain.ApprovalResolved:
@@ -213,6 +230,7 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 		ArgsHash: argsHash, PolicyHash: snapshot.Hash,
 		Action: decision.Action, Resource: decision.Resource, Impact: decision.Impact,
 		Message: fmt.Sprintf("%s — %s", decision.Action, decision.Impact), CreatedAt: c.now(),
+		ProviderSessionID: req.ProviderSessionID, AttemptID: req.AttemptID,
 	}
 	if err := c.store.CreateApproval(ctx, a); err != nil {
 		return ApprovalResult{}, err

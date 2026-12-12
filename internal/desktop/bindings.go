@@ -196,6 +196,9 @@ type RunSnapshotDTO struct {
 	Status         string            `json:"status"`
 	Answer         string            `json:"answer"`
 	Events         []domain.RunEvent `json:"events"`
+	// #232 seam for #233: ACP interrupted runs must not offer Continue.
+	ProviderKind string `json:"providerKind,omitempty"`
+	Continuable  bool   `json:"continuable"`
 }
 
 // RunDTO is the UI-facing lifecycle record used to show interrupted runs and
@@ -206,6 +209,9 @@ type RunDTO struct {
 	Status         string `json:"status"`
 	Answer         string `json:"answer"`
 	OriginalRunID  string `json:"originalRunId,omitempty"`
+	// #232 seam for #233 timeline rendering/gating.
+	ProviderKind string `json:"providerKind,omitempty"`
+	Continuable  bool   `json:"continuable"`
 }
 
 // ApprovalDTO is the inline card's data. The exact arguments cross IPC so the
@@ -794,6 +800,7 @@ func (s *Service) ListRuns(ctx context.Context, conversationID string) ([]RunDTO
 		out = append(out, RunDTO{
 			RunID: run.ID, ConversationID: run.ConversationID, Status: string(run.Status),
 			OriginalRunID: run.OriginalRunID,
+			ProviderKind:  run.ProviderKind, Continuable: run.Continuable,
 		})
 	}
 	return out, nil
@@ -810,6 +817,8 @@ func (s *Service) GetRunSnapshot(ctx context.Context, runID string) (RunSnapshot
 		Status:         string(snapshot.Run.Status),
 		Answer:         snapshot.Answer,
 		Events:         snapshot.Events,
+		ProviderKind:   snapshot.Run.ProviderKind,
+		Continuable:    snapshot.Run.Continuable,
 	}, nil
 }
 

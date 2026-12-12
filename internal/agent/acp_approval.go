@@ -27,7 +27,10 @@ type acpApprovalBroker struct {
 	allowedToolIDs []string
 	enforceToolset bool
 	saveCheckpoint func(context.Context)
-	emit           func(domain.AgentSignal)
+	// saveACP records the pending ACP approval in the separate ACP
+	// checkpoint (#232); native checkpoint is not used for ACP pauses.
+	saveACP func(context.Context, *domain.Approval)
+	emit    func(domain.AgentSignal)
 }
 
 var _ model.ApprovalBroker = (*acpApprovalBroker)(nil)
@@ -51,11 +54,6 @@ func (b *acpApprovalBroker) RequestApproval(_ context.Context, req model.ToolApp
 	if b.gate == nil {
 		return model.ApprovalDeny("acp approval is not configured")
 	}
-	// Persist the pause state before blocking, mirroring dispatchCalls: the
-	// process may die while the approval card is still on screen (TAD §14.3).
-	if b.saveCheckpoint != nil {
-		b.saveCheckpoint(b.runCtx)
-	}
 	verdict, err := b.gate.Authorize(b.runCtx, ApprovalRequest{
 		RunID: b.runID, CheckpointID: b.checkpointID,
 		ConversationID: b.conversationID, CallID: req.CallID, ToolID: req.ToolID,
@@ -64,7 +62,11 @@ func (b *acpApprovalBroker) RequestApproval(_ context.Context, req model.ToolApp
 		Source: "acp", Egress: "local", PermissionProfile: "acp",
 		Risk:           domain.ToolRisk("unknown"),
 		AllowedToolIDs: b.allowedToolIDs, EnforceToolset: b.enforceToolset,
+		ProviderSessionID: req.ProviderSessionID, AttemptID: req.AttemptID,
 		OnPending: func(a *domain.Approval) error {
+			if b.saveACP != nil {
+				b.saveACP(b.runCtx, a)
+			}
 			if b.emit != nil {
 				emitCopy := *a
 				b.emit(domain.AgentSignal{Kind: domain.AgentApprovalRequired, Approval: &emitCopy})

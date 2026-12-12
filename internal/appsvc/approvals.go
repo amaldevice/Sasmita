@@ -21,7 +21,8 @@ func (a approvalGateAdapter) Authorize(ctx context.Context, req agent.ApprovalRe
 		Source: req.Source, Egress: req.Egress,
 		PermissionProfile: req.PermissionProfile, Risk: req.Risk,
 		AllowedToolIDs: req.AllowedToolIDs, EnforceToolset: req.EnforceToolset,
-		OnPending: req.OnPending,
+		OnPending:         req.OnPending,
+		ProviderSessionID: req.ProviderSessionID, AttemptID: req.AttemptID,
 	})
 	return agent.ApprovalResult{Allowed: result.Allowed, Denied: result.Denied, ApprovalID: result.ApprovalID, Reason: result.Reason}, err
 }
@@ -79,6 +80,14 @@ func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision stri
 		}
 		root, err := s.store.GetRun(ctx, rootID)
 		if err != nil || root.Status != domain.RunInterrupted {
+			return nil, nil
+		}
+		// ACP gate (#230/#232): a decision recorded after restart must never
+		// auto-resume against a new agent without proven continuation. The
+		// decision stays recorded (bound to its exact session/call/policy);
+		// the run stays interrupted and no Turn is replayed.
+		s.enrichRun(ctx, root)
+		if domain.ProviderKind(root.ProviderKind) == domain.ProviderACP && !root.Continuable {
 			return nil, nil
 		}
 	} else {
