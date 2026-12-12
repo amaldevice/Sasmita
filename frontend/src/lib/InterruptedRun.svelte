@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isUncontinuableACP } from './activity';
   import { i18n } from './i18n.svelte';
   import type { RunRecord } from './types';
 
@@ -8,14 +9,20 @@
   }
 
   let { run, onContinue }: Props = $props();
+  // ACP without proven native continuation (#232/#233): never offer Continue,
+  // because the external tool outcome is uncertain and replay could repeat a
+  // side effect. Native interrupted runs keep the resumable banner.
+  let uncontinuableACP = $derived(isUncontinuableACP(run));
 </script>
 
-<div class="interrupted" data-testid="interrupted-run">
+<div class="interrupted" data-testid="interrupted-run" data-continuable={!uncontinuableACP && run.continuable !== false}>
   <div>
-    <strong>{i18n.t('interruptedRunTitle')}</strong>
-    <span>{i18n.t('interruptedRunBody')}</span>
+    <strong>{uncontinuableACP ? i18n.t('interruptedACPTitle') : i18n.t('interruptedRunTitle')}</strong>
+    <span>{uncontinuableACP ? i18n.t('interruptedACPBody') : i18n.t('interruptedRunBody')}</span>
   </div>
-  <button type="button" data-testid="continue-run" onclick={onContinue}>{i18n.t('continue')}</button>
+  {#if !uncontinuableACP}
+    <button type="button" data-testid="continue-run" onclick={onContinue}>{i18n.t('continue')}</button>
+  {/if}
 </div>
 
 <style>

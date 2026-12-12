@@ -332,6 +332,16 @@ export interface MessageDTO {
   createdAt: string;
   runId?: string;
   usage?: UsageDTO;
+  tools?: ToolPartDTO[];
+}
+
+/** ToolPartDTO is one tool call/result block of an intermediate Turn (#233). */
+export interface ToolPartDTO {
+  kind: string;
+  callId?: string;
+  name?: string;
+  input?: unknown;
+  content?: string;
 }
 
 /**
@@ -495,6 +505,8 @@ export interface RunDTO {
   status: string;
   answer: string;
   originalRunId?: string;
+  providerKind?: string;
+  continuable: boolean;
 }
 
 /**
@@ -515,6 +527,8 @@ export interface RunSnapshotDTO {
   status: string;
   answer: string;
   events: RunEvent[];
+  providerKind?: string;
+  continuable: boolean;
 }
 
 /** SearchResultDTO is one full-text search hit; Snippet is a plain-text excerpt. */

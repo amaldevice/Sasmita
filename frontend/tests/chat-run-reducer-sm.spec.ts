@@ -129,6 +129,43 @@ test('a rejected send rolls back to idle and keeps the error copy', () => {
   expect(state.error).toBe('audio_too_large');
 });
 
+/** #233/#231: run.turn_budget_reached is informative state, not a settle. */
+test('turn budget event records the limit and survives settle and restore', () => {
+  let state = reduceRun(initialRunState(), { type: 'begin' });
+  state = reduceRun(state, { type: 'event', event: event(1, 'run.turn_budget_reached', { maxTurns: 12 }) });
+  expect(state.turnBudgetMaxTurns).toBe(12);
+  expect(isStreaming(state)).toBe(true);
+
+  state = reduceRun(state, { type: 'event', event: event(2, 'model.text_delta', { text: 'Jawaban akhir.' }) });
+  state = reduceRun(state, { type: 'event', event: event(3, 'run.completed', {}) });
+  expect(isStreaming(state)).toBe(false);
+  expect(state.visualPending).toBe(false);
+  expect(state.turnBudgetMaxTurns).toBe(12);
+
+  // Reconnect replay of the same stream keeps the budget notice (the
+  // seq guard drops duplicates, so a late re-delivery cannot clear it).
+  const restored = reduceRun(initialRunState(), {
+    type: 'restore',
+    snapshot: {
+      runId: 'r1',
+      status: 'completed',
+      answer: 'Jawaban akhir.',
+      events: [
+        event(1, 'run.turn_budget_reached', { maxTurns: 12 }),
+        event(2, 'model.text_delta', { text: 'Jawaban akhir.' }),
+        event(3, 'run.completed', {}),
+      ],
+    },
+  });
+  expect(restored.turnBudgetMaxTurns).toBe(12);
+  expect(isStreaming(restored)).toBe(false);
+  const late = reduceRun(restored, {
+    type: 'event',
+    event: { runId: 'r1', seq: 2, type: 'model.text_delta', timestamp: STAMP, payload: { version: 1, text: 'stale' } },
+  });
+  expect(late.answer).toBe('Jawaban akhir.');
+});
+
 test('stale events cannot overwrite a newer state', () => {
   let state = reduceRun(initialRunState(), { type: 'begin' });
   state = reduceRun(state, { type: 'event', event: event(3, 'run.started', {}) });
@@ -202,7 +239,7 @@ test('startup restores an active run from its snapshot without stale artifacts',
   await expect(page.getByTestId('send-button')).toHaveAttribute('aria-label', 'Hentikan');
 });
 
-test('resolving a hydrated card on an interrupted run settles into Continue', async ({ page }) => {
+test('resolving a hydrated card on an interrupted run follows the new attempt stream (#230)', async ({ page }) => {
   await seedFakeState(page, 'interrupted', [
     event(1, 'run.queued', {}),
     event(2, 'tool.approval_required', approval),
@@ -213,13 +250,17 @@ test('resolving a hydrated card on an interrupted run settles into Continue', as
   await expect(page.getByTestId('approval-card')).toBeVisible();
   await page.getByTestId('approve-once').click();
 
-  // No live waiter can resume this run, so the decision must settle the UI
-  // rather than leave it in an active stream that never receives another event.
+  // #230 preserved by #233: the decision auto-resumes on a new attempt and
+  // the UI follows that stream to its answer — no Continue detour, and the
+  // terminal state clears streaming/skeleton.
   await expect(page.getByTestId('approval-card')).toHaveCount(0);
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(
+    'A context note is information that changed since the previous note.',
+  );
   await expect(page.getByTestId('run-status')).toHaveCount(0);
   await expect(page.getByTestId('activity-spinner')).toHaveCount(0);
-  await expect(page.getByTestId('interrupted-run')).toBeVisible();
-  await expect(page.getByTestId('continue-run')).toBeVisible();
+  await expect(page.getByTestId('visual-skeleton')).toHaveCount(0);
+  await expect(page.getByTestId('interrupted-run')).toHaveCount(0);
 });
 
 test('a failed visual tool drops the skeleton before the streamed answer arrives', async ({ page }) => {

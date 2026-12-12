@@ -376,9 +376,9 @@ func (s *Service) ListRecentConversations(ctx context.Context, cursor string, li
 }
 
 // GetConversation returns the conversation together with its chat thread read
-// model so the UI can rebuild state after a restart. Pure tool-pair turns stay
-// in canonical history for active context replay (ADR-0001) but are projected
-// out here: they carry no prose, media, or UI block to render.
+// model so the UI can rebuild state after a restart. Intermediate tool-pair
+// Turns stay in the read model (#233): the thread renders each Turn's text,
+// thinking, tool calls, and results separately and in order.
 func (s *Service) GetConversation(ctx context.Context, id string) (*domain.ConversationDetail, error) {
 	conv, err := s.store.GetConversation(ctx, id)
 	if err != nil {
@@ -423,12 +423,16 @@ func (s *Service) GetConversation(ctx context.Context, id string) (*domain.Conve
 }
 
 // readableMessage reports whether a canonical message has anything the chat
-// thread can render. Tool-pair turns (assistant tool_use, user tool_result)
-// are replay-only records, so they are excluded from the read model.
+// thread can render: prose, reasoning, media, a UI block, or a tool block of
+// an intermediate Turn (#233).
 func readableMessage(m domain.Message) bool {
 	for _, part := range m.Content {
 		switch {
-		case part.Type == "text" && strings.TrimSpace(part.Text) != "":
+		case part.Type == "text" && (strings.TrimSpace(part.Text) != "" || len(part.Raw) > 0):
+			return true
+		case part.Type == domain.PartReasoning && strings.TrimSpace(part.Text) != "":
+			return true
+		case (part.Type == "tool_use" || part.Type == "tool_result") && len(part.Raw) > 0:
 			return true
 		case part.Type == "ui_block" && len(part.Raw) > 0:
 			return true
