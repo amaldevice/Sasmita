@@ -83,6 +83,9 @@ type ToolActivity struct {
 	Error           string
 	AssistantBlocks []json.RawMessage
 	ResultBlocks    []json.RawMessage
+	// Usage is the model usage of the single Turn that produced this tool
+	// pair (#228). It is recorded once, in the same transaction as the pair.
+	Usage *Usage
 }
 
 // ToolPayload is carried by every tool.* RunEvent (TAD §14.2 envelope).
