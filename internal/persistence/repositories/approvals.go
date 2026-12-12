@@ -227,6 +227,13 @@ func (s *Store) LoadCheckpoint(ctx context.Context, id string) ([]byte, bool, er
 	return data, err == nil, err
 }
 
+// DeleteCheckpoint removes a checkpoint. Deleting an absent id is a no-op,
+// so terminal cleanup can run unconditionally (#228).
+func (s *Store) DeleteCheckpoint(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM checkpoints WHERE id = ?`, id)
+	return err
+}
+
 func (s *Store) Get(ctx context.Context, checkPointID string) ([]byte, bool, error) {
 	return s.LoadCheckpoint(ctx, checkPointID)
 }

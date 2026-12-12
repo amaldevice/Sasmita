@@ -45,11 +45,46 @@ type ApprovalResult struct {
 	Reason     string
 }
 
-// agentCheckpoint is the minimal state needed to continue a paused turn. The
-// exact approval decision lives in SQLite beside it, keyed by checkpoint ID.
+// checkpointVersion is the current agentCheckpoint format (#228). Blobs with
+// any other version (including the unversioned legacy format) are treated as
+// absent on restore, never misread.
+const checkpointVersion = 2
+
+// callStatus is the per-call lifecycle inside one in-flight Turn.
+type callStatus string
+
+const (
+	callPending   callStatus = "pending"
+	callExecuting callStatus = "executing"
+	callDone      callStatus = "done"
+)
+
+// checkpointCall is one tool call of the in-flight Turn. ResultBlock is the
+// complete tool_result block once the call is done.
+type checkpointCall struct {
+	CallID      string          `json:"callId"`
+	Name        string          `json:"name,omitempty"`
+	Input       json.RawMessage `json:"input,omitempty"`
+	Status      callStatus      `json:"status"`
+	ResultBlock json.RawMessage `json:"resultBlock,omitempty"`
+}
+
+// inFlightTurn is the single native Turn a Checkpoint holds: the complete
+// assistant blocks, every call's status, and that Turn's own model usage.
+type inFlightTurn struct {
+	AssistantBlocks []json.RawMessage `json:"assistantBlocks"`
+	Calls           []checkpointCall  `json:"calls"`
+	Usage           *model.Usage      `json:"usage,omitempty"`
+}
+
+// agentCheckpoint is the versioned in-flight state (#228). It deliberately
+// does NOT carry a copy of history: completed turns live in canonical
+// history, which the next attempt replays from. The exact approval decision
+// lives in SQLite beside it, keyed by checkpoint ID.
 type agentCheckpoint struct {
-	Working []domain.Message `json:"working"`
-	Usage   *model.Usage     `json:"usage,omitempty"`
+	Version   int           `json:"version"`
+	Turn      *inFlightTurn `json:"turn,omitempty"`
+	TurnsUsed int           `json:"turnsUsed"`
 	// Revisions carries the bounded revision budget across the pause, so a
 	// resume or restart cannot reset an artifact's attempts to zero (#144).
 	Revisions map[string]*artifactRevision `json:"revisions,omitempty"`
@@ -69,11 +104,32 @@ func (l *loopAgent) saveCheckpoint(ctx context.Context) {
 	if store == nil || l.checkpointID() == "" {
 		return
 	}
-	raw, err := json.Marshal(agentCheckpoint{Working: l.working, Revisions: l.revisions})
+	raw, err := json.Marshal(agentCheckpoint{
+		Version: checkpointVersion, Turn: l.inFlight,
+		TurnsUsed: l.turnsUsed, Revisions: l.revisions,
+	})
 	if err != nil {
 		return
 	}
 	_ = store.Set(ctx, checkpointKey(l.checkpointID()), raw)
+}
+
+// markCall records a status (and, when done, the result block) for one call
+// of the in-flight turn and persists the checkpoint.
+func (l *loopAgent) markCall(ctx context.Context, callID string, status callStatus, resultBlock json.RawMessage) {
+	if l.inFlight == nil {
+		return
+	}
+	for i := range l.inFlight.Calls {
+		if l.inFlight.Calls[i].CallID == callID {
+			l.inFlight.Calls[i].Status = status
+			if len(resultBlock) > 0 {
+				l.inFlight.Calls[i].ResultBlock = append(json.RawMessage(nil), resultBlock...)
+			}
+			break
+		}
+	}
+	l.saveCheckpoint(ctx)
 }
 
 func (l *loopAgent) restoreCheckpoint(ctx context.Context) {
@@ -86,13 +142,13 @@ func (l *loopAgent) restoreCheckpoint(ctx context.Context) {
 		return
 	}
 	var state agentCheckpoint
-	if json.Unmarshal(raw, &state) != nil {
+	if json.Unmarshal(raw, &state) != nil || state.Version != checkpointVersion {
+		// Legacy or unsupported format: treated as absent (#228).
 		return
-	}
-	if len(state.Working) > 0 {
-		l.working = state.Working
 	}
 	if len(state.Revisions) > 0 {
 		l.revisions = state.Revisions
 	}
+	l.turnsUsed = state.TurnsUsed
+	l.inFlight = state.Turn
 }

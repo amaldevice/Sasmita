@@ -530,6 +530,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	}
 
 	var full, pending strings.Builder
+	toolPairUsagePersisted := false
 	var reasoning, pendingReasoning strings.Builder
 	var contentBlocks []json.RawMessage
 	var uiBlocks []json.RawMessage
@@ -583,6 +584,9 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 			s.emitToolSignal(persistCtx, stream, run.ID, sig)
 		case domain.AgentToolPair:
 			s.appendToolPair(persistCtx, run, sig.Tool)
+			if sig.Tool.Usage != nil {
+				toolPairUsagePersisted = true
+			}
 		case domain.AgentArtifactRejected:
 			s.emitArtifactRejected(persistCtx, stream, run.ID, sig.ArtifactRejection)
 		case domain.AgentUIBlock:
@@ -611,7 +615,14 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	if full.Len() > 0 || len(contentBlocks) > 0 {
 		s.persistAssistant(persistCtx, run, full.String(), reasoning.String(), contentBlocks)
 	}
-	s.persistUsage(persistCtx, run, result.Usage, result.TTFTMS, result.GenerationMS)
+	// Usage is recorded once per Turn (#228): tool turns were persisted with
+	// their atomic commit, so only the final turn's own usage remains. Runs
+	// without any per-turn usage keep the legacy aggregate row.
+	if toolPairUsagePersisted {
+		s.persistUsage(persistCtx, run, result.LastTurnUsage, result.TTFTMS, result.GenerationMS)
+	} else {
+		s.persistUsage(persistCtx, run, result.Usage, result.TTFTMS, result.GenerationMS)
+	}
 
 	if ctx.Err() != nil || errors.Is(streamErr, context.Canceled) {
 		// running -> cancelling -> cancelled (TAD §8.3). Each step is persisted.
@@ -620,6 +631,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 			domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunCancelling)})
 		now := s.cfg.Now()
 		_ = s.store.UpdateRunStatus(persistCtx, run.ID, domain.RunCancelled, &now)
+		s.deleteCheckpointForRun(persistCtx, run)
 		s.emitTerminal(persistCtx, stream, run.ID, domain.EventRunCancelled,
 			domain.ErrorPayload{Envelope: envelope(), Message: "run cancelled"})
 		return
@@ -635,6 +647,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 
 	now := s.cfg.Now()
 	_ = s.store.UpdateRunStatus(persistCtx, run.ID, domain.RunCompleted, &now)
+	s.deleteCheckpointForRun(persistCtx, run)
 	s.emitTerminal(persistCtx, stream, run.ID, domain.EventRunCompleted,
 		domain.StatusPayload{Envelope: envelope(), Status: string(domain.RunCompleted)})
 }
@@ -642,6 +655,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 func (s *Service) fail(ctx, persistCtx context.Context, run *domain.Run, stream *eventStream, cause error) {
 	now := s.cfg.Now()
 	_ = s.store.UpdateRunStatus(persistCtx, run.ID, domain.RunFailed, &now)
+	s.deleteCheckpointForRun(persistCtx, run)
 	s.emitTerminal(persistCtx, stream, run.ID, domain.EventRunFailed,
 		domain.ErrorPayload{Envelope: envelope(), Message: cause.Error()})
 }
@@ -787,24 +801,36 @@ func (s *Service) emitToolSignal(ctx context.Context, stream *eventStream, runID
 	_ = s.emitRaw(ctx, stream, runID, eventType, raw, false)
 }
 
-// appendToolPair stores the assistant tool_use turn and its tool_result turn
-// without touching any earlier message. Canonical history is append-only.
+// deleteCheckpointForRun removes the root run's checkpoint at a terminal
+// transition (#228). Interrupted runs never reach here: RecoverStaleRuns
+// leaves the checkpoint in place for resume.
+func (s *Service) deleteCheckpointForRun(ctx context.Context, run *domain.Run) {
+	checkpointID := run.ID
+	if run.OriginalRunID != "" {
+		checkpointID = run.OriginalRunID
+	}
+	_ = s.store.DeleteCheckpoint(ctx, "approval."+checkpointID)
+}
+
+// appendToolPair atomically stores the assistant tool_use turn, its
+// tool_result turn, and that Turn's usage (#228). Canonical history is
+// append-only and untouched otherwise.
 func (s *Service) appendToolPair(ctx context.Context, run *domain.Run, activity domain.ToolActivity) {
 	now := s.cfg.Now()
-	parts := rawParts(activity.AssistantBlocks)
-	if len(parts) > 0 {
-		_ = s.store.AddMessage(ctx, &domain.Message{
+	var assistant, result *domain.Message
+	if parts := rawParts(activity.AssistantBlocks); len(parts) > 0 {
+		assistant = &domain.Message{
 			ID: s.cfg.NewID(), ConversationID: run.ConversationID,
 			Role: domain.RoleAssistant, Content: parts, CreatedAt: now,
-		})
+		}
 	}
-	parts = rawParts(activity.ResultBlocks)
-	if len(parts) > 0 {
-		_ = s.store.AddMessage(ctx, &domain.Message{
+	if parts := rawParts(activity.ResultBlocks); len(parts) > 0 {
+		result = &domain.Message{
 			ID: s.cfg.NewID(), ConversationID: run.ConversationID,
 			Role: domain.RoleUser, Content: parts, CreatedAt: now,
-		})
+		}
 	}
+	_ = s.store.CommitTurnTx(ctx, assistant, result, activity.Usage, run.ID)
 }
 
 // emitUIBlock persists the validated spec as a versioned RunEvent so a reload

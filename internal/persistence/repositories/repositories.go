@@ -339,11 +339,19 @@ func (s *Store) ListRunEvents(ctx context.Context, runID string) ([]domain.RunEv
 }
 
 func (s *Store) AddUsage(ctx context.Context, runID string, u domain.Usage) error {
+	return insertUsage(ctx, s.db, runID, u)
+}
+
+type usageExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func insertUsage(ctx context.Context, ex usageExecutor, runID string, u domain.Usage) error {
 	estimated := 0
 	if u.Estimated {
 		estimated = 1
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := ex.ExecContext(ctx,
 		`INSERT INTO usage_records(run_id, provider_id, model_id, input_tokens, output_tokens,
 		     cache_read_tokens, cache_write_tokens, uncached_tokens, estimated, cost_estimate,
 		     ttft_ms, generation_ms)
@@ -352,6 +360,39 @@ func (s *Store) AddUsage(ctx context.Context, runID string, u domain.Usage) erro
 		u.CacheReadTokens, u.CacheWriteTokens, u.UncachedTokens, estimated, u.CostEstimate,
 		u.TTFTMs, u.GenerationMs)
 	return err
+}
+
+// CommitTurnTx atomically persists one completed native Turn (#228): the
+// assistant tool-call message, the user tool-result message, and that
+// Turn's usage row land together or not at all. A nil message or usage is
+// skipped; callers pass exactly the assistant/results pair a completed Turn
+// produced.
+func (s *Store) CommitTurnTx(ctx context.Context, assistant, result *domain.Message, usage *domain.Usage, runID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, m := range []*domain.Message{assistant, result} {
+		if m == nil {
+			continue
+		}
+		content, err := model.MarshalDeterministic(m.Content)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO messages(id, conversation_id, role, content_json, created_at, run_id) VALUES(?,?,?,?,?,?)`,
+			m.ID, m.ConversationID, string(m.Role), string(content), stamp(m.CreatedAt), nullableID(m.RunID)); err != nil {
+			return err
+		}
+	}
+	if usage != nil {
+		if err := insertUsage(ctx, tx, runID, *usage); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // StartRunTx persists the run record and the user message atomically, before
