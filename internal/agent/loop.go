@@ -66,7 +66,28 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 	var allText strings.Builder
 	var allReasoning strings.Builder
 	ttftRecorded := false
-	for turn := 0; turn < maxTurns; turn++ {
+	// A restored in-flight Turn resumes without calling the model again
+	// (#229): dispatchCalls skips done calls, converts executing calls to an
+	// explicit unknown result, and routes pending calls through the normal
+	// approval path. The turn was already counted when it first streamed, so
+	// the loop below continues from turnsUsed.
+	if l.inFlight != nil && len(l.inFlight.Calls) > 0 {
+		if l.turnsUsed < 1 {
+			l.turnsUsed = 1
+		}
+		resumed := make([]model.ToolCall, 0, len(l.inFlight.Calls))
+		for _, c := range l.inFlight.Calls {
+			resumed = append(resumed, model.ToolCall{
+				ID: c.CallID, Name: c.Name,
+				Input: append(json.RawMessage(nil), c.Input...),
+			})
+		}
+		if err := l.dispatchCalls(ctx, resumed, nil, emit); err != nil {
+			result.Reasoning = allReasoning.String()
+			return result, err
+		}
+	}
+	for turn := l.turnsUsed; turn < maxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
@@ -279,6 +300,35 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			rawByID[probe.ID] = append(json.RawMessage(nil), raw...)
 		}
 	}
+	// Resume snapshot (#229): statuses and complete assistant blocks as
+	// checkpointed by the interrupted attempt. Captured by value so the
+	// markCall writes during this dispatch cannot turn a pending call done.
+	type resumedCallState struct {
+		status callStatus
+		result json.RawMessage
+	}
+	resumedByID := make(map[string]resumedCallState, len(calls))
+	assistantByID := make(map[string]json.RawMessage, len(calls))
+	if l.inFlight != nil {
+		for _, c := range l.inFlight.Calls {
+			resumedByID[c.CallID] = resumedCallState{status: c.Status, result: c.ResultBlock}
+		}
+		for _, raw := range l.inFlight.AssistantBlocks {
+			var probe struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+			}
+			if json.Unmarshal(raw, &probe) == nil && probe.Type == "tool_use" {
+				assistantByID[probe.ID] = append(json.RawMessage(nil), raw...)
+			}
+		}
+	}
+	assistantBlockFor := func(call model.ToolCall) json.RawMessage {
+		if raw, ok := assistantByID[call.ID]; ok {
+			return raw
+		}
+		return toolUseBlock(call, rawByID[call.ID])
+	}
 	assistantBlocks := make([]json.RawMessage, 0, len(calls))
 	resultBlocks := make([]json.RawMessage, 0, len(calls))
 	// complete records a call's result block, marks the call done in the
@@ -291,6 +341,26 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// At-most-once resume (#229): a done call reuses its stored result
+		// block verbatim; an executing call is never silently retried — it
+		// becomes an explicit unknown-result failure. Pending calls fall
+		// through to the normal approval path below.
+		if st, ok := resumedByID[call.ID]; ok {
+			switch {
+			case st.status == callDone && len(st.result) > 0:
+				assistantBlocks = append(assistantBlocks, assistantBlockFor(call))
+				resultBlocks = append(resultBlocks, append(json.RawMessage(nil), st.result...))
+				continue
+			case st.status == callExecuting:
+				reason := "outcome unknown: tool execution was interrupted before its result was recorded; the call was not retried"
+				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: domain.ToolActivity{
+					CallID: call.ID, Name: call.Name, Input: call.Input, Executed: false, Error: reason,
+				}})
+				assistantBlocks = append(assistantBlocks, assistantBlockFor(call))
+				complete(call.ID, toolResultBlock(call.ID, "error: "+reason))
+				continue
+			}
+		}
 		// A call can still arrive from stored history even though the limited
 		// model was never offered the meta-tools. Refuse it before policy and
 		// execution so the gated feature stays off (S3 fallback).
@@ -298,7 +368,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			reason := call.Name + " is not available for this model (limited support)"
 			activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: reason}
 			emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-			assistantBlocks = append(assistantBlocks, toolUseBlock(call, rawByID[call.ID]))
+			assistantBlocks = append(assistantBlocks, assistantBlockFor(call))
 			complete(call.ID, toolResultBlock(call.ID, "error: "+reason))
 			continue
 		}
@@ -313,7 +383,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			if err != nil {
 				activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: err.Error()}
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-				assistantBlocks = append(assistantBlocks, toolUseBlock(call, rawByID[call.ID]))
+				assistantBlocks = append(assistantBlocks, assistantBlockFor(call))
 				complete(call.ID, toolResultBlock(call.ID, "error: "+err.Error()))
 				continue
 			}
@@ -337,7 +407,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 				Egress: string(egress), Executed: false,
 			},
 		})
-		assistantBlocks = append(assistantBlocks, toolUseBlock(call, rawByID[call.ID]))
+		assistantBlocks = append(assistantBlocks, assistantBlockFor(call))
 
 		if gate := l.engine.cfg.Approvals; gate != nil {
 			// Persist the pause state before blocking: the process may die
