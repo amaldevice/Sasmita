@@ -39,6 +39,8 @@
   import { egressProviderLabel } from './lib/egress';
   import EmptyState from './lib/EmptyState.svelte';
   import InterruptedRun from './lib/InterruptedRun.svelte';
+  import TurnTools from './lib/TurnTools.svelte';
+  import { canContinue } from './lib/activity';
   import Icon from './lib/Icon.svelte';
   import Onboarding from './lib/Onboarding.svelte';
   import Report from './lib/Report.svelte';
@@ -409,11 +411,17 @@
   let connectionIPC: ReturnType<typeof createConnectionIPC> | null = null;
 
   let readingView = $derived(readingMode(view));
-  // The read model already drops tool-pair turns, but an older stored detail
-  // must not render an empty user bubble or a blank Answer heading either.
+  // Intermediate Turns render as timeline entries (#233); the filter only
+  // drops records with nothing to show (no prose, reasoning, tools, or media),
+  // so an older stored detail never renders an empty bubble either.
   let threadMessages = $derived(
     (detail?.messages ?? []).filter(
-      (message) => (message.text ?? '').trim() !== '' || (message.blocks?.length ?? 0) > 0 || (message.media?.length ?? 0) > 0,
+      (message) =>
+        (message.text ?? '').trim() !== '' ||
+        (message.reasoning ?? '').trim() !== '' ||
+        (message.tools?.length ?? 0) > 0 ||
+        (message.blocks?.length ?? 0) > 0 ||
+        (message.media?.length ?? 0) > 0,
     ),
   );
   let isEmpty = $derived(threadMessages.length === 0 && !run.answer && !run.streaming);
@@ -1239,7 +1247,8 @@
   }
 
   async function continueRun() {
-    if (!ipc || !interrupted) return;
+    // ACP without proven continuation (#232) must never be continued here.
+    if (!ipc || !interrupted || !canContinue(interrupted)) return;
     const original = interrupted;
     const conversationId = selectedId;
     const owner = runStore.for(conversationId);
@@ -2075,7 +2084,20 @@
           {/if}
 
           {#each threadMessages as message (message.id)}
-            {#if message.role === 'assistant'}
+            {#if message.tools && message.tools.length > 0}
+              <!-- Intermediate Turn (#233): its thinking, text, tool calls and
+                   results render separately, in canonical order, never as an
+                   extra Answer heading or user bubble. -->
+              <div class="answer-group turn-group" data-testid="intermediate-turn">
+                {#if message.reasoning}
+                  <ReasoningTrace text={message.reasoning} />
+                {/if}
+                {#if (message.text ?? '').trim() !== ''}
+                  <AnswerText text={message.text} />
+                {/if}
+                <TurnTools tools={message.tools} />
+              </div>
+            {:else if message.role === 'assistant'}
               {@const panel = sourcePanels[message.id] ?? { open: false, highlight: 0 }}
               {@const messageArtifacts = artifactsForMessage(message)}
               <div class="answer-group" data-testid="answer-group" data-format={format}>
@@ -2242,6 +2264,13 @@
                   {/if}
                 </article>
               {/if}
+            </div>
+          {/if}
+
+          {#if run.turnBudgetMaxTurns > 0}
+            <div class="turn-budget" data-testid="turn-budget" role="status">
+              <strong>{i18n.t('turnBudgetReached')}</strong>
+              <span>{i18n.t('turnBudgetBody').replace('{max}', String(run.turnBudgetMaxTurns))}</span>
             </div>
           {/if}
 
@@ -2991,6 +3020,14 @@
     border: 1px solid var(--line-strong); border-left: 3px solid var(--danger);
     border-radius: var(--r-control); background: var(--surface);
   }
+  .turn-budget {
+    display: flex; flex-direction: column; gap: 4px; margin-bottom: 18px; padding: 12px 14px;
+    border: 1px solid var(--line-strong); border-left: 3px solid var(--gold);
+    border-radius: var(--r-control); background: var(--surface); font-size: 14px;
+  }
+  .turn-budget span { color: var(--mute); }
+  .turn-group { margin-bottom: 18px; }
+
   .rejection-title { font-weight: 600; color: var(--danger); }
   .rejection-reason { font-size: 13.5px; color: var(--mute); overflow-wrap: anywhere; }
 

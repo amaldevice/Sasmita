@@ -187,6 +187,17 @@ export interface Message {
   runId?: string;
   /** Attached when the answer's run recorded usage; absent otherwise. */
   usage?: UsageData;
+  /** This intermediate Turn's tool calls/results, in order (#233). */
+  tools?: ToolPart[];
+}
+
+/** One tool_use/tool_result block of an intermediate Turn (#233). */
+export interface ToolPart {
+  kind: 'tool_use' | 'tool_result' | string;
+  callId?: string;
+  name?: string;
+  input?: unknown;
+  content?: string;
 }
 
 export interface ConversationDetail {
@@ -292,6 +303,8 @@ export interface RunSnapshot {
   status: string;
   answer: string;
   events: RunEvent[];
+  providerKind?: string;
+  continuable?: boolean;
 }
 
 export interface RunHandle {
@@ -376,6 +389,10 @@ export interface RunRecord {
   status: RunStatus | string;
   answer: string;
   originalRunId?: string;
+  /** Wire kind of the run's provider (#232); 'acp' gates Continue. */
+  providerKind?: string;
+  /** Whether an interrupted run may be continued (#232 derived server-side). */
+  continuable?: boolean;
 }
 
 /** Settings › Data: bytes held by each part of the app data directory (#77). */

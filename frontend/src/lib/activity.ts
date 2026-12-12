@@ -3,8 +3,20 @@ import type { RunEvent, RunRecord, ToolStep } from './types';
 
 export { ACTIVE_STATUSES, SETTLED_STATUSES, answerFromSnapshot, isActiveStatus } from './runStatus';
 
+/**
+ * Continue is offered only for interrupted runs the shell proved resumable
+ * (#232/#233). ACP runs without proven native continuation carry
+ * continuable=false and must never offer Continue; legacy/native records
+ * without the flag keep the old behavior.
+ */
 export function canContinue(run: RunRecord | null | undefined): boolean {
-  return run?.status === 'interrupted';
+  if (run?.status !== 'interrupted') return false;
+  if (run.providerKind === 'acp' && run.continuable === false) return false;
+  return run.continuable !== false;
+}
+
+export function isUncontinuableACP(run: RunRecord | null | undefined): boolean {
+  return run?.providerKind === 'acp' && run?.continuable === false;
 }
 
 export function activityLabel(status: string): string {

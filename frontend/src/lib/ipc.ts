@@ -1178,7 +1178,12 @@ export class FakeIPC implements IPC {
       .map((stored) => structuredClone(stored.card));
   }
 
-  async resolveApproval(approvalId: string, decision: ApprovalDecision, args: string): Promise<RunHandle | null> {
+  async resolveApproval(
+    approvalId: string,
+    decision: ApprovalDecision,
+    args: string,
+    onEvent?: (event: RunEvent) => void,
+  ): Promise<RunHandle | null> {
     const stored = this.state.approvals[approvalId];
     if (!stored) throw new Error(`approval ${approvalId} not found`);
     if (stored.decision !== null) return null;
@@ -1187,6 +1192,28 @@ export class FakeIPC implements IPC {
     }
     stored.decision = decision;
     this.save();
+    // #230: a card on an interrupted run auto-resumes as a NEW attempt whose
+    // stream the caller follows. ACP without proven continuation (#232)
+    // never resumes — the run stays interrupted.
+    const original = this.state.runs.find((run) => run.runId === stored.runId);
+    const snapshot = this.state.snapshots[stored.runId];
+    const interrupted = original?.status === 'interrupted' || snapshot?.status === 'interrupted';
+    const uncontinuableACP = original?.providerKind === 'acp' && original?.continuable === false;
+    if (onEvent && interrupted && !uncontinuableACP) {
+      const resumedId = this.newRunId();
+      this.state.runs.push({
+        runId: resumedId,
+        conversationId: stored.conversationId,
+        status: 'running',
+        answer: '',
+        originalRunId: stored.runId,
+        providerKind: original?.providerKind,
+        continuable: original?.continuable,
+      });
+      this.save();
+      await this.replay(resumedId, stored.conversationId, onEvent);
+      return { runId: resumedId };
+    }
     const wake = this.decisions.get(stored.runId);
     if (wake) {
       this.decisions.delete(stored.runId);
@@ -1335,6 +1362,10 @@ export class FakeIPC implements IPC {
   async resumeRun(runId: string, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
     const original = this.state.runs.find((run) => run.runId === runId);
     if (!original || original.status !== 'interrupted') {
+      throw new Error(`run ${runId} cannot be continued`);
+    }
+    // #232: an ACP run without proven continuation is never resumed.
+    if (original.providerKind === 'acp' && original.continuable === false) {
       throw new Error(`run ${runId} cannot be continued`);
     }
     const resumedId = this.newRunId();
