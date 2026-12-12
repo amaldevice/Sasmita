@@ -52,6 +52,17 @@ func (s *Store) FindApproval(ctx context.Context, runID, callID, argsHash, polic
 		ORDER BY rowid DESC LIMIT 1`, runID, callID, argsHash, policyHash)
 }
 
+// FindPendingApprovalByCall returns the newest still-pending approval for
+// one call, regardless of the binding it was created under (#229). The
+// coordinator supersedes it when the exact-binding lookup misses.
+func (s *Store) FindPendingApprovalByCall(ctx context.Context, runID, callID string) (*domain.Approval, error) {
+	return s.scanApproval(ctx, `SELECT id, run_id, conversation_id, call_id, tool_id, mode, project_id,
+		status, decision, arguments_json, args_hash, policy_hash, action_text, resource_text,
+		impact_text, message, created_at, resolved_at FROM approvals
+		WHERE run_id = ? AND call_id = ? AND status = ?
+		ORDER BY rowid DESC LIMIT 1`, runID, callID, domain.ApprovalPending)
+}
+
 func (s *Store) scanApproval(ctx context.Context, query string, args ...any) (*domain.Approval, error) {
 	var a domain.Approval
 	var raw, created string

@@ -26,6 +26,13 @@ type ApprovalStore interface {
 	HasGrant(ctx context.Context, projectID, toolID, resourceHash, policyHash string) (bool, error)
 }
 
+// pendingApprovalFinder is an optional ApprovalStore capability (#229): the
+// newest still-pending card for one call, whatever binding it was created
+// under. Stores without it keep the legacy create-a-duplicate behavior.
+type pendingApprovalFinder interface {
+	FindPendingApprovalByCall(ctx context.Context, runID, callID string) (*domain.Approval, error)
+}
+
 // ApprovalRequest is one proposed tool call as seen by the approval gate. Args
 // are the exact bytes from the model; the gate never rewrites them.
 type ApprovalRequest struct {
@@ -168,6 +175,22 @@ func (c *ApprovalCoordinator) Authorize(ctx context.Context, req ApprovalRequest
 			return c.wait(ctx, existing, decision.Reason)
 		default:
 			if err := c.store.SupersedeApproval(ctx, existing.ID); err != nil &&
+				!errors.Is(err, domain.ErrIllegalTransition) {
+				return ApprovalResult{}, err
+			}
+		}
+	}
+
+	// The exact-binding lookup missed. A card still pending for this call
+	// under a stale policy snapshot (or stale arguments) is set aside before
+	// the fresh card opens, so it can never hydrate a stale decision (#229).
+	if finder, ok := c.store.(pendingApprovalFinder); ok {
+		stale, ferr := finder.FindPendingApprovalByCall(ctx, checkpointID, req.CallID)
+		if ferr != nil && !errors.Is(ferr, domain.ErrApprovalNotFound) {
+			return ApprovalResult{}, ferr
+		}
+		if ferr == nil && stale != nil {
+			if err := c.store.SupersedeApproval(ctx, stale.ID); err != nil &&
 				!errors.Is(err, domain.ErrIllegalTransition) {
 				return ApprovalResult{}, err
 			}
