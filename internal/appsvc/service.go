@@ -442,7 +442,14 @@ func readableMessage(m domain.Message) bool {
 // ListRuns exposes run lifecycle state so the UI can offer Continue after an
 // interrupted run is recovered at startup.
 func (s *Service) ListRuns(ctx context.Context, conversationID string) ([]domain.Run, error) {
-	return s.store.ListRuns(ctx, conversationID)
+	runs, err := s.store.ListRuns(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range runs {
+		s.enrichRun(ctx, &runs[i])
+	}
+	return runs, nil
 }
 
 // RenameConversation changes only the title; canonical history is untouched.
@@ -494,5 +501,6 @@ func (s *Service) GetRunSnapshot(ctx context.Context, runID string) (*domain.Run
 			answer.WriteString(payload.Text)
 		}
 	}
+	s.enrichRun(ctx, run)
 	return &domain.RunSnapshot{Run: *run, Events: events, Answer: answer.String()}, nil
 }

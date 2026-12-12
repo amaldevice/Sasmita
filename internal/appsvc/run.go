@@ -82,7 +82,7 @@ func maxTurnsForMode(mode modes.Mode) int {
 // StartRun persists the run record and user message first, then returns a
 // handle whose event channel carries the versioned RunEvent stream.
 func (s *Service) StartRun(ctx context.Context, req domain.StartRunRequest) (*RunHandle, error) {
-	return s.start(ctx, req, "")
+	return s.start(ctx, req, "", nil)
 }
 
 // ResumeRun starts a new attempt tied to an interrupted run. The original user
@@ -109,6 +109,21 @@ func (s *Service) ResumeRun(ctx context.Context, originalRunID string) (*RunHand
 	if strings.TrimSpace(text) == "" {
 		return nil, domain.ErrInvalidArgument
 	}
+	// ACP gate (#232): resume only with a proven native continuation. A
+	// session ID alone, a transport reconnect, or an absent guarantee means
+	// the run stays interrupted — no Turn replay, no Continue.
+	var continuation *model.ACPContinuationRequest
+	if s.effectiveKind(ctx, original) == domain.ProviderACP {
+		provider, _, err := s.providerForRun(ctx, original.ProviderID)
+		if err != nil {
+			return nil, domain.ErrACPNotContinuable
+		}
+		cont, ok := s.acpContinuationFor(ctx, original, provider)
+		if !ok {
+			return nil, domain.ErrACPNotContinuable
+		}
+		continuation = cont
+	}
 	return s.start(ctx, domain.StartRunRequest{
 		ConversationID: original.ConversationID,
 		Text:           text,
@@ -116,7 +131,97 @@ func (s *Service) ResumeRun(ctx context.Context, originalRunID string) (*RunHand
 		ModeID:         original.ModeID,
 		ProviderID:     original.ProviderID,
 		Attachments:    original.Attachments,
-	}, original.ID)
+	}, original.ID, continuation)
+}
+
+// effectiveKind reports a run's provider kind: the persisted kind first,
+// falling back to resolving the provider (pre-#232 rows).
+func (s *Service) effectiveKind(ctx context.Context, run *domain.Run) domain.ProviderKind {
+	if run.ProviderKind != "" {
+		return domain.ProviderKind(run.ProviderKind)
+	}
+	if _, kind, err := s.providerForRun(ctx, run.ProviderID); err == nil {
+		return kind
+	}
+	return ""
+}
+
+// acpContinuationFor proves continuation for one ACP run: explicit provider
+// guarantee (all four contract terms) plus a separate ACP checkpoint with a
+// stable session and opaque continuation reference (#232).
+func (s *Service) acpContinuationFor(ctx context.Context, run *domain.Run, provider model.ModelProvider) (*model.ACPContinuationRequest, bool) {
+	cp, ok := provider.(model.ACPContinuationProvider)
+	if !ok || !cp.ACPContinuationGuarantee().Valid() {
+		return nil, false
+	}
+	rootID := run.ID
+	if run.OriginalRunID != "" {
+		rootID = run.OriginalRunID
+	}
+	ck, err := s.loadACPCheckpoint(ctx, rootID)
+	if err != nil || ck == nil || ck.ProviderSessionID == "" || ck.ContinuationRef == "" {
+		return nil, false
+	}
+	switch ck.StreamStatus {
+	case domain.ACPStreamCompleted, domain.ACPStreamFailed:
+		return nil, false
+	}
+	return &model.ACPContinuationRequest{
+		ProviderSessionID: ck.ProviderSessionID,
+		ContinuationRef:   ck.ContinuationRef,
+		Cursor:            ck.LastCursor,
+		AttemptID:         run.ID,
+	}, true
+}
+
+func (s *Service) loadACPCheckpoint(ctx context.Context, rootID string) (*domain.ACPCheckpoint, error) {
+	raw, ok, err := s.store.LoadCheckpoint(ctx, domain.ACPCheckpointKey(rootID))
+	if err != nil || !ok {
+		return nil, err
+	}
+	var ck domain.ACPCheckpoint
+	if err := json.Unmarshal(raw, &ck); err != nil || ck.Version != domain.ACPCheckpointVersion {
+		return nil, domain.ErrACPNotContinuable
+	}
+	return &ck, nil
+}
+
+// enrichRun fills ProviderKind/Continuable for UI surfaces (#232/#233):
+// native interrupted runs are continuable; ACP runs only with proof.
+func (s *Service) enrichRun(ctx context.Context, run *domain.Run) {
+	if run.ProviderKind == "" {
+		if kind := s.effectiveKind(ctx, run); kind != "" {
+			run.ProviderKind = string(kind)
+		}
+	}
+	run.Continuable = false
+	if run.Status != domain.RunInterrupted {
+		return
+	}
+	if domain.ProviderKind(run.ProviderKind) != domain.ProviderACP {
+		run.Continuable = true
+		return
+	}
+	provider, _, err := s.providerForRun(ctx, run.ProviderID)
+	if err != nil {
+		return
+	}
+	_, run.Continuable = s.acpContinuationFor(ctx, run, provider)
+}
+
+// lastRunUnresumableACP reports whether the conversation's most recent run
+// is an interrupted ACP run without proven continuation (#232).
+func (s *Service) lastRunUnresumableACP(ctx context.Context, conversationID string) bool {
+	runs, err := s.store.ListRuns(ctx, conversationID)
+	if err != nil || len(runs) == 0 {
+		return false
+	}
+	last := runs[len(runs)-1]
+	if last.Status != domain.RunInterrupted {
+		return false
+	}
+	s.enrichRun(ctx, &last)
+	return domain.ProviderKind(last.ProviderKind) == domain.ProviderACP && !last.Continuable
 }
 
 // providerForRun resolves the adapter and wire kind for one run. An empty
@@ -170,7 +275,7 @@ func (s *Service) gateMedia(modelRef string, parts []domain.ContentPart) error {
 	return &domain.UnsupportedMediaError{ModelRef: modelRef, Modalities: modalities}
 }
 
-func (s *Service) start(ctx context.Context, req domain.StartRunRequest, originalRunID string) (*RunHandle, error) {
+func (s *Service) start(ctx context.Context, req domain.StartRunRequest, originalRunID string, continuation *model.ACPContinuationRequest) (*RunHandle, error) {
 	if strings.TrimSpace(req.Text) == "" {
 		return nil, domain.ErrInvalidArgument
 	}
@@ -208,6 +313,7 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 		ModelRef:       modelRef,
 		ModeID:         modeID,
 		ProviderID:     req.ProviderID,
+		ProviderKind:   string(kind),
 		Attachments:    append([]string(nil), req.Attachments...),
 		StartedAt:      now,
 		OriginalRunID:  originalRunID,
@@ -261,6 +367,12 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 			notes = append(notes, proj)
 		}
 	}
+	// A new user message after an unresumable ACP turn starts a NEW run
+	// (#232): it carries a concise uncertainty note; raw ACP events are
+	// never replayed as native tool calls/results.
+	if originalRunID == "" && s.lastRunUnresumableACP(ctx, req.ConversationID) {
+		notes = append(notes, domain.ACPUncertaintyNote)
+	}
 	for _, note := range notes {
 		content = append(content, domain.ContentPart{Type: "context_note", Text: note})
 	}
@@ -307,7 +419,7 @@ func (s *Service) start(ctx context.Context, req domain.StartRunRequest, origina
 	s.runtime.Register(run.ID, cancel, func(eventType string, payload json.RawMessage, important bool) error {
 		return s.emitRaw(context.WithoutCancel(ctx), stream, run.ID, eventType, payload, important)
 	})
-	go s.execute(runCtx, run, stream, cancel, provider, kind)
+	go s.execute(runCtx, run, stream, cancel, provider, kind, continuation)
 	return handle, nil
 }
 
@@ -407,6 +519,10 @@ func (s *Service) RecoverStaleRuns(ctx context.Context) ([]domain.Run, error) {
 				}
 			}
 		}
+		// ACP recovery (#232): observed external steps without a proven
+		// result become outcome_unknown in the separate ACP checkpoint —
+		// never a synthetic native tool_result, never a replay.
+		s.markACPInterrupted(ctx, run)
 		raw, err := json.Marshal(domain.StatusPayload{
 			Envelope: envelope(), Status: string(domain.RunInterrupted),
 		})
@@ -420,6 +536,32 @@ func (s *Service) RecoverStaleRuns(ctx context.Context) ([]domain.Run, error) {
 		recovered = append(recovered, run)
 	}
 	return recovered, nil
+}
+
+// markACPInterrupted folds a stale ACP run's checkpoint to interrupted with
+// every unproven observation outcome_unknown. Native runs are untouched.
+func (s *Service) markACPInterrupted(ctx context.Context, run domain.Run) {
+	rootID := run.ID
+	if run.OriginalRunID != "" {
+		rootID = run.OriginalRunID
+	}
+	ck, err := s.loadACPCheckpoint(ctx, rootID)
+	if err != nil || ck == nil {
+		return
+	}
+	if domain.ProviderKind(run.ProviderKind) != domain.ProviderACP && s.effectiveKind(ctx, &run) != domain.ProviderACP {
+		return
+	}
+	for i := range ck.Observations {
+		if ck.Observations[i].Outcome == "" {
+			ck.Observations[i].Outcome = domain.ACPOutcomeUnknown
+		}
+	}
+	ck.StreamStatus = domain.ACPStreamInterrupted
+	ck.UpdatedAt = s.cfg.Now()
+	if raw, err := json.Marshal(ck); err == nil {
+		_ = s.store.SaveCheckpoint(ctx, domain.ACPCheckpointKey(rootID), raw)
+	}
 }
 
 func (s *Service) emit(ctx context.Context, stream *eventStream, runID, eventType string, payload any) error {
@@ -452,7 +594,7 @@ func (s *Service) emitTerminal(ctx context.Context, stream *eventStream, runID, 
 	stream.send(ev, true, true)
 }
 
-func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStream, cancel context.CancelFunc, provider model.ModelProvider, kind domain.ProviderKind) {
+func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStream, cancel context.CancelFunc, provider model.ModelProvider, kind domain.ProviderKind, continuation *model.ACPContinuationRequest) {
 	defer cancel()
 	defer s.runtime.Finish(run.ID)
 	// The per-run in-memory table database dies with the run; source files are
@@ -564,6 +706,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		ModelRef: run.ModelRef, LimitedSupport: s.isLimitedSupport(run.ModelRef),
 		MaxTurns: maxTurnsForMode(activeMode),
 		History:  view, Provider: provider,
+		ProviderKind: string(kind), ACPContinuation: continuation,
 	}, func(sig domain.AgentSignal) {
 		switch sig.Kind {
 		case domain.AgentTextDelta:
@@ -799,12 +942,18 @@ func (s *Service) emitToolSignal(ctx context.Context, stream *eventStream, runID
 	case domain.AgentToolDenied:
 		eventType, status = domain.EventToolDenied, "denied"
 	}
+	if sig.Tool.Stale {
+		status = "stale"
+	}
 	payload := domain.ToolPayload{
 		Envelope: envelope(), CallID: sig.Tool.CallID, Name: sig.Tool.Name,
 		Risk: sig.Tool.Risk, Input: sig.Tool.Input, Output: sig.Tool.Output,
 		Egress: sig.Tool.Egress, Summary: sig.Tool.Summary, ArtifactRef: sig.Tool.ArtifactRef,
 		Truncated: sig.Tool.Truncated, Executed: sig.Tool.Executed,
 		DurationMS: sig.Tool.DurationMS, Status: status, Error: sig.Tool.Error,
+		ProviderSessionID: sig.Tool.ProviderSessionID, AttemptID: sig.Tool.AttemptID,
+		Outcome: sig.Tool.Outcome, ObservedAt: sig.Tool.ObservedAt,
+		Seq: sig.Tool.Seq, Stale: sig.Tool.Stale,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -813,9 +962,11 @@ func (s *Service) emitToolSignal(ctx context.Context, stream *eventStream, runID
 	_ = s.emitRaw(ctx, stream, runID, eventType, raw, false)
 }
 
-// deleteCheckpointForRun removes the root run's checkpoint at a terminal
-// transition (#228). Interrupted runs never reach here: RecoverStaleRuns
-// leaves the checkpoint in place for resume.
+// deleteCheckpointForRun removes the root run's NATIVE checkpoint at a
+// terminal transition (#228). The separate ACP checkpoint (#232) is kept as
+// the auditable attempt/observation record; its stream status (completed/
+// failed) is what stops any later continuation. Interrupted runs never reach
+// here: RecoverStaleRuns leaves checkpoints in place for resume.
 func (s *Service) deleteCheckpointForRun(ctx context.Context, run *domain.Run) {
 	checkpointID := run.ID
 	if run.OriginalRunID != "" {

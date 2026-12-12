@@ -1,6 +1,9 @@
 package domain
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Tool events extend the versioned RunEvent stream. The policy engine pauses
 // on a proposal; these events describe what was proposed, executed or denied.
@@ -96,6 +99,13 @@ type ToolActivity struct {
 	// Usage is the model usage of the single Turn that produced this tool
 	// pair (#228). It is recorded once, in the same transaction as the pair.
 	Usage *Usage
+	// ACP observation binding (#232).
+	ProviderSessionID string    `json:"providerSessionId,omitempty"`
+	AttemptID         string    `json:"attemptId,omitempty"`
+	Outcome           string    `json:"outcome,omitempty"`
+	ObservedAt        time.Time `json:"observedAt,omitempty"`
+	Seq               *int64    `json:"seq,omitempty"`
+	Stale             bool      `json:"stale,omitempty"`
 }
 
 // ToolPayload is carried by every tool.* RunEvent (TAD §14.2 envelope).
@@ -114,4 +124,12 @@ type ToolPayload struct {
 	DurationMS  int64           `json:"durationMs,omitempty"`
 	Status      string          `json:"status,omitempty"`
 	Error       string          `json:"error,omitempty"`
+	// ACP observation binding (#232); stale events stay auditable here
+	// without having changed active run state.
+	ProviderSessionID string    `json:"providerSessionId,omitempty"`
+	AttemptID         string    `json:"attemptId,omitempty"`
+	Outcome           string    `json:"outcome,omitempty"`
+	ObservedAt        time.Time `json:"observedAt,omitempty"`
+	Seq               *int64    `json:"seq,omitempty"`
+	Stale             bool      `json:"stale,omitempty"`
 }

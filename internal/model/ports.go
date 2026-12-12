@@ -5,6 +5,7 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"time"
 )
 
 // Message is an active-context item. Role and Content are wire-neutral.
@@ -29,6 +30,18 @@ type ToolCall struct {
 	ID    string          `json:"id"`
 	Name  string          `json:"name"`
 	Input json.RawMessage `json:"input,omitempty"`
+	// ACP observation binding (#232): external identity + provider-guaranteed
+	// ordering. Seq is meaningful only when HasSeq; dedupe is allowed only
+	// when SeqGuaranteed.
+	ProviderSessionID string    `json:"providerSessionId,omitempty"`
+	AttemptID         string    `json:"attemptId,omitempty"`
+	Seq               int64     `json:"seq,omitempty"`
+	HasSeq            bool      `json:"hasSeq,omitempty"`
+	SeqGuaranteed     bool      `json:"seqGuaranteed,omitempty"`
+	Cursor            string    `json:"cursor,omitempty"`
+	ContinuationRef   string    `json:"continuationRef,omitempty"`
+	Outcome           string    `json:"outcome,omitempty"`
+	ObservedAt        time.Time `json:"observedAt,omitempty"`
 }
 
 // StreamRequest is the normalized request passed to any provider adapter.
@@ -53,6 +66,39 @@ type StreamRequest struct {
 	// approval coordinator. It is provider-neutral: the adapter maps the
 	// verdict to its wire decision. Nil denies every request (fail closed).
 	ApprovalBroker ApprovalBroker
+	// Continuation, when set, asks the provider to resume its own agent
+	// state instead of replaying the transcript (#232). Nil = fresh stream.
+	Continuation *ACPContinuationRequest
+}
+
+// ACPContinuationRequest is the opaque proof bundle for one ACP continuation
+// attempt. A session ID alone never populates a valid continuation.
+type ACPContinuationRequest struct {
+	ProviderSessionID string `json:"providerSessionId"`
+	ContinuationRef   string `json:"continuationRef"`
+	Cursor            string `json:"cursor,omitempty"`
+	AttemptID         string `json:"attemptId,omitempty"`
+}
+
+// ACPContinuationGuarantee is the explicit provider contract (#232): every
+// field must hold before Sasmita may resume an ACP run. A transport reconnect
+// or a bare session ID satisfies none of it by itself.
+type ACPContinuationGuarantee struct {
+	StableContinuationIdentity bool `json:"stableContinuationIdentity"`
+	CursorToken                bool `json:"cursorToken"`
+	RestoresAgentAndToolState  bool `json:"restoresAgentAndToolState"`
+	TerminalStatusConfirmation bool `json:"terminalStatusConfirmation"`
+}
+
+func (g ACPContinuationGuarantee) Valid() bool {
+	return g.StableContinuationIdentity && g.CursorToken &&
+		g.RestoresAgentAndToolState && g.TerminalStatusConfirmation
+}
+
+// ACPContinuationProvider is implemented by adapters that can prove native
+// continuation. Absent or invalid guarantee means: no resume, no replay.
+type ACPContinuationProvider interface {
+	ACPContinuationGuarantee() ACPContinuationGuarantee
 }
 
 // ToolApprovalRequest is one external-agent tool step asking for permission.
@@ -62,6 +108,10 @@ type ToolApprovalRequest struct {
 	CallID    string
 	ToolID    string
 	Arguments json.RawMessage
+	// ACP binding (#232): the session/attempt that asked, so a decision can
+	// only be reused for that same external call.
+	ProviderSessionID string
+	AttemptID         string
 }
 
 // ApprovalVerdict is the broker's neutral answer to a permission request.
@@ -106,7 +156,10 @@ const (
 
 // StreamEvent is a normalized provider event. Errors are returned from Stream.
 type StreamEvent struct {
-	Kind StreamEventKind
+	Kind              StreamEventKind
+	ProviderSessionID string
+	AttemptID         string
+	ContinuationRef   string
 	// Text is the delta for EventTextDelta and EventReasoningDelta.
 	Text     string
 	Usage    *Usage

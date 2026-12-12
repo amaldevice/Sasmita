@@ -43,6 +43,10 @@ type Request struct {
 	// Provider selects the adapter for this run. Nil keeps the engine's
 	// configured adapter (profile-based shells resolve one adapter per run).
 	Provider model.ModelProvider
+	// ProviderKind is "acp" for ACP runs (#232); ACPContinuation is set only
+	// when appsvc proved a native continuation (guarantee + ACP checkpoint).
+	ProviderKind    string
+	ACPContinuation *model.ACPContinuationRequest
 }
 
 type Result struct {

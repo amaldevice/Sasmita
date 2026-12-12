@@ -43,6 +43,9 @@ type loopAgent struct {
 	// budgetNoted is checkpointed (#231) so a resumed attempt does not
 	// append the final-turn note or re-emit the budget event.
 	budgetNoted bool
+	// ACP separate checkpoint (#232); nil for native runs.
+	isACP bool
+	acp   *domain.ACPCheckpoint
 }
 
 type artifactRevision struct {
@@ -65,6 +68,9 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 	provider := l.req.Provider
 	if provider == nil {
 		provider = l.engine.cfg.Provider
+	}
+	if err := l.initACP(ctx, provider); err != nil {
+		return result, err
 	}
 	var allText strings.Builder
 	var allReasoning strings.Builder
@@ -123,6 +129,9 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		}
 		request := l.builder.Build(l.req.ConversationID, l.req.ModelRef, l.req.RunID, l.working)
 		request.WorkDir = agentWorkDir(l.req.ScopeRoots)
+		if l.isACP && l.req.ACPContinuation != nil {
+			request.Continuation = l.req.ACPContinuation
+		}
 		// Bridge synchronous external-agent permission requests to the same
 		// approval coordinator that gates built-in tools. The broker captures
 		// this run's context, so a cancel unblocks the transport readLoop.
@@ -138,7 +147,10 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			allowedToolIDs: l.req.AllowedToolIDs,
 			enforceToolset: l.req.EnforceToolset,
 			saveCheckpoint: l.saveCheckpoint,
-			emit:           emit,
+			saveACP: func(ctx context.Context, a *domain.Approval) {
+				l.recordACPPendingApproval(ctx, a)
+			},
+			emit: emit,
 		}
 		var calls []model.ToolCall
 		var blocks []json.RawMessage
@@ -180,10 +192,7 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 				if ev.ToolCall != nil {
 					emit(domain.AgentSignal{
 						Kind: domain.AgentToolExecuted,
-						Tool: domain.ToolActivity{
-							CallID: ev.ToolCall.ID, Name: ev.ToolCall.Name,
-							Input: ev.ToolCall.Input, Egress: "local", Executed: true,
-						},
+						Tool: l.acpObservationFor(ctx, ev, ev.ToolCall),
 					})
 				}
 			case model.EventContentBlocks:
@@ -191,8 +200,14 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			}
 		})
 		result.GenerationMS += time.Since(turnStarted).Milliseconds()
+		if l.acp != nil && err != nil {
+			l.finishACP(ctx, domain.ACPStreamInterrupted)
+		}
 		if err != nil {
 			return result, err
+		}
+		if l.acp != nil && len(calls) == 0 {
+			l.finishACP(ctx, domain.ACPStreamCompleted)
 		}
 		if err := ctx.Err(); err != nil {
 			return result, err

@@ -34,6 +34,9 @@ type ApprovalRequest struct {
 	AllowedToolIDs []string
 	EnforceToolset bool
 	OnPending      func(*domain.Approval) error
+	// ACP binding (#232).
+	ProviderSessionID string
+	AttemptID         string
 }
 
 type ApprovalResult struct {
