@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/model"
@@ -106,10 +107,14 @@ func (l *loopAgent) checkpointID() string {
 	return l.req.RunID
 }
 
-func (l *loopAgent) saveCheckpoint(ctx context.Context) {
+// saveCheckpoint persists the in-flight state. Its error is load-bearing
+// (finding 1): a caller that is about to execute a tool must not proceed when
+// the executing state could not be persisted, or a restart would replay the
+// call as still pending and execute it twice.
+func (l *loopAgent) saveCheckpoint(ctx context.Context) error {
 	store := l.engine.cfg.States
 	if store == nil || l.checkpointID() == "" {
-		return
+		return nil
 	}
 	raw, err := json.Marshal(agentCheckpoint{
 		Version: checkpointVersion, Turn: l.inFlight,
@@ -117,16 +122,19 @@ func (l *loopAgent) saveCheckpoint(ctx context.Context) {
 		TurnBudgetNoted: l.budgetNoted,
 	})
 	if err != nil {
-		return
+		return fmt.Errorf("checkpoint marshal: %w", err)
 	}
-	_ = store.Set(ctx, checkpointKey(l.checkpointID()), raw)
+	if err := store.Set(ctx, checkpointKey(l.checkpointID()), raw); err != nil {
+		return fmt.Errorf("checkpoint save: %w", err)
+	}
+	return nil
 }
 
 // markCall records a status (and, when done, the result block) for one call
 // of the in-flight turn and persists the checkpoint.
-func (l *loopAgent) markCall(ctx context.Context, callID string, status callStatus, resultBlock json.RawMessage) {
+func (l *loopAgent) markCall(ctx context.Context, callID string, status callStatus, resultBlock json.RawMessage) error {
 	if l.inFlight == nil {
-		return
+		return nil
 	}
 	for i := range l.inFlight.Calls {
 		if l.inFlight.Calls[i].CallID == callID {
@@ -137,7 +145,7 @@ func (l *loopAgent) markCall(ctx context.Context, callID string, status callStat
 			break
 		}
 	}
-	l.saveCheckpoint(ctx)
+	return l.saveCheckpoint(ctx)
 }
 
 func (l *loopAgent) restoreCheckpoint(ctx context.Context) {

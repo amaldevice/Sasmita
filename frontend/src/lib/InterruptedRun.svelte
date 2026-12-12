@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isUncontinuableACP } from './activity';
+  import { canContinue, isUncontinuableACP } from './activity';
   import { i18n } from './i18n.svelte';
   import type { RunRecord } from './types';
 
@@ -15,7 +15,7 @@
   let uncontinuableACP = $derived(isUncontinuableACP(run));
 </script>
 
-<div class="interrupted" data-testid="interrupted-run" data-continuable={!uncontinuableACP && run.continuable !== false}>
+<div class="interrupted" data-testid="interrupted-run" data-continuable={canContinue(run)}>
   <div>
     <strong>{uncontinuableACP ? i18n.t('interruptedACPTitle') : i18n.t('interruptedRunTitle')}</strong>
     <span>{uncontinuableACP ? i18n.t('interruptedACPBody') : i18n.t('interruptedRunBody')}</span>

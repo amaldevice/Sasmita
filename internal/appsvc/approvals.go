@@ -3,6 +3,7 @@ package appsvc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/amaldevice/sasmita/internal/agent"
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -58,9 +59,16 @@ func (s *Service) PendingApprovals(ctx context.Context, conversationID string) (
 // handle is the new attempt's stream, which replaces the old one. The
 // original run row stays interrupted; replay re-Authorizes the pending call
 // against the recorded decision (#229), so Allow executes it and Deny feeds
-// the denied result back to the model. If the auto-resume cannot start, the
-// decision stays recorded and the run remains interrupted (Continue stays
-// available as the fallback).
+// the denied result back to the model.
+//
+// Finding 5: there is no "Continue stays available" fallback. If the root
+// run cannot be loaded or the auto-resume fails to start, ResolveApproval
+// returns that error — the decision is already persisted (it is not rolled
+// back), and the error says so, so the caller never mistakes a masked
+// failure for a resumed run. The one deliberate no-resume case is the ACP
+// gate below: without proven native continuation the decision stays bound
+// to its exact session/call/policy, no Turn is replayed against a new
+// agent, and the run stays interrupted (no Continue is offered either).
 func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision string, arguments json.RawMessage) (*RunHandle, error) {
 	approval, err := s.store.GetApproval(ctx, approvalID)
 	if err != nil {
@@ -73,29 +81,34 @@ func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision stri
 	if hadWaiter {
 		return nil, nil
 	}
+	run, err := s.store.GetRun(ctx, approval.RunID)
+	if err != nil {
+		return nil, fmt.Errorf("approval %s decision recorded; load its run to auto-resume: %w", approvalID, err)
+	}
 	rootID := approval.RunID
-	if run, err := s.store.GetRun(ctx, approval.RunID); err == nil {
-		if run.OriginalRunID != "" {
-			rootID = run.OriginalRunID
-		}
-		root, err := s.store.GetRun(ctx, rootID)
-		if err != nil || root.Status != domain.RunInterrupted {
-			return nil, nil
-		}
-		// ACP gate (#230/#232): a decision recorded after restart must never
-		// auto-resume against a new agent without proven continuation. The
-		// decision stays recorded (bound to its exact session/call/policy);
-		// the run stays interrupted and no Turn is replayed.
-		s.enrichRun(ctx, root)
-		if domain.ProviderKind(root.ProviderKind) == domain.ProviderACP && !root.Continuable {
-			return nil, nil
-		}
-	} else {
+	if run.OriginalRunID != "" {
+		rootID = run.OriginalRunID
+	}
+	root, err := s.store.GetRun(ctx, rootID)
+	if err != nil {
+		return nil, fmt.Errorf("approval %s decision recorded; load root run %s to auto-resume: %w", approvalID, rootID, err)
+	}
+	if root.Status != domain.RunInterrupted {
+		// Already settled by another path (e.g. a concurrent resume):
+		// nothing to start, and the recorded decision stands.
+		return nil, nil
+	}
+	// ACP gate (#230/#232): a decision recorded after restart must never
+	// auto-resume against a new agent without proven continuation. The
+	// decision stays recorded (bound to its exact session/call/policy);
+	// the run stays interrupted and no Turn is replayed.
+	s.enrichRun(ctx, root)
+	if domain.ProviderKind(root.ProviderKind).IsACP() && !root.Continuable {
 		return nil, nil
 	}
 	handle, err := s.ResumeRun(ctx, rootID)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("approval %s decision recorded; auto-resume of run %s failed: %w", approvalID, rootID, err)
 	}
 	return handle, nil
 }
