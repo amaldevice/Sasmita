@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-
 	"github.com/amaldevice/sasmita/internal/artifacts"
 	ctxlayout "github.com/amaldevice/sasmita/internal/context"
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -20,9 +18,9 @@ import (
 	"github.com/amaldevice/sasmita/internal/tools"
 )
 
-// loopAgent is an ADK Agent implementation that runs the app-owned provider
-// port and tool dispatcher. Eino owns the run lifecycle; our adapters own the
-// wire bytes (ADR-0002), so schema.Message never becomes a request body.
+// loopAgent runs the app-owned provider port and tool dispatcher. Engine
+// invokes it directly with the run context; our adapters own the wire bytes
+// (ADR-0002).
 type loopAgent struct {
 	engine         *engine
 	req            Request
@@ -43,27 +41,6 @@ type artifactRevision struct {
 	Attempts int    `json:"attempts"`
 	Reason   string `json:"reason,omitempty"`
 	Ref      string `json:"ref,omitempty"`
-}
-
-func (l *loopAgent) Name(context.Context) string { return "sasmita.agent" }
-func (l *loopAgent) Description(context.Context) string {
-	return "Runs built-in tools while answering."
-}
-
-func (l *loopAgent) Run(ctx context.Context, _ *adk.AgentInput, _ ...adk.AgentRunOption) *adk.AsyncIterator[*adk.AgentEvent] {
-	iter, gen := adk.NewAsyncIteratorPair[*adk.AgentEvent]()
-	go func() {
-		defer gen.Close()
-		result, err := l.execute(ctx, func(sig domain.AgentSignal) {
-			gen.Send(&adk.AgentEvent{Output: &adk.AgentOutput{CustomizedOutput: sig}})
-		})
-		if err != nil {
-			gen.Send(&adk.AgentEvent{Err: err})
-			return
-		}
-		gen.Send(&adk.AgentEvent{Output: &adk.AgentOutput{CustomizedOutput: result}})
-	}()
-	return iter
 }
 
 func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) (Result, error) {

@@ -472,8 +472,8 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 	s.emit(persistCtx, stream, run.ID, domain.EventModelRequestStarted, envelope())
 
 	// Active context is a derived view of canonical history: Mode instructions,
-	// provider filtering and compaction never rewrite stored messages. The ADK
-	// agent builds each request from this view plus appended tool pairs.
+	// provider filtering and compaction never rewrite stored messages. The agent
+	// builds each request from this view plus appended tool pairs.
 	_, view, err := s.activeContext(persistCtx, run.ConversationID, run.ModeID, kind)
 	if err != nil {
 		s.fail(ctx, persistCtx, run, stream, err)
@@ -550,7 +550,7 @@ func (s *Service) execute(ctx context.Context, run *domain.Run, stream *eventStr
 		pendingReasoning.Reset()
 	}
 
-	// The ADK-backed agent owns the tool loop. It appends tool call/result
+	// The app-owned agent owns the tool loop. It appends tool call/result
 	// pairs to canonical history through the signals below; the earlier prefix
 	// is never rewritten (ADR-0001).
 	result, streamErr := s.cfg.Agent.Run(agentCtx, agent.Request{

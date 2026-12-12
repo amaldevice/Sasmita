@@ -1,18 +1,12 @@
-// Package agent is the application-owned agent runtime. Eino ADK supplies the
-// run lifecycle (Runner, Agent, WithCancel, checkpoint Get/Set) behind this
-// package; no ADK or provider SDK type is visible at the Engine boundary.
-// The model wire format stays in app-owned adapters (ADR-0002), so the ADK loop
-// drives our own provider port instead of re-serializing messages itself.
+// Package agent is the application-owned agent runtime (ADR-0012): Engine
+// invokes the Sasmita-owned loop directly, cancellation flows through the
+// run's Go context, and the app checkpoint store is the sole recovery source.
+// The model wire format stays in app-owned adapters (ADR-0002).
 package agent
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-
-	"github.com/cloudwego/eino/adk"
-	"github.com/cloudwego/eino/schema"
 
 	ctxlayout "github.com/amaldevice/sasmita/internal/context"
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -23,7 +17,7 @@ import (
 )
 
 // Engine is the only surface appsvc sees. Its inputs and outputs are domain
-// and app-owned model types, never Eino types.
+// and app-owned model types. Cancelling ctx cancels the run.
 type Engine interface {
 	Run(ctx context.Context, req Request, emit func(domain.AgentSignal)) (Result, error)
 }
@@ -66,24 +60,23 @@ type Result struct {
 	GenerationMS int64
 }
 
-// CheckpointStore is the app-owned shape of ADK's Get/Set([]byte) store. The
-// interfaces are structurally identical, so no adapter is needed.
+// CheckpointStore is the app-owned Get/Set([]byte) checkpoint store. It is
+// the sole recovery source for a paused run (see States).
 type CheckpointStore interface {
 	Get(ctx context.Context, checkPointID string) ([]byte, bool, error)
 	Set(ctx context.Context, checkPointID string, checkPoint []byte) error
 }
 
 type Config struct {
-	Provider    model.ModelProvider
-	Media       model.MediaSource
-	Tools       *tools.Registry
-	GenUI       *genui.Store
-	MaxTurns    int
-	Checkpoints CheckpointStore // Eino ADK checkpoint bytes
-	States      CheckpointStore // app-owned pause state, under its own key prefix
-	Approvals   ApprovalGate
-	Discovery   *discovery.Service
-	NewID       func() string
+	Provider  model.ModelProvider
+	Media     model.MediaSource
+	Tools     *tools.Registry
+	GenUI     *genui.Store
+	MaxTurns  int
+	States    CheckpointStore // app-owned pause state, under its own key prefix
+	Approvals ApprovalGate
+	Discovery *discovery.Service
+	NewID     func() string
 }
 
 func New(cfg Config) Engine {
@@ -141,51 +134,14 @@ func (e *engine) Run(ctx context.Context, req Request, emit func(domain.AgentSig
 		builder:        ctxlayout.Builder{Tools: definitions, Media: e.cfg.Media, SystemPrompt: systemPrompt},
 		limitedSupport: req.LimitedSupport,
 	}
-	runner := adk.NewRunner(ctx, adk.RunnerConfig{
-		Agent: loop, CheckPointStore: e.cfg.Checkpoints,
-	})
-	cancelOpt, cancelFn := adk.WithCancel()
-	stop := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			cancelFn()
-		case <-stop:
+	result, err := loop.execute(ctx, emit)
+	if err != nil {
+		// Normalize a cancelled run to the context error the run state
+		// machine (#21) already understands; a failed run yields no result.
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
 		}
-	}()
-	defer close(stop)
-
-	opts := []adk.AgentRunOption{cancelOpt}
-	if req.RunID != "" {
-		opts = append(opts, adk.WithCheckPointID(req.RunID))
+		return Result{}, err
 	}
-	iter := runner.Run(ctx, []*schema.Message{schema.UserMessage("agent run")}, opts...)
-	for {
-		ev, ok := iter.Next()
-		if !ok {
-			break
-		}
-		if ev.Err != nil {
-			// ADK reports its own cancellation event; map it back to the
-			// context error the run state machine (#21) already understands.
-			if ctx.Err() != nil {
-				return Result{}, ctx.Err()
-			}
-			var cancelled *adk.CancelError
-			if errors.As(ev.Err, &cancelled) {
-				return Result{}, context.Canceled
-			}
-			return Result{}, ev.Err
-		}
-		if ev.Output == nil {
-			continue
-		}
-		switch v := ev.Output.CustomizedOutput.(type) {
-		case domain.AgentSignal:
-			emit(v)
-		case Result:
-			return v, nil
-		}
-	}
-	return Result{}, fmt.Errorf("agent run ended without a result")
+	return result, nil
 }
