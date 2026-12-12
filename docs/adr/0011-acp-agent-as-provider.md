@@ -32,6 +32,17 @@ Pengguna yang sudah memakai `codex`, `claude`, `opencode`, atau `gemini` lewat O
 - **Facade OpenAI `acp-cli serve`**: `messages[].content` hanya string, `role: "tool"` ditolak, `tools` diabaikan, dan setiap request membuat session baru. Attachment dan tool turn Sasmita langsung patah. (Dianalisis dari `main`; `pkg/server/openai.go` belum ada di tag v0.2.0 yang kita pin — lihat [rencana](../acp-provider-plan.md#referensi-ke-omniflow-acp).)
 - **Session per conversation (stateful)**: biaya lebih murah dan kontinuitas agent lebih baik, tetapi menjadikan agent sebagai sumber kebenaran kedua, butuh tabel session + invalidasi saat ganti provider/model + recovery crash, dan resume antar adapter tidak seragam. Boleh dibuka lagi kalau pemakaian ACP terbukti panjang.
 
+## Amandemen #232 — pengecualian kontinuitas native (crash recovery)
+
+Keputusan 2 di atas ("tidak ada resume mid-turn", crash recovery = replay transcript) kini punya satu pengecualian eksplisit dan sempit, bukan replay umum:
+
+- **Tanpa bukti, tidak ada replay dan tidak ada Continue.** Run ACP yang terinterupsi tetap `interrupted`; observasi tool eksternal dicatat sebagai `outcome_unknown` di checkpoint ACP terpisah. Pesan pengguna baru memulai run baru dengan context note ketidakpastian — event ACP mentah tidak pernah diputar ulang sebagai tool call/tool_result native.
+- **Kontinuitas hanya lewat kontrak kapabilitas eksplisit.** Resume mensyaratkan `model.ACPContinuationGuarantee.Valid()` — keempat syarat sekaligus: identitas kontinuitas stabil, token cursor, pemulihan state agent & tool, dan konfirmasi status terminal. Transport reconnect atau session ID saja tidak memenuhi satu pun syarat itu.
+- **Session ID bukan bukti.** Continuation ref harus berupa referensi opak dari provider yang berbeda dari session ID, disertai cursor terakhir; adapter hanya mengisi ref dari metadata session/event provider (kosong bila provider tidak menyediakannya), dan appsvc menolak ref yang sama dengan session ID. Cursor diteruskan ke `InitSession` saat provider melanjutkan sesi native-nya.
+- **Checkpoint ACP dibersihkan di terminal.** Blob `acp.<rootRunID>` dihapus saat run mencapai terminal (completed/failed/cancelled) dan saat conversation dihapus — sama seperti checkpoint native (#228). Observasi tetap dapat diaudit dari run events `tool.*` yang sudah tersimpan (session/attempt/outcome/seq + input mentah), jadi blob tidak perlu dipertahankan untuk audit.
+
+Konsekuensi pada bagian "Consequences" di atas: kalimat "Resume setelah crash mengulang turn dari canonical history, bukan dari session agent" sekarang hanya berlaku untuk provider wire-format dan untuk run ACP yang *tidak* terinterupsi di tengah stream. Untuk run ACP terinterupsi, default-nya tidak ada resume sama sekali kecuali kontrak di atas terpenuhi.
+
 ## Belum diputuskan
 
 - Menjembatani tool Sasmita ke agent lewat `SessionOptions.MCPServers` (agent memanggil tool Sasmita sebagai MCP) — v2 kalau dibutuhkan.

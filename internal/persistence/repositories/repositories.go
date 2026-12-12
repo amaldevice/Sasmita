@@ -367,13 +367,49 @@ func insertUsage(ctx context.Context, ex usageExecutor, runID string, u domain.U
 // Turn's usage row land together or not at all. A nil message or usage is
 // skipped; callers pass exactly the assistant/results pair a completed Turn
 // produced.
+//
+// Replay-safe (finding 2): callers derive deterministic message IDs from the
+// root run plus the turn's call identity, so a crash between the emit and
+// the checkpoint clear replays into this function with the same IDs. When
+// every non-nil message already exists the commit is a conflict-ignore
+// no-op (usage is NOT counted twice); when only part of the pair exists the
+// commit fails rather than silently assuming a half-written turn.
 func (s *Store) CommitTurnTx(ctx context.Context, assistant, result *domain.Message, usage *domain.Usage, runID string) error {
+	if assistant != nil && result != nil && assistant.ID == result.ID {
+		return fmt.Errorf("commit turn: assistant and result share message id %q", assistant.ID)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for _, m := range []*domain.Message{assistant, result} {
+	pair := []*domain.Message{assistant, result}
+	existing := 0
+	for _, m := range pair {
+		if m == nil {
+			continue
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE id = ?`, m.ID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			existing++
+		}
+	}
+	if existing > 0 {
+		present := 0
+		for _, m := range pair {
+			if m != nil {
+				present++
+			}
+		}
+		if existing == present {
+			return tx.Commit() // replay of a fully committed turn: no-op
+		}
+		return fmt.Errorf("commit turn: partial replay (%d of %d messages already stored)", existing, present)
+	}
+	for _, m := range pair {
 		if m == nil {
 			continue
 		}

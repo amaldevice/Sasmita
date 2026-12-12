@@ -33,6 +33,15 @@ func (p *budgetProvider231) Stream(_ context.Context, req model.StreamRequest, e
 		return nil
 	}
 	switch p.mode {
+	case "intermediate-text-extra-empty":
+		// Turn 1: intermediate text + tool. Final turn: tool only (suppressed).
+		// Extra request: no text at all. Must FAIL (finding 10): completion
+		// after the budget-exhausted extra request requires text BY that
+		// extra request, not cumulative intermediate text.
+		if p.calls == 1 {
+			emit(model.StreamEvent{Kind: model.EventTextDelta, Text: "working on it "})
+		}
+		return toolTurn()
 	case "always-tools":
 		return toolTurn()
 	case "final-text":

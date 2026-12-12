@@ -132,6 +132,49 @@ test('ACP interrupted run renders without Continue and explains outcome uncertai
   await expect(page.getByTestId('continue-run')).toHaveCount(0);
 });
 
+// Finding 7: a legacy ACP record with continuable absent (undefined) proves
+// nothing — fail closed, no Continue.
+test('legacy ACP interrupted run without continuable flag offers no Continue', async ({ page }) => {
+  await seedConversation(page, {
+    conversations: [conversation],
+    projects: [project],
+    details: { 'conv-tl': { conversation, messages: [] } },
+    runs: [
+      {
+        runId: 'run-acp-legacy',
+        conversationId: 'conv-tl',
+        status: 'interrupted',
+        answer: '',
+        providerKind: 'acp',
+        // continuable intentionally absent (legacy record)
+      },
+    ],
+    snapshots: {
+      'run-acp-legacy': {
+        runId: 'run-acp-legacy',
+        conversationId: 'conv-tl',
+        status: 'interrupted',
+        answer: '',
+        events: [
+          { runId: 'run-acp-legacy', seq: 1, type: 'run.queued', timestamp: STAMP, payload: { version: 1 } },
+          { runId: 'run-acp-legacy', seq: 2, type: 'run.interrupted', timestamp: STAMP, payload: { version: 1, status: 'interrupted' } },
+        ],
+      },
+    },
+    approvals: {},
+    generations: [],
+    reportExports: [],
+    conversationExports: [],
+    data: { usage: { bytes: 0 }, lastBackup: null, lastRestore: null },
+  });
+  await page.goto('/?fake=1');
+
+  const banner = page.getByTestId('interrupted-run');
+  await expect(banner).toBeVisible();
+  await expect(banner).toHaveAttribute('data-continuable', 'false');
+  await expect(page.getByTestId('continue-run')).toHaveCount(0);
+});
+
 test('turn budget notice renders on reconnect restore of an active run', async ({ page }) => {
   await seedConversation(page, {
     conversations: [conversation],

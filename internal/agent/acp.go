@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/domain"
@@ -43,7 +44,8 @@ func (l *loopAgent) initACP(ctx context.Context, provider model.ModelProvider) e
 			return domain.ErrACPNotContinuable
 		}
 		if l.acp == nil || l.acp.ProviderSessionID != l.req.ACPContinuation.ProviderSessionID ||
-			l.acp.ContinuationRef == "" || l.acp.ContinuationRef != l.req.ACPContinuation.ContinuationRef {
+			l.acp.ContinuationRef == "" || l.acp.ContinuationRef != l.req.ACPContinuation.ContinuationRef ||
+			l.req.ACPContinuation.ContinuationRef == l.req.ACPContinuation.ProviderSessionID {
 			return domain.ErrACPNotContinuable
 		}
 		l.acp.AttemptID = l.req.RunID
@@ -51,8 +53,7 @@ func (l *loopAgent) initACP(ctx context.Context, provider model.ModelProvider) e
 			l.acp.Attempts = append(l.acp.Attempts, l.req.RunID)
 		}
 		l.acp.StreamStatus = domain.ACPStreamRunning
-		l.saveACP(ctx)
-		return nil
+		return l.saveACP(ctx)
 	}
 	if l.acp == nil {
 		l.acp = &domain.ACPCheckpoint{
@@ -60,25 +61,28 @@ func (l *loopAgent) initACP(ctx context.Context, provider model.ModelProvider) e
 			AttemptID: l.req.RunID, Attempts: []string{l.req.RunID},
 			StreamStatus: domain.ACPStreamRunning,
 		}
-		l.saveACP(ctx)
+		return l.saveACP(ctx)
 	}
 	return nil
 }
 
-func (l *loopAgent) saveACP(ctx context.Context) {
+func (l *loopAgent) saveACP(ctx context.Context) error {
 	store := l.engine.cfg.States
 	if store == nil || l.acp == nil || l.checkpointID() == "" {
-		return
+		return nil
 	}
 	l.acp.UpdatedAt = time.Now()
 	raw, err := json.Marshal(l.acp)
 	if err != nil {
-		return
+		return fmt.Errorf("acp checkpoint marshal: %w", err)
 	}
-	_ = store.Set(ctx, domain.ACPCheckpointKey(l.checkpointID()), raw)
+	if err := store.Set(ctx, domain.ACPCheckpointKey(l.checkpointID()), raw); err != nil {
+		return fmt.Errorf("acp checkpoint save: %w", err)
+	}
+	return nil
 }
 
-func (l *loopAgent) recordACPPendingApproval(ctx context.Context, a *domain.Approval) {
+func (l *loopAgent) recordACPPendingApproval(ctx context.Context, a *domain.Approval) error {
 	if l.acp == nil {
 		l.acp = &domain.ACPCheckpoint{
 			Version: domain.ACPCheckpointVersion, RunID: l.checkpointID(),
@@ -90,25 +94,25 @@ func (l *loopAgent) recordACPPendingApproval(ctx context.Context, a *domain.Appr
 	}
 	l.acp.PendingApprovalID = a.ID
 	l.acp.StreamStatus = "awaiting_approval"
-	l.saveACP(ctx)
+	return l.saveACP(ctx)
 }
 
-func (l *loopAgent) finishACP(ctx context.Context, status string) {
+func (l *loopAgent) finishACP(ctx context.Context, status string) error {
 	if l.acp == nil {
-		return
+		return nil
 	}
 	l.acp.StreamStatus = status
 	if status == domain.ACPStreamCompleted {
 		l.acp.PendingApprovalID = ""
 	}
-	l.saveACP(ctx)
+	return l.saveACP(ctx)
 }
 
 // acpObservationFor turns one streamed ToolObserved event into an auditable
 // ToolActivity. Stale/duplicate events (session/attempt mismatch, or a
 // provider-guaranteed seq at/below the last applied seq) are recorded with
 // Stale=true and never mutate active checkpoint state.
-func (l *loopAgent) acpObservationFor(ctx context.Context, ev model.StreamEvent, tc *model.ToolCall) domain.ToolActivity {
+func (l *loopAgent) acpObservationFor(ctx context.Context, ev model.StreamEvent, tc *model.ToolCall) (domain.ToolActivity, error) {
 	sess := tc.ProviderSessionID
 	if sess == "" {
 		sess = ev.ProviderSessionID
@@ -160,9 +164,11 @@ func (l *loopAgent) acpObservationFor(ctx context.Context, ev model.StreamEvent,
 			if attempt != "" {
 				l.acp.AttemptID = attempt
 			}
-			if tc.ContinuationRef != "" {
+			// A continuation ref equal to the session ID is the session ID
+			// conflated (finding 3): only a distinct opaque ref counts.
+			if tc.ContinuationRef != "" && tc.ContinuationRef != sess {
 				l.acp.ContinuationRef = tc.ContinuationRef
-			} else if ev.ContinuationRef != "" {
+			} else if ev.ContinuationRef != "" && ev.ContinuationRef != sess {
 				l.acp.ContinuationRef = ev.ContinuationRef
 			}
 			if tc.SeqGuaranteed && tc.HasSeq {
@@ -172,11 +178,13 @@ func (l *loopAgent) acpObservationFor(ctx context.Context, ev model.StreamEvent,
 			}
 			l.acp.StreamStatus = domain.ACPStreamRunning
 		}
-		l.saveACP(ctx)
+		if err := l.saveACP(ctx); err != nil {
+			return domain.ToolActivity{}, err
+		}
 	}
 	return domain.ToolActivity{
 		CallID: tc.ID, Name: tc.Name, Input: tc.Input, Egress: "local", Executed: !stale,
 		ProviderSessionID: sess, AttemptID: attempt, Outcome: outcome,
 		ObservedAt: observedAt, Seq: seqPtr, Stale: stale,
-	}
+	}, nil
 }

@@ -26,10 +26,9 @@ type acpApprovalBroker struct {
 	scopeRoots     []string
 	allowedToolIDs []string
 	enforceToolset bool
-	saveCheckpoint func(context.Context)
 	// saveACP records the pending ACP approval in the separate ACP
 	// checkpoint (#232); native checkpoint is not used for ACP pauses.
-	saveACP func(context.Context, *domain.Approval)
+	saveACP func(context.Context, *domain.Approval) error
 	emit    func(domain.AgentSignal)
 }
 
@@ -65,7 +64,9 @@ func (b *acpApprovalBroker) RequestApproval(_ context.Context, req model.ToolApp
 		ProviderSessionID: req.ProviderSessionID, AttemptID: req.AttemptID,
 		OnPending: func(a *domain.Approval) error {
 			if b.saveACP != nil {
-				b.saveACP(b.runCtx, a)
+				if err := b.saveACP(b.runCtx, a); err != nil {
+					return err
+				}
 			}
 			if b.emit != nil {
 				emitCopy := *a

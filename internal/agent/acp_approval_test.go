@@ -60,7 +60,6 @@ func brokerFixture(gate ApprovalGate) (*acpApprovalBroker, *[]domain.AgentSignal
 		projectID:      "p1",
 		scopeRoots:     []string{"/tmp"},
 		enforceToolset: true,
-		saveCheckpoint: func(context.Context) {},
 		emit:           func(sig domain.AgentSignal) { signals = append(signals, sig) },
 	}, &signals
 }

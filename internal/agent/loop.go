@@ -96,7 +96,10 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			})
 		}
 		if l.budgetNoted && l.turnsUsed >= maxTurns {
-			l.suppressBudgetCalls(ctx, resumed, l.inFlight.AssistantBlocks, l.inFlight.Usage, emit)
+			if err := l.suppressBudgetCalls(ctx, resumed, l.inFlight.AssistantBlocks, l.inFlight.Usage, emit); err != nil {
+				result.Reasoning = allReasoning.String()
+				return result, err
+			}
 		} else if err := l.dispatchCalls(ctx, resumed, nil, emit); err != nil {
 			result.Reasoning = allReasoning.String()
 			return result, err
@@ -114,8 +117,15 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			// Append-only budget note on a new user turn (#231): it joins
 			// canonical history and only ever extends the request prefix,
 			// so prompt caches stay valid (no tool_choice forcing).
+			noteID := l.newID()
+			if id := l.checkpointID(); id != "" {
+				// Deterministic across replay (finding 2): a crash between
+				// the persisted note and the checkpoint clear re-emits the
+				// same ID, which the canonical store holds as a no-op.
+				noteID = id + "-turn-budget-note"
+			}
 			note := domain.Message{
-				ID: l.newID(), ConversationID: l.req.ConversationID, Role: domain.RoleUser,
+				ID: noteID, ConversationID: l.req.ConversationID, Role: domain.RoleUser,
 				Content: []domain.ContentPart{{Type: "context_note", Text: fmt.Sprintf(
 					"[Turn budget: this is the final turn (%d of %d). Answer with the results available now, do not request more tools, and clearly identify any unfinished work.]",
 					turn+1, maxTurns)}},
@@ -125,7 +135,10 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			l.budgetNoted = true
 			emit(domain.AgentSignal{Kind: domain.AgentContextNote, Message: &note})
 			emit(domain.AgentSignal{Kind: domain.AgentTurnBudgetReached, MaxTurns: maxTurns})
-			l.saveCheckpoint(ctx)
+			if err := l.saveCheckpoint(ctx); err != nil {
+				result.Reasoning = allReasoning.String()
+				return result, err
+			}
 		}
 		request := l.builder.Build(l.req.ConversationID, l.req.ModelRef, l.req.RunID, l.working)
 		request.WorkDir = agentWorkDir(l.req.ScopeRoots)
@@ -146,9 +159,8 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			scopeRoots:     l.req.ScopeRoots,
 			allowedToolIDs: l.req.AllowedToolIDs,
 			enforceToolset: l.req.EnforceToolset,
-			saveCheckpoint: l.saveCheckpoint,
-			saveACP: func(ctx context.Context, a *domain.Approval) {
-				l.recordACPPendingApproval(ctx, a)
+			saveACP: func(ctx context.Context, a *domain.Approval) error {
+				return l.recordACPPendingApproval(ctx, a)
 			},
 			emit: emit,
 		}
@@ -156,6 +168,7 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		var blocks []json.RawMessage
 		var turnUsage *model.Usage
 		var text strings.Builder
+		var obsErr error
 		// The generation span starts at the provider request, not at the run.
 		// Tool execution and Approval waits happen between turns and are
 		// therefore outside every measured span (ticket #140).
@@ -190,9 +203,16 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 				// the timeline without adding to calls or invoking Sasmita's
 				// built-in tool registry (dispatchCalls).
 				if ev.ToolCall != nil {
+					obs, oerr := l.acpObservationFor(ctx, ev, ev.ToolCall)
+					if oerr != nil {
+						if obsErr == nil {
+							obsErr = oerr
+						}
+						return
+					}
 					emit(domain.AgentSignal{
 						Kind: domain.AgentToolExecuted,
-						Tool: l.acpObservationFor(ctx, ev, ev.ToolCall),
+						Tool: obs,
 					})
 				}
 			case model.EventContentBlocks:
@@ -200,21 +220,29 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			}
 		})
 		result.GenerationMS += time.Since(turnStarted).Milliseconds()
+		if obsErr != nil && err == nil {
+			err = obsErr
+		}
 		if l.acp != nil && err != nil {
-			l.finishACP(ctx, domain.ACPStreamInterrupted)
+			_ = l.finishACP(ctx, domain.ACPStreamInterrupted)
 		}
 		if err != nil {
 			return result, err
 		}
 		if l.acp != nil && len(calls) == 0 {
-			l.finishACP(ctx, domain.ACPStreamCompleted)
+			if ferr := l.finishACP(ctx, domain.ACPStreamCompleted); ferr != nil {
+				return result, ferr
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
 		allText.WriteString(text.String())
 		if len(calls) == 0 {
-			if isExtra && strings.TrimSpace(allText.String()) == "" {
+			// Finding 10: after the budget-exhausted extra request, only
+			// text produced BY that request counts — cumulative
+			// intermediate text from earlier turns does not rescue it.
+			if isExtra && strings.TrimSpace(text.String()) == "" {
 				result.Reasoning = allReasoning.String()
 				return result, fmt.Errorf("agent exceeded %d tool turns without producing an answer", maxTurns)
 			}
@@ -226,9 +254,10 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		}
 		if isExtra {
 			// The one extra request still asked for tools: never execute
-			// past the budget. Complete only with answer text already
-			// produced; otherwise this is the failure case (#231).
-			if strings.TrimSpace(allText.String()) != "" {
+			// past the budget. Complete only with text produced BY this
+			// extra request (finding 10); otherwise this is the failure
+			// case (#231).
+			if strings.TrimSpace(text.String()) != "" {
 				result.Text = allText.String()
 				result.Reasoning = allReasoning.String()
 				result.Blocks = blocks
@@ -243,7 +272,10 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 			// budget-exhausted result, the pair commits like any answered
 			// turn, and the loop takes its one extra request.
 			l.turnsUsed = turn + 1
-			l.suppressBudgetCalls(ctx, calls, blocks, turnUsage, emit)
+			if err := l.suppressBudgetCalls(ctx, calls, blocks, turnUsage, emit); err != nil {
+				result.Reasoning = allReasoning.String()
+				return result, err
+			}
 			continue
 		}
 		// The model stream is complete: checkpoint the whole in-flight Turn
@@ -253,7 +285,10 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 		// and the model is simply called again from canonical history.
 		l.turnsUsed = turn + 1
 		l.inFlight = newInFlightTurn(calls, blocks, turnUsage)
-		l.saveCheckpoint(ctx)
+		if err := l.saveCheckpoint(ctx); err != nil {
+			result.Reasoning = allReasoning.String()
+			return result, err
+		}
 		if err := l.dispatchCalls(ctx, calls, blocks, emit); err != nil {
 			result.Reasoning = allReasoning.String()
 			return result, err
@@ -264,10 +299,12 @@ func (l *loopAgent) execute(ctx context.Context, emit func(domain.AgentSignal)) 
 // suppressBudgetCalls answers every final-turn call with a budget-exhausted
 // tool result instead of executing it (#231), then commits the answered pair
 // through the same AgentToolPair signal as an executed turn.
-func (l *loopAgent) suppressBudgetCalls(ctx context.Context, calls []model.ToolCall, blocks []json.RawMessage, usage *model.Usage, emit func(domain.AgentSignal)) {
+func (l *loopAgent) suppressBudgetCalls(ctx context.Context, calls []model.ToolCall, blocks []json.RawMessage, usage *model.Usage, emit func(domain.AgentSignal)) error {
 	const reason = "turn budget exhausted: this tool call was not executed because the run reached its turn limit. Answer with the results available now and identify unfinished work; do not retry the tool."
 	l.inFlight = newInFlightTurn(calls, blocks, usage)
-	l.saveCheckpoint(ctx)
+	if err := l.saveCheckpoint(ctx); err != nil {
+		return err
+	}
 	assistantBlocks := l.inFlight.AssistantBlocks
 	resultBlocks := make([]json.RawMessage, 0, len(calls))
 	for _, call := range calls {
@@ -276,7 +313,9 @@ func (l *loopAgent) suppressBudgetCalls(ctx context.Context, calls []model.ToolC
 		}})
 		block := toolResultBlock(call.ID, "error: "+reason)
 		resultBlocks = append(resultBlocks, block)
-		l.markCall(ctx, call.ID, callDone, block)
+		if err := l.markCall(ctx, call.ID, callDone, block); err != nil {
+			return err
+		}
 	}
 	l.working = append(l.working,
 		domain.Message{
@@ -296,7 +335,7 @@ func (l *loopAgent) suppressBudgetCalls(ctx context.Context, calls []model.ToolC
 		},
 	})
 	l.inFlight = nil
-	l.saveCheckpoint(ctx)
+	return l.saveCheckpoint(ctx)
 }
 
 // The bounded revision loop spans provider turns, so its state lives on the
@@ -358,17 +397,24 @@ func artifactValidationReason(err error) (string, bool) {
 // newInFlightTurn builds the checkpointed Turn from a completed model
 // stream: complete assistant blocks (raw provider blocks where present,
 // synthesized tool_use blocks otherwise) and one pending entry per call.
-func newInFlightTurn(calls []model.ToolCall, blocks []json.RawMessage, usage *model.Usage) *inFlightTurn {
-	rawByID := make(map[string]json.RawMessage, len(blocks))
+// rawToolUseByID indexes raw tool_use blocks by call ID (finding 11: one
+// helper for the three identical probe loops).
+func rawToolUseByID(blocks []json.RawMessage) map[string]json.RawMessage {
+	byID := make(map[string]json.RawMessage, len(blocks))
 	for _, raw := range blocks {
 		var probe struct {
 			Type string `json:"type"`
 			ID   string `json:"id"`
 		}
 		if json.Unmarshal(raw, &probe) == nil && probe.Type == "tool_use" {
-			rawByID[probe.ID] = append(json.RawMessage(nil), raw...)
+			byID[probe.ID] = append(json.RawMessage(nil), raw...)
 		}
 	}
+	return byID
+}
+
+func newInFlightTurn(calls []model.ToolCall, blocks []json.RawMessage, usage *model.Usage) *inFlightTurn {
+	rawByID := rawToolUseByID(blocks)
 	turn := &inFlightTurn{Usage: usage}
 	for _, call := range calls {
 		turn.AssistantBlocks = append(turn.AssistantBlocks, toolUseBlock(call, rawByID[call.ID]))
@@ -393,16 +439,7 @@ func toDomainUsage(u *model.Usage) *domain.Usage {
 }
 
 func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, blocks []json.RawMessage, emit func(domain.AgentSignal)) error {
-	rawByID := make(map[string]json.RawMessage, len(blocks))
-	for _, raw := range blocks {
-		var probe struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
-		}
-		if json.Unmarshal(raw, &probe) == nil && probe.Type == "tool_use" {
-			rawByID[probe.ID] = append(json.RawMessage(nil), raw...)
-		}
-	}
+	rawByID := rawToolUseByID(blocks)
 	// Resume snapshot (#229): statuses and complete assistant blocks as
 	// checkpointed by the interrupted attempt. Captured by value so the
 	// markCall writes during this dispatch cannot turn a pending call done.
@@ -416,15 +453,7 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		for _, c := range l.inFlight.Calls {
 			resumedByID[c.CallID] = resumedCallState{status: c.Status, result: c.ResultBlock}
 		}
-		for _, raw := range l.inFlight.AssistantBlocks {
-			var probe struct {
-				Type string `json:"type"`
-				ID   string `json:"id"`
-			}
-			if json.Unmarshal(raw, &probe) == nil && probe.Type == "tool_use" {
-				assistantByID[probe.ID] = append(json.RawMessage(nil), raw...)
-			}
-		}
+		assistantByID = rawToolUseByID(l.inFlight.AssistantBlocks)
 	}
 	assistantBlockFor := func(call model.ToolCall) json.RawMessage {
 		if raw, ok := assistantByID[call.ID]; ok {
@@ -436,9 +465,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 	resultBlocks := make([]json.RawMessage, 0, len(calls))
 	// complete records a call's result block, marks the call done in the
 	// checkpoint, and persists it — after every tool outcome (#228).
-	complete := func(callID string, block json.RawMessage) {
+	complete := func(callID string, block json.RawMessage) error {
 		resultBlocks = append(resultBlocks, block)
-		l.markCall(ctx, callID, callDone, block)
+		return l.markCall(ctx, callID, callDone, block)
 	}
 	for _, call := range calls {
 		if err := ctx.Err(); err != nil {
@@ -460,7 +489,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 					CallID: call.ID, Name: call.Name, Input: call.Input, Executed: false, Error: reason,
 				}})
 				assistantBlocks = append(assistantBlocks, assistantBlockFor(call))
-				complete(call.ID, toolResultBlock(call.ID, "error: "+reason))
+				if err := complete(call.ID, toolResultBlock(call.ID, "error: "+reason)); err != nil {
+					return err
+				}
 				continue
 			}
 		}
@@ -472,7 +503,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 			activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: reason}
 			emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
 			assistantBlocks = append(assistantBlocks, assistantBlockFor(call))
-			complete(call.ID, toolResultBlock(call.ID, "error: "+reason))
+			if err := complete(call.ID, toolResultBlock(call.ID, "error: "+reason)); err != nil {
+				return err
+			}
 			continue
 		}
 		// A meta-tool call is resolved to the real tool before policy, approval
@@ -487,7 +520,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 				activity := domain.ToolActivity{CallID: call.ID, Name: call.Name, Executed: false, Error: err.Error()}
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
 				assistantBlocks = append(assistantBlocks, assistantBlockFor(call))
-				complete(call.ID, toolResultBlock(call.ID, "error: "+err.Error()))
+				if cerr := complete(call.ID, toolResultBlock(call.ID, "error: "+err.Error())); cerr != nil {
+					return cerr
+				}
 				continue
 			}
 			effective, viaMeta = real, true
@@ -515,7 +550,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		if gate := l.engine.cfg.Approvals; gate != nil {
 			// Persist the pause state before blocking: the process may die
 			// while the approval card is still on screen (TAD §14.3).
-			l.saveCheckpoint(ctx)
+			if err := l.saveCheckpoint(ctx); err != nil {
+				return err
+			}
 			verdict, err := gate.Authorize(ctx, ApprovalRequest{
 				RunID: l.req.RunID, CheckpointID: l.checkpointID(),
 				ConversationID: l.req.ConversationID, CallID: call.ID, ToolID: effective.Name,
@@ -547,7 +584,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 					Executed: false, Error: reason,
 				}
 				emit(domain.AgentSignal{Kind: domain.AgentToolDenied, Tool: activity})
-				complete(call.ID, toolResultBlock(call.ID, "denied: "+reason))
+				if err := complete(call.ID, toolResultBlock(call.ID, "denied: "+reason)); err != nil {
+					return err
+				}
 				continue
 			}
 		}
@@ -561,8 +600,10 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 					Executed: false, Error: "artifact revision limit reached: " + rev.Reason,
 				}
 				emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-				complete(call.ID, toolResultBlock(call.ID,
-					fmt.Sprintf("artifact revision limit reached after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.Attempts, rev.Reason)))
+				if err := complete(call.ID, toolResultBlock(call.ID,
+					fmt.Sprintf("artifact revision limit reached after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.Attempts, rev.Reason))); err != nil {
+					return err
+				}
 				continue
 			}
 		}
@@ -570,7 +611,11 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		started := time.Now()
 		// Checkpointed as executing before the tool runs: a crash here is
 		// distinguishable from one that never started the call (#228/#229).
-		l.markCall(ctx, call.ID, callExecuting, nil)
+		// Finding 1: if that persist fails the tool must NOT execute — a
+		// silently pending replay after restart would double-execute it.
+		if err := l.markCall(ctx, call.ID, callExecuting, nil); err != nil {
+			return err
+		}
 		var out tools.Result
 		if viaMeta {
 			out, err = l.engine.cfg.Discovery.Call(ctx, effective)
@@ -601,16 +646,22 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 							Ref: rev.Ref, Reason: reason, Attempts: rev.Attempts,
 						},
 					})
-					complete(call.ID, toolResultBlock(call.ID,
-						fmt.Sprintf("artifact validation failed after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.Attempts, reason)))
+					if cerr := complete(call.ID, toolResultBlock(call.ID,
+						fmt.Sprintf("artifact validation failed after %d attempts: %s. Do not revise it again; explain the failure to the user.", rev.Attempts, reason))); cerr != nil {
+						return cerr
+					}
 				} else {
-					complete(call.ID, toolResultBlock(call.ID,
-						fmt.Sprintf("artifact validation failed (attempt %d of %d): %s. Revise the source and try again.", rev.Attempts, artifacts.MaxReviseAttempts, reason)))
+					if cerr := complete(call.ID, toolResultBlock(call.ID,
+						fmt.Sprintf("artifact validation failed (attempt %d of %d): %s. Revise the source and try again.", rev.Attempts, artifacts.MaxReviseAttempts, reason))); cerr != nil {
+						return cerr
+					}
 				}
 				continue
 			}
 			emit(domain.AgentSignal{Kind: domain.AgentToolFailed, Tool: activity})
-			complete(call.ID, toolResultBlock(call.ID, "error: "+err.Error()))
+			if cerr := complete(call.ID, toolResultBlock(call.ID, "error: "+err.Error())); cerr != nil {
+				return cerr
+			}
 			continue
 		}
 		activity.Output, activity.Summary = out.Output, out.Summary
@@ -627,7 +678,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		if out.Truncated {
 			content += " " + out.ArtifactRef
 		}
-		complete(call.ID, toolResultBlock(call.ID, content))
+		if err := complete(call.ID, toolResultBlock(call.ID, content)); err != nil {
+			return err
+		}
 	}
 	l.working = append(l.working,
 		domain.Message{
@@ -649,8 +702,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		},
 	})
 	l.inFlight = nil
-	l.saveCheckpoint(ctx)
-	return nil
+	// Clearing the checkpoint may fail; the pair commit is deterministic-id
+	// idempotent (finding 2), so a replayed emit after restart is a no-op.
+	return l.saveCheckpoint(ctx)
 }
 
 // turnUsageOf returns the in-flight turn's usage before it is cleared.

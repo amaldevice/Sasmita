@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -45,7 +46,7 @@ func (p *fakeACP232) toolEv(req model.StreamRequest, seq int64, callID, sess, at
 	return model.StreamEvent{Kind: model.EventToolObserved, ProviderSessionID: sess, AttemptID: attempt,
 		ContinuationRef: "cont-1", ToolCall: &model.ToolCall{ID: callID, Name: "acp:shell",
 			Input: json.RawMessage(`{"cmd":"ls"}`), ProviderSessionID: sess, AttemptID: attempt,
-			Seq: seq, HasSeq: true, SeqGuaranteed: true, ContinuationRef: "cont-1"}}
+			Seq: seq, HasSeq: true, SeqGuaranteed: true, Cursor: fmt.Sprintf("cur-%d", seq), ContinuationRef: "cont-1"}}
 }
 
 func (p *fakeACP232) Stream(ctx context.Context, req model.StreamRequest, emit func(model.StreamEvent)) error {
@@ -258,8 +259,10 @@ func TestACP232ResumeGateAndContinuation(t *testing.T) {
 			fake.mu.Lock()
 			conts := append([]model.ACPContinuationRequest(nil), fake.continuations...)
 			fake.mu.Unlock()
-			if len(conts) != 1 || conts[0].ProviderSessionID != "sess-1" || conts[0].ContinuationRef != "cont-1" {
-				t.Fatalf("continuations=%+v want one bound to sess-1/cont-1 (no fresh replay)", conts)
+			// Finding 3: the continuation carries the provider cursor from
+			// the interrupted stream (seq 1 → cur-1), not just session+ref.
+			if len(conts) != 1 || conts[0].ProviderSessionID != "sess-1" || conts[0].ContinuationRef != "cont-1" || conts[0].Cursor != "cur-1" {
+				t.Fatalf("continuations=%+v want one bound to sess-1/cont-1/cursor cur-1 (no fresh replay)", conts)
 			}
 			root, _ := store.GetRun(ctx, rootID)
 			attempt, _ := store.GetRun(ctx, handle.RunID)
@@ -269,9 +272,19 @@ func TestACP232ResumeGateAndContinuation(t *testing.T) {
 			if attempt.OriginalRunID != rootID {
 				t.Fatalf("attempt OriginalRunID=%q want %s", attempt.OriginalRunID, rootID)
 			}
-			ck := loadACP232(t, store, rootID)
-			if len(ck.Attempts) < 2 || ck.Attempts[0] == ck.Attempts[1] {
-				t.Fatalf("checkpoint attempts=%v want distinct original+continuation", ck.Attempts)
+			// Finding 9: at terminal the ACP blob is deleted; observations
+			// survive as persisted tool.* run events instead.
+			if _, ok, _ := store.LoadCheckpoint(ctx, domain.ACPCheckpointKey(rootID)); ok {
+				t.Fatal("acp checkpoint blob retained after terminal continuation attempt")
+			}
+			sawObservation := false
+			for _, ev := range events {
+				if ev.Type == domain.EventToolExecuted {
+					sawObservation = true
+				}
+			}
+			if !tc.fail && !sawObservation {
+				t.Fatalf("no auditable tool observation event after continuation: %+v", events)
 			}
 			if tc.fail {
 				if last != domain.EventRunFailed || attempt.Status != domain.RunFailed {
@@ -320,12 +333,30 @@ func TestACP232StaleDuplicateAuditable(t *testing.T) {
 	if active != 1 || stale != 3 {
 		t.Fatalf("active=%d stale=%d want 1/3 events=%+v", active, stale, events)
 	}
-	ck := loadACP232(t, store, h.RunID)
-	if ck.LastSeq == nil || *ck.LastSeq != 2 {
-		t.Fatalf("LastSeq=%v want 2 (stale 99/100 must not advance)", ck.LastSeq)
+	// Finding 9: the run completed, so the ACP blob (raw arguments included)
+	// is deleted; the 4 observations (1 active + 3 stale) remain auditable
+	// in the persisted tool.* run events asserted above.
+	if _, ok, _ := store.LoadCheckpoint(ctx, domain.ACPCheckpointKey(h.RunID)); ok {
+		t.Fatal("acp checkpoint blob retained after completed run")
 	}
-	if len(ck.Observations) != 4 {
-		t.Fatalf("observations=%d want 4 auditable incl stale", len(ck.Observations))
+	sawSeq2 := false
+	var auditable int
+	for _, ev := range events {
+		if ev.Type != domain.EventToolExecuted {
+			continue
+		}
+		auditable++
+		var p domain.ToolPayload
+		_ = json.Unmarshal(ev.Payload, &p)
+		if p.Seq != nil && *p.Seq == 2 && !p.Stale {
+			sawSeq2 = true
+		}
+	}
+	if auditable != 4 {
+		t.Fatalf("auditable observation events=%d want 4 incl stale", auditable)
+	}
+	if !sawSeq2 {
+		t.Fatalf("no active seq=2 observation event (stale 99/100 must not advance): %+v", events)
 	}
 	// Separate ACP checkpoint: native checkpoint must not carry a native turn.
 	if _, ok, _ := store.LoadCheckpoint(ctx, "approval."+h.RunID); ok {

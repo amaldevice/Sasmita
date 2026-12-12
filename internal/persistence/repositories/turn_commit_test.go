@@ -74,6 +74,51 @@ func TestCommitTurnTxIsAtomic228(t *testing.T) {
 	}
 }
 
+// Finding 2 (b) at the store seam: replaying the identical committed turn
+// (same deterministic message IDs) is a no-op — one pair, usage counted once.
+func TestCommitTurnTxReplayIsIdempotent(t *testing.T) {
+	store := newStore(t, filepath.Join(t.TempDir(), "sasmita.db"))
+	seedCommitConversation(t, store)
+	ctx := context.Background()
+	usage := &domain.Usage{ProviderID: "p", ModelID: "m", InputTokens: 3, OutputTokens: 10}
+	a, u := turnPair("a1", "u1")
+	if err := store.CommitTurnTx(ctx, a, u, usage, "r1"); err != nil {
+		t.Fatal(err)
+	}
+	a, u = turnPair("a1", "u1")
+	if err := store.CommitTurnTx(ctx, a, u, usage, "r1"); err != nil {
+		t.Fatalf("replayed CommitTurnTx: %v, want conflict-ignore no-op", err)
+	}
+	msgs, _ := store.ListMessages(ctx, "c1", 0)
+	if len(msgs) != 2 {
+		t.Fatalf("messages = %d, want exactly one canonical pair", len(msgs))
+	}
+	rows, _ := store.ListUsage(ctx, "r1")
+	if len(rows) != 1 {
+		t.Fatalf("usage rows = %d, want usage counted exactly once", len(rows))
+	}
+}
+
+// Finding 9: conversation deletion also removes the ACP blob keyed by its
+// root run (matching native checkpoint deletion).
+func TestDeleteConversationRemovesACPCheckpoint226(t *testing.T) {
+	store := newStore(t, filepath.Join(t.TempDir(), "sasmita.db"))
+	seedCommitConversation(t, store)
+	ctx := context.Background()
+	if err := store.SaveCheckpoint(ctx, "acp.r1", []byte(`{"version":1,"runId":"r1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := store.LoadCheckpoint(ctx, "acp.r1"); !ok {
+		t.Fatal("acp checkpoint missing after save")
+	}
+	if _, err := store.DeleteConversation(ctx, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := store.LoadCheckpoint(ctx, "acp.r1"); ok {
+		t.Fatal("acp checkpoint retained after conversation deletion")
+	}
+}
+
 func TestDeleteCheckpoint228(t *testing.T) {
 	store := newStore(t, filepath.Join(t.TempDir(), "sasmita.db"))
 	ctx := context.Background()

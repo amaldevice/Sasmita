@@ -17,7 +17,7 @@ import webSearchReplay from '../fixtures/websearch-events.json';
 import webSearchApprovalReplay from '../fixtures/websearch-approval-events.json';
 import { shellService } from '../mygo';
 import { isPlaceholderTitle } from './i18n.svelte';
-import { isActiveStatus, latestSeq } from './activity';
+import { isActiveStatus, isUncontinuableACP, latestSeq } from './activity';
 import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
 import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
 import { sortReportsNewest } from './reportScope';
@@ -1198,7 +1198,7 @@ export class FakeIPC implements IPC {
     const original = this.state.runs.find((run) => run.runId === stored.runId);
     const snapshot = this.state.snapshots[stored.runId];
     const interrupted = original?.status === 'interrupted' || snapshot?.status === 'interrupted';
-    const uncontinuableACP = original?.providerKind === 'acp' && original?.continuable === false;
+    const uncontinuableACP = isUncontinuableACP(original);
     if (onEvent && interrupted && !uncontinuableACP) {
       const resumedId = this.newRunId();
       this.state.runs.push({
@@ -1364,8 +1364,9 @@ export class FakeIPC implements IPC {
     if (!original || original.status !== 'interrupted') {
       throw new Error(`run ${runId} cannot be continued`);
     }
-    // #232: an ACP run without proven continuation is never resumed.
-    if (original.providerKind === 'acp' && original.continuable === false) {
+    // #232: an ACP run without proven continuation (continuable affirmatively
+    // true) is never resumed — fail closed for legacy records too.
+    if (isUncontinuableACP(original)) {
       throw new Error(`run ${runId} cannot be continued`);
     }
     const resumedId = this.newRunId();
