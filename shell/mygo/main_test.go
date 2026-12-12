@@ -74,7 +74,7 @@ func TestShellBindsApprovalCommands(t *testing.T) {
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("ListPendingApprovals = %+v (err %v)", pending, err)
 	}
-	if err := shell.ResolveApproval(context.Background(), "missing", domain.ApprovalAllowOnce, ""); !errors.Is(err, domain.ErrApprovalNotFound) {
+	if _, err := shell.ResolveApproval(context.Background(), "missing", domain.ApprovalAllowOnce, "", nil); !errors.Is(err, domain.ErrApprovalNotFound) {
 		t.Fatalf("ResolveApproval(missing) = %v, want ErrApprovalNotFound", err)
 	}
 }

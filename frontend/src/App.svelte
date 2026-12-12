@@ -951,23 +951,41 @@
 
   async function resolveApproval(approval: Approval, decision: ApprovalDecision) {
     if (!ipc) return;
+    const client = ipc;
     const owner = run;
     owner.clearApproval();
+    // A card hydrated from persistence belongs to an interrupted run (#230):
+    // the shell auto-resumes it on a new attempt's stream. Open that stream
+    // first (begin clears the stale runId/seq guards, like continueRun) so
+    // new-attempt events are not dropped as belonging to the old attempt.
+    const before = await safe(() => client.getRunSnapshot(approval.runId), null);
+    const conversationId = before?.conversationId || selectedId;
+    const resuming = before?.status === 'interrupted';
+    if (resuming) {
+      owner.begin();
+      dispatchLifecycle({ type: 'submit', conversationId, optimisticMessageId: '' });
+    }
     try {
-      await ipc.resolveApproval(approval.approvalId, decision, approval.arguments ?? '');
+      const handle = await client.resolveApproval(approval.approvalId, decision, approval.arguments ?? '', listenerFor(conversationId));
+      if (handle?.runId) {
+        // The new attempt's stream replaced the old one; follow it.
+        if (!owner.runId) owner.setRunId(handle.runId);
+        await refreshRuns(conversationId);
+        return;
+      }
       await settleResolvedApproval(approval);
     } catch (cause) {
       // The decision did not reach the shell: put the card back so the user
       // can retry instead of staring at a run that waits forever.
+      if (resuming && before) owner.restore(before, null);
       owner.approvalResolveFailed(approval);
       handleSendError(cause);
     }
   }
 
-  // A card hydrated from persistence can belong to a run with no live stream
-  // (interrupted at restart). Once its decision is recorded there is nothing
-  // left to wake, so reconcile from the snapshot: the UI settles to the run's
-  // real status and offers Continue instead of spinning forever.
+  // Fallback when no new attempt was started: a live waiter keeps streaming
+  // on its existing listener (snapshot still active, nothing to do), and a
+  // run that did not resume reconciles from its snapshot and settles.
   async function settleResolvedApproval(approval: Approval) {
     const client = ipc;
     if (!client) return;

@@ -103,6 +103,15 @@ func NewApprovalCoordinator(store ApprovalStore, engine *policy.Engine) *Approva
 // validation. A chain change makes old web search grants stale.
 func (c *ApprovalCoordinator) SetWebSearchChainHash(fn func() string) { c.webSearchChainHash = fn }
 
+// HasWaiter reports whether a live goroutine is currently blocked on this
+// approval in this process. After a restart there is none: the decision is
+// recorded, but nothing wakes until the run is resumed (#230).
+func (c *ApprovalCoordinator) HasWaiter(approvalID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.waiters[approvalID] != nil
+}
+
 // ClearConversationAllowance is the explicit invalidation for a deleted or
 // restarted conversation. A process-local allowance must never outlive it.
 func (c *ApprovalCoordinator) ClearConversationAllowance(conversationID string) {
