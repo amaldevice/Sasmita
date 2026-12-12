@@ -20,8 +20,8 @@ const (
 	EventUIState = "ui.state"
 )
 
-// AgentSignalKind identifies a normalized agent-runtime signal. No provider or
-// ADK type is visible at this boundary.
+// AgentSignalKind identifies a normalized agent-runtime signal. No provider
+// SDK type is visible at this boundary.
 type AgentSignalKind string
 
 const (

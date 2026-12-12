@@ -208,8 +208,8 @@ func (s *Store) ListGrants(ctx context.Context, projectID string) ([]domain.Poli
 	return out, rows.Err()
 }
 
-// SaveCheckpoint/LoadCheckpoint implement the app-owned shape of Eino's
-// Get/Set([]byte) store. Agent state and ADK state live under distinct keys.
+// SaveCheckpoint/LoadCheckpoint implement the app-owned Get/Set([]byte)
+// checkpoint store. Agent pause state lives under its own key prefix.
 func (s *Store) SaveCheckpoint(ctx context.Context, id string, data []byte) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO checkpoints(id, state_blob, updated_at) VALUES(?,?,?)

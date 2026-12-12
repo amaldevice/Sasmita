@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -12,8 +13,8 @@ import (
 	"github.com/amaldevice/sasmita/internal/tools"
 )
 
-// scriptedProvider crosses only the app-owned model port: no ADK type appears
-// in this test's request or event vocabulary.
+// scriptedProvider crosses only the app-owned model port: no provider SDK
+// type appears in this test's request or event vocabulary.
 type scriptedProvider struct{}
 
 func (scriptedProvider) Name() string { return "fake" }
@@ -110,6 +111,74 @@ func TestEngineRunsToolLoopThroughDomainSignals(t *testing.T) {
 	}
 	if len(seen[domain.AgentToolPair].AssistantBlocks) != 1 || len(seen[domain.AgentToolPair].ResultBlocks) != 1 {
 		t.Fatalf("tool pair = %+v", seen[domain.AgentToolPair])
+	}
+}
+
+// blockingProvider streams one delta then waits for cancellation, the way a
+// real provider read does.
+type blockingProvider struct{ started chan struct{} }
+
+func (p *blockingProvider) Name() string { return "blocking" }
+func (p *blockingProvider) Stream(ctx context.Context, _ model.StreamRequest, emit func(model.StreamEvent)) error {
+	emit(model.StreamEvent{Kind: model.EventTextDelta, Text: "partial "})
+	close(p.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// Cancellation reaches a streaming run through the run context alone and
+// surfaces as context.Canceled, with deltas already emitted and no tool run.
+func TestEngineCancelDuringStream(t *testing.T) {
+	registry := tools.New(tools.Config{ArtifactsDir: t.TempDir()})
+	provider := &blockingProvider{started: make(chan struct{})}
+	engine := agent.New(agent.Config{Provider: provider, Tools: registry, NewID: func() string { return "id" }})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var sawText bool
+	done := make(chan error, 1)
+	go func() {
+		_, err := engine.Run(ctx, agent.Request{
+			ConversationID: "conv-1", RunID: "run-1", ModelRef: "fake-model",
+			History: []domain.Message{{ID: "u1", Role: domain.RoleUser, Content: domain.TextContent("compute")}},
+		}, func(sig domain.AgentSignal) {
+			if sig.Kind == domain.AgentTextDelta {
+				sawText = true
+			}
+		})
+		done <- err
+	}()
+	<-provider.started
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled run error = %v, want context.Canceled", err)
+	}
+	if !sawText {
+		t.Fatal("text delta streamed before cancel was not emitted")
+	}
+}
+
+var errProviderBoom = errors.New("provider boom")
+
+type failingProvider struct{}
+
+func (failingProvider) Name() string { return "failing" }
+func (failingProvider) Stream(_ context.Context, _ model.StreamRequest, _ func(model.StreamEvent)) error {
+	return errProviderBoom
+}
+
+// A provider error fails the run with that error and no result text.
+func TestEnginePropagatesProviderError(t *testing.T) {
+	registry := tools.New(tools.Config{ArtifactsDir: t.TempDir()})
+	engine := agent.New(agent.Config{Provider: failingProvider{}, Tools: registry, NewID: func() string { return "id" }})
+	result, err := engine.Run(context.Background(), agent.Request{
+		ConversationID: "conv-1", RunID: "run-1", ModelRef: "fake-model",
+		History: []domain.Message{{ID: "u1", Role: domain.RoleUser, Content: domain.TextContent("compute")}},
+	}, func(domain.AgentSignal) {})
+	if !errors.Is(err, errProviderBoom) {
+		t.Fatalf("run error = %v, want %v", err, errProviderBoom)
+	}
+	if result.Text != "" {
+		t.Fatalf("failed run result text = %q, want empty", result.Text)
 	}
 }
 

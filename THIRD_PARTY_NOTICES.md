@@ -7,7 +7,6 @@ npm packages installed by `npm ci`.
 
 | Dependency | Version | License |
 |---|---|---|
-| `github.com/cloudwego/eino` | v0.9.23 | Apache-2.0 |
 | `modernc.org/sqlite` | v1.63.0 | BSD-3-Clause (SQLite core is public domain) |
 | `github.com/ledongthuc/pdf` | v0.0.0-20261125152515-e8918f005efa | BSD-3-Clause (Go Authors, pure Go; text layer only) |
 | `github.com/xuri/excelize/v2` | v2.11.1 | BSD-3-Clause (pure Go; XLSX sheets for `query_table`) |
