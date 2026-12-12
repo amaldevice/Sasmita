@@ -117,9 +117,12 @@ func TestResumeFromApprovalCheckpointKeepsRevisionCap(t *testing.T) {
 	}
 
 	// New process: a fresh engine and loop share only the stored checkpoint.
+	// The in-flight turn replays without re-streaming (#229): its pending
+	// call executes once as attempt three, hits the cap, and the model then
+	// answers with plain text.
 	second := New(Config{
-		Provider: &rejectedRevisionProvider{turns: 2}, Tools: registry, States: states,
-		NewID: func() string { return "id" }, MaxTurns: 3,
+		Provider: &rejectedRevisionProvider{turns: 0}, Tools: registry, States: states,
+		NewID: func() string { return "id" },
 	})
 	var signals []domain.AgentSignal
 	if _, err := second.Run(ctx, Request{
@@ -129,14 +132,14 @@ func TestResumeFromApprovalCheckpointKeepsRevisionCap(t *testing.T) {
 	}
 
 	var rejections []*domain.ArtifactRejectionSignal
-	blocked := 0
+	cappedAttempts := 0
 	for _, sig := range signals {
 		switch sig.Kind {
 		case domain.AgentArtifactRejected:
 			rejections = append(rejections, sig.ArtifactRejection)
 		case domain.AgentToolFailed:
-			if strings.Contains(sig.Tool.Error, "artifact revision limit reached") {
-				blocked++
+			if strings.Contains(sig.Tool.Error, "(attempt 3 of 3)") {
+				cappedAttempts++
 			}
 		}
 	}
@@ -147,8 +150,8 @@ func TestResumeFromApprovalCheckpointKeepsRevisionCap(t *testing.T) {
 		got.Ref != "artifact://art1" || !strings.Contains(got.Reason, artifacts.ErrEmptySource.Error()) {
 		t.Fatalf("rejection after resume = %+v, want attempt %d with the preserved reason", got, artifacts.MaxReviseAttempts)
 	}
-	if blocked != 1 {
-		t.Fatalf("blocked revision attempts after the cap = %d, want 1", blocked)
+	if cappedAttempts != 1 {
+		t.Fatalf("executions reaching the cap after resume = %d, want exactly 1 (the replayed pending call)", cappedAttempts)
 	}
 }
 
