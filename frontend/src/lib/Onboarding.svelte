@@ -10,11 +10,7 @@
     type ProviderKind,
   } from './connections';
   import { i18n } from './i18n.svelte';
-  import {
-    createOnboardingIPC,
-    onboardingCopy,
-    type LocalEndpoint,
-  } from './onboarding';
+  import { createOnboardingIPC, onboardingCopy, type LocalEndpoint } from './onboarding';
 
   let { onDone }: { onDone: () => void } = $props();
 
@@ -45,11 +41,17 @@
   let busy = $state(false);
 
   onMount(() => {
-    void onboarding.detectLocalEndpoints().then((found) => { endpoints = found; });
+    void onboarding.detectLocalEndpoints().then((found) => {
+      endpoints = found;
+    });
     void connections
       .listACPAgentCatalog()
-      .then((catalog) => { allAgents = catalog; })
-      .catch(() => { allAgents = []; });
+      .then((catalog) => {
+        allAgents = catalog;
+      })
+      .catch(() => {
+        allAgents = [];
+      });
   });
 
   // Guided terminal step: Sasmita opens Terminal on the agent's own fixed
@@ -148,7 +150,13 @@
   }
 </script>
 
-<div class="backdrop" data-testid="onboarding" role="dialog" aria-modal="true" aria-label={copy.dialogLabel}>
+<div
+  class="backdrop"
+  data-testid="onboarding"
+  role="dialog"
+  aria-modal="true"
+  aria-label={copy.dialogLabel}
+>
   <section class="card">
     {#if step === 'welcome'}
       <span class="mark"><Mark size={40} /></span>
@@ -160,13 +168,27 @@
         <div class="endpoints">
           {#each agents as agent (agent.name)}
             <div class="endpoint-row">
-              <button type="button" class="endpoint" data-testid="detected-acp-agent" disabled={agentBusy} onclick={() => void connectAgent(agent)}>
+              <button
+                type="button"
+                class="endpoint"
+                data-testid="detected-acp-agent"
+                disabled={agentBusy}
+                onclick={() => void connectAgent(agent)}
+              >
                 <span class="endpoint-name">{agent.displayName}</span>
-                <span class="num endpoint-url">{agent.path ?? agent.binary} · {agent.transport}</span>
+                <span class="num endpoint-url"
+                  >{agent.path ?? agent.binary} · {agent.transport}</span
+                >
                 <span class="endpoint-note">{copy.agentsNote}</span>
               </button>
               {#if agent.signInCommand}
-                <button type="button" class="quiet endpoint-action" data-testid="onboarding-acp-signin" data-agent={agent.name} onclick={() => void launchAgentStep(agent, 'signin')}>{copy.signInAgent}</button>
+                <button
+                  type="button"
+                  class="quiet endpoint-action"
+                  data-testid="onboarding-acp-signin"
+                  data-agent={agent.name}
+                  onclick={() => void launchAgentStep(agent, 'signin')}>{copy.signInAgent}</button
+                >
               {/if}
             </div>
           {/each}
@@ -177,7 +199,9 @@
           </p>
           {#if agentResult.ok}
             <div class="actions">
-              <button type="button" class="primary" data-testid="agent-continue" onclick={onDone}>{copy.continueLabel}</button>
+              <button type="button" class="primary" data-testid="agent-continue" onclick={onDone}
+                >{copy.continueLabel}</button
+              >
             </div>
           {/if}
         {/if}
@@ -193,9 +217,22 @@
                 <span class="num endpoint-url">{agent.binary} · {agent.transport}</span>
               </div>
               {#if agent.installCommand}
-                <button type="button" class="quiet endpoint-action" data-testid="onboarding-acp-install" data-agent={agent.name} onclick={() => void launchAgentStep(agent, 'install')}>{copy.installAgent}</button>
+                <button
+                  type="button"
+                  class="quiet endpoint-action"
+                  data-testid="onboarding-acp-install"
+                  data-agent={agent.name}
+                  onclick={() => void launchAgentStep(agent, 'install')}>{copy.installAgent}</button
+                >
               {:else if agent.docsURL}
-                <button type="button" class="quiet endpoint-action" data-testid="onboarding-acp-install" data-agent={agent.name} onclick={() => void connections.openExternalURL(agent.docsURL!)}>{copy.installAgent}</button>
+                <button
+                  type="button"
+                  class="quiet endpoint-action"
+                  data-testid="onboarding-acp-install"
+                  data-agent={agent.name}
+                  onclick={() => void connections.openExternalURL(agent.docsURL!)}
+                  >{copy.installAgent}</button
+                >
               {/if}
             </div>
           {/each}
@@ -204,7 +241,12 @@
       {#if terminalLaunched}
         <p class="note" data-testid="onboarding-terminal-hint">
           {copy.terminalHint}
-          <button type="button" class="quiet" data-testid="onboarding-acp-recheck" onclick={() => void recheckAgents()}>{copy.recheckAgents}</button>
+          <button
+            type="button"
+            class="quiet"
+            data-testid="onboarding-acp-recheck"
+            onclick={() => void recheckAgents()}>{copy.recheckAgents}</button
+          >
         </p>
       {/if}
 
@@ -212,7 +254,12 @@
         <h2>{copy.detected}</h2>
         <div class="endpoints">
           {#each endpoints as endpoint (endpoint.kind)}
-            <button type="button" class="endpoint" data-testid="detected-endpoint" onclick={() => useLocal(endpoint)}>
+            <button
+              type="button"
+              class="endpoint"
+              data-testid="detected-endpoint"
+              onclick={() => useLocal(endpoint)}
+            >
               <span class="endpoint-name">{endpoint.name}</span>
               <span class="num endpoint-url">{endpoint.baseUrl}</span>
               <span class="endpoint-note">{copy.notTested}</span>
@@ -224,9 +271,19 @@
       {/if}
 
       <div class="actions">
-        <button type="button" class="primary" data-testid="use-api" onclick={() => (step = 'api')}>{copy.useApi}</button>
-        <button type="button" class="quiet" data-testid="onboarding-skip" onclick={onDone}>{copy.skipLabel}</button>
-        <button type="button" class="quiet" data-testid="onboarding-language" aria-label={`${i18n.t('language')}: ${i18n.locale === 'id' ? i18n.t('indonesian') : i18n.t('english')}`} onclick={() => i18n.toggle()}>
+        <button type="button" class="primary" data-testid="use-api" onclick={() => (step = 'api')}
+          >{copy.useApi}</button
+        >
+        <button type="button" class="quiet" data-testid="onboarding-skip" onclick={onDone}
+          >{copy.skipLabel}</button
+        >
+        <button
+          type="button"
+          class="quiet"
+          data-testid="onboarding-language"
+          aria-label={`${i18n.t('language')}: ${i18n.locale === 'id' ? i18n.t('indonesian') : i18n.t('english')}`}
+          onclick={() => i18n.toggle()}
+        >
           {i18n.locale === 'id' ? 'ID' : 'EN'}
         </button>
       </div>
@@ -234,7 +291,12 @@
       <h1 data-testid="api-title">{copy.apiTitle}</h1>
       <p class="lead">{copy.apiBody}</p>
 
-      <form onsubmit={(event) => { event.preventDefault(); void saveAndTest(); }}>
+      <form
+        onsubmit={(event) => {
+          event.preventDefault();
+          void saveAndTest();
+        }}
+      >
         <label for="onboarding-kind">{copy.kindLabel}</label>
         <select id="onboarding-kind" data-testid="onboarding-kind" bind:value={kind}>
           <option value="openai-compatible">OpenAI-compatible</option>
@@ -248,14 +310,29 @@
         <input id="onboarding-base-url" data-testid="onboarding-base-url" bind:value={baseUrl} />
 
         <label for="onboarding-api-key">{copy.keyLabel}</label>
-        <input id="onboarding-api-key" data-testid="onboarding-api-key" type="password" bind:value={apiKey} autocomplete="off" />
+        <input
+          id="onboarding-api-key"
+          data-testid="onboarding-api-key"
+          type="password"
+          bind:value={apiKey}
+          autocomplete="off"
+        />
         <p class="note">{copy.localKeyHint}</p>
 
         <div class="actions">
           <button type="submit" class="primary" data-testid="onboarding-save-test" disabled={busy}>
             {busy ? copy.working : copy.saveAndTest}
           </button>
-          <button type="button" class="quiet" data-testid="onboarding-back" onclick={() => { step = 'welcome'; result = null; error = ''; }}>
+          <button
+            type="button"
+            class="quiet"
+            data-testid="onboarding-back"
+            onclick={() => {
+              step = 'welcome';
+              result = null;
+              error = '';
+            }}
+          >
             {copy.back}
           </button>
         </div>
@@ -263,10 +340,14 @@
 
       {#if error}<p class="error" data-testid="onboarding-error">{error}</p>{/if}
       {#if result}
-        <p class:ok={result.ok} class:bad={!result.ok} data-testid="onboarding-result">{result.message}</p>
+        <p class:ok={result.ok} class:bad={!result.ok} data-testid="onboarding-result">
+          {result.message}
+        </p>
         {#if result.ok}
           <div class="actions">
-            <button type="button" class="primary" data-testid="onboarding-continue" onclick={onDone}>{copy.continueLabel}</button>
+            <button type="button" class="primary" data-testid="onboarding-continue" onclick={onDone}
+              >{copy.continueLabel}</button
+            >
           </div>
         {/if}
       {/if}
@@ -295,12 +376,35 @@
     box-shadow: var(--shadow);
     animation: rise 280ms var(--ease-out) both;
   }
-  .mark { display: block; margin-bottom: 18px; }
-  h1 { margin: 0; font: 400 34px/1.15 var(--serif); letter-spacing: -0.01em; }
-  h2 { margin: 24px 0 8px; color: var(--mute); font-size: 13px; font-weight: 500; }
-  .lead { margin: 12px 0 0; max-width: 62ch; color: var(--mute); }
-  .note { margin: 10px 0 0; color: var(--mute); font-size: 13px; }
-  .endpoints { display: grid; gap: 8px; }
+  .mark {
+    display: block;
+    margin-bottom: 18px;
+  }
+  h1 {
+    margin: 0;
+    font: 400 34px/1.15 var(--serif);
+    letter-spacing: -0.01em;
+  }
+  h2 {
+    margin: 24px 0 8px;
+    color: var(--mute);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .lead {
+    margin: 12px 0 0;
+    max-width: 62ch;
+    color: var(--mute);
+  }
+  .note {
+    margin: 10px 0 0;
+    color: var(--mute);
+    font-size: 13px;
+  }
+  .endpoints {
+    display: grid;
+    gap: 8px;
+  }
   .endpoint {
     display: grid;
     gap: 2px;
@@ -311,31 +415,93 @@
     text-align: left;
   }
   @media (hover: hover) and (pointer: fine) {
-  .endpoint:hover:not(:disabled) { border-color: var(--line-strong); background: var(--raise); }
+    .endpoint:hover:not(:disabled) {
+      border-color: var(--line-strong);
+      background: var(--raise);
+    }
   }
-  .endpoint-row { display: flex; gap: 8px; align-items: stretch; }
-  .endpoint-row .endpoint { flex: 1; }
-  .endpoint-static { cursor: default; }
+  .endpoint-row {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+  }
+  .endpoint-row .endpoint {
+    flex: 1;
+  }
+  .endpoint-static {
+    cursor: default;
+  }
   @media (hover: hover) and (pointer: fine) {
-  .endpoint-static:hover { border-color: var(--line); background: var(--surface); }
+    .endpoint-static:hover {
+      border-color: var(--line);
+      background: var(--surface);
+    }
   }
-  .endpoint-action { flex: none; height: auto; padding: 0 14px; }
-  .endpoint-name { font-weight: 600; }
-  .endpoint-url { color: var(--mute); font-size: 12px; }
-  .endpoint-note { color: var(--mute); font-size: 12px; }
-  .actions { display: flex; align-items: center; gap: 8px; margin-top: 24px; }
-  button.primary { height: 38px; padding: 0 16px; border-radius: var(--r-control); background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
+  .endpoint-action {
+    flex: none;
+    height: auto;
+    padding: 0 14px;
+  }
+  .endpoint-name {
+    font-weight: 600;
+  }
+  .endpoint-url {
+    color: var(--mute);
+    font-size: 12px;
+  }
+  .endpoint-note {
+    color: var(--mute);
+    font-size: 12px;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 24px;
+  }
+  button.primary {
+    height: 38px;
+    padding: 0 16px;
+    border-radius: var(--r-control);
+    background: var(--ink-btn);
+    color: var(--ink-btn-text);
+    font-weight: 500;
+  }
   @media (hover: hover) and (pointer: fine) {
-  button.primary:hover:not(:disabled) { background: var(--ink-btn); opacity: 0.9; }
+    button.primary:hover:not(:disabled) {
+      background: var(--ink-btn);
+      opacity: 0.9;
+    }
   }
-  button.primary:disabled { opacity: 0.5; cursor: default; }
-  button.quiet { height: 38px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); color: var(--mute); font-size: 14px; }
+  button.primary:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  button.quiet {
+    height: 38px;
+    padding: 0 14px;
+    border-color: var(--line-strong);
+    border-radius: var(--r-control);
+    color: var(--mute);
+    font-size: 14px;
+  }
   @media (hover: hover) and (pointer: fine) {
-  button.quiet:hover:not(:disabled) { color: var(--text); }
+    button.quiet:hover:not(:disabled) {
+      color: var(--text);
+    }
   }
-  form { display: grid; gap: 4px; margin-top: 20px; }
-  label { margin-top: 10px; color: var(--mute); font-size: 12px; }
-  input, select {
+  form {
+    display: grid;
+    gap: 4px;
+    margin-top: 20px;
+  }
+  label {
+    margin-top: 10px;
+    color: var(--mute);
+    font-size: 12px;
+  }
+  input,
+  select {
     width: 100%;
     height: 38px;
     padding: 0 12px;
@@ -345,6 +511,11 @@
     color: var(--text);
     font: inherit;
   }
-  .error, .bad { color: var(--danger); }
-  .ok { color: var(--ok); }
+  .error,
+  .bad {
+    color: var(--danger);
+  }
+  .ok {
+    color: var(--ok);
+  }
 </style>

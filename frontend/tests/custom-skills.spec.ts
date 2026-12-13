@@ -42,7 +42,9 @@ test('popover groups, keyboard pick, chips travel and reset (ID)', async ({ page
   await page.getByTestId('composer-input').fill('tolong review ini');
   await expect(page.getByTestId('skill-chip')).toHaveCount(2);
   await page.getByTestId('send-button').click();
-  await expect(page.getByTestId('user-message').last().locator('p')).toHaveText('tolong review ini');
+  await expect(page.getByTestId('user-message').last().locator('p')).toHaveText(
+    'tolong review ini',
+  );
   await expect(page.getByTestId('skill-chips')).toHaveCount(0);
   const travelled = await page.evaluate(() => localStorage.getItem('sasmita.fake.lastSkills'));
   expect(travelled).toBe(JSON.stringify(['code-review', 'tdd']));
@@ -88,7 +90,9 @@ test('drawer manages packs: toggle, warning, trust, import, delete (ID)', async 
   await expect(page.getByTestId('skill-row')).toHaveCount(4);
 
   // Manual-only packs carry their badge.
-  await expect(page.getByTestId('skill-row').filter({ hasText: 'statechart' })).toContainText('manual-only');
+  await expect(page.getByTestId('skill-row').filter({ hasText: 'statechart' })).toContainText(
+    'manual-only',
+  );
 
   // Import tab: invalid frontmatter blocks the save with plain words.
   await page.getByTestId('skills-tab-import').click();
@@ -99,9 +103,9 @@ test('drawer manages packs: toggle, warning, trust, import, delete (ID)', async 
   await expect(page.getByTestId('skill-import-save')).toBeDisabled();
 
   // A valid pack saves and appears in the installed tab.
-  await page.getByTestId('skill-import-text').fill(
-    '---\nname: api-audit\ndescription: Periksa kontrak API.\n---\n\nCek breaking change.',
-  );
+  await page
+    .getByTestId('skill-import-text')
+    .fill('---\nname: api-audit\ndescription: Periksa kontrak API.\n---\n\nCek breaking change.');
   await expect(page.getByTestId('skill-import-error')).toHaveCount(0);
   await page.getByTestId('skill-import-save').click();
   await expect(page.getByTestId('skill-import-saved')).toBeVisible();
@@ -109,7 +113,11 @@ test('drawer manages packs: toggle, warning, trust, import, delete (ID)', async 
   await expect(page.getByTestId('skill-row').filter({ hasText: 'api-audit' })).toHaveCount(1);
 
   // User packs delete from the drawer.
-  await page.getByTestId('skill-row').filter({ hasText: 'api-audit' }).getByTestId('skill-delete').click();
+  await page
+    .getByTestId('skill-row')
+    .filter({ hasText: 'api-audit' })
+    .getByTestId('skill-delete')
+    .click();
   await expect(page.getByTestId('skill-row').filter({ hasText: 'api-audit' })).toHaveCount(0);
 
   await page.getByTestId('skills-drawer-close').click();

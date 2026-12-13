@@ -18,7 +18,12 @@ import webSearchApprovalReplay from '../fixtures/websearch-approval-events.json'
 import { shellService } from '../mygo';
 import { isPlaceholderTitle } from './i18n.svelte';
 import { isActiveStatus, isUncontinuableACP, latestSeq } from './activity';
-import { capabilityOf, CONNECTIONS_STORAGE_KEY, type ModelInfo, type Modality } from './connections';
+import {
+  capabilityOf,
+  CONNECTIONS_STORAGE_KEY,
+  type ModelInfo,
+  type Modality,
+} from './connections';
 import { continueSectionCommand, rewriteSelectionCommand } from './reportIpc';
 import { sortReportsNewest } from './reportScope';
 import type { BugReport } from './bugreport';
@@ -65,7 +70,10 @@ export interface IPC {
     cursor: string,
     limit: number,
   ): Promise<{ items: Conversation[]; nextCursor: string }>;
-  listRecentConversations(cursor: string, limit: number): Promise<{ items: Conversation[]; nextCursor: string }>;
+  listRecentConversations(
+    cursor: string,
+    limit: number,
+  ): Promise<{ items: Conversation[]; nextCursor: string }>;
   getConversation(conversationId: string): Promise<ConversationDetail>;
   renameConversation(conversationId: string, title: string): Promise<Conversation>;
   moveConversation(conversationId: string, projectId: string): Promise<Conversation>;
@@ -78,7 +86,12 @@ export interface IPC {
   /** One project including its instructions for the editor. */
   getProject(projectId: string): Promise<Project>;
   /** Rename a project and replace its instructions and root URI. */
-  updateProject(projectId: string, name: string, rootUri: string, instructions: string): Promise<Project>;
+  updateProject(
+    projectId: string,
+    name: string,
+    rootUri: string,
+    instructions: string,
+  ): Promise<Project>;
   /** Remove a project; its chats move to Tanpa proyek. */
   deleteProject(projectId: string): Promise<void>;
   /** Visible skill catalog for the "/" picker and chips (#180). */
@@ -129,7 +142,12 @@ export interface IPC {
    * the returned handle names that attempt. A live waiter instead keeps its
    * existing stream and this resolves to null.
    */
-  resolveApproval(approvalId: string, decision: ApprovalDecision, args: string, onEvent?: (event: RunEvent) => void): Promise<RunHandle | null>;
+  resolveApproval(
+    approvalId: string,
+    decision: ApprovalDecision,
+    args: string,
+    onEvent?: (event: RunEvent) => void,
+  ): Promise<RunHandle | null>;
   /** Bounded, read-only fetch of a large dataset referenced by a UI block. */
   getUIData(ref: string, limit: number): Promise<UIData>;
   /** Persist a committed, debounced view-local state patch as an append-only event. */
@@ -167,10 +185,12 @@ export interface IPC {
 // The generated client is refreshed by `mygo generate`; these local bindings
 // use the same typed bridge for commands added after generation.
 const pickAttachmentsBinding = bind<[string], Attachment[]>(
-  'shellService.PickAttachments', (conversationID: string) => [conversationID],
+  'shellService.PickAttachments',
+  (conversationID: string) => [conversationID],
 );
 const attachMediaBinding = bind<[PasteMediaRequest], Attachment[]>(
-  'shellService.AttachMedia', (req: PasteMediaRequest) => [req],
+  'shellService.AttachMedia',
+  (req: PasteMediaRequest) => [req],
 );
 
 /** Bound clipboard/drop payload; mirrors media.MaxImageBytes on the Go side. */
@@ -187,79 +207,95 @@ function encodeBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 const listPendingApprovalsBinding = bind<[string], Approval[]>(
-  'shellService.ListPendingApprovals', (conversationID: string) => [conversationID],
+  'shellService.ListPendingApprovals',
+  (conversationID: string) => [conversationID],
 );
 const resolveApprovalBinding = bind<[string, string, string, Channel<RunEvent>], string>(
-  'shellService.ResolveApproval', (approvalID: string, decision: string, args: string, events: Channel<RunEvent>) => [approvalID, decision, args, events],
+  'shellService.ResolveApproval',
+  (approvalID: string, decision: string, args: string, events: Channel<RunEvent>) => [
+    approvalID,
+    decision,
+    args,
+    events,
+  ],
 );
 const compactConversationBinding = bind<[string], CompactionRecord>(
-  'shellService.CompactConversation', (conversationID: string) => [conversationID],
+  'shellService.CompactConversation',
+  (conversationID: string) => [conversationID],
 );
 const exportConversationBinding = bind<[string], ConversationExport>(
-  'shellService.ExportConversation', (conversationID: string) => [conversationID],
+  'shellService.ExportConversation',
+  (conversationID: string) => [conversationID],
 );
 const deleteConversationBinding = bind<[string], void>(
-  'shellService.DeleteConversation', (conversationID: string) => [conversationID],
+  'shellService.DeleteConversation',
+  (conversationID: string) => [conversationID],
 );
 // Generated mygo.ts is refreshed by `mygo generate`; these long-form bindings
 // are declared locally for the same typed bridge (ticket #86).
 const startGenerationBinding = bind<[StartGenerationRequest], string>(
-  'shellService.StartGeneration', (req: StartGenerationRequest) => [req],
+  'shellService.StartGeneration',
+  (req: StartGenerationRequest) => [req],
 );
 const approveOutlineBinding = bind<[string, Channel<RunEvent>], string>(
-  'shellService.ApproveOutline', (taskID: string, events: Channel<RunEvent>) => [taskID, events],
+  'shellService.ApproveOutline',
+  (taskID: string, events: Channel<RunEvent>) => [taskID, events],
 );
 const pauseGenerationBinding = bind<[string], void>(
-  'shellService.PauseGeneration', (taskID: string) => [taskID],
+  'shellService.PauseGeneration',
+  (taskID: string) => [taskID],
 );
 const resumeGenerationBinding = bind<[string, Channel<RunEvent>], string>(
-  'shellService.ResumeGeneration', (taskID: string, events: Channel<RunEvent>) => [taskID, events],
+  'shellService.ResumeGeneration',
+  (taskID: string, events: Channel<RunEvent>) => [taskID, events],
 );
 const cancelGenerationBinding = bind<[string], void>(
-  'shellService.CancelGeneration', (taskID: string) => [taskID],
+  'shellService.CancelGeneration',
+  (taskID: string) => [taskID],
 );
 const getGenerationTaskBinding = bind<[string], GenerationTask>(
-  'shellService.GetGenerationTask', (taskID: string) => [taskID],
+  'shellService.GetGenerationTask',
+  (taskID: string) => [taskID],
 );
 const deleteGenerationTaskBinding = bind<[string], void>(
-  'shellService.DeleteGenerationTask', (taskID: string) => [taskID],
+  'shellService.DeleteGenerationTask',
+  (taskID: string) => [taskID],
 );
 const extendBudgetBinding = bind<[string, number], GenerationTask>(
-  'shellService.ExtendBudget', (taskID: string, additionalTokens: number) => [taskID, additionalTokens],
+  'shellService.ExtendBudget',
+  (taskID: string, additionalTokens: number) => [taskID, additionalTokens],
 );
 const listGenerationTasksBinding = bind<[string], GenerationTask[]>(
-  'shellService.ListGenerationTasks', (conversationID: string) => [conversationID],
+  'shellService.ListGenerationTasks',
+  (conversationID: string) => [conversationID],
 );
 const listAllGenerationTasksBinding = bind<[], GenerationTask[]>(
-  'shellService.ListAllGenerationTasks', () => [],
+  'shellService.ListAllGenerationTasks',
+  () => [],
 );
 // Data commands are declared locally: generated mygo.ts is refreshed by
 // `mygo generate`, but the shell owns the native file dialogs.
-const getDataUsageBinding = bind<[], DataUsage>(
-  'shellService.GetDataUsage', () => [],
-);
-const backupDataBinding = bind<[], BackupResult>(
-  'shellService.BackupData', () => [],
-);
-const restoreDataBinding = bind<[], RestoreResult>(
-  'shellService.RestoreData', () => [],
-);
+const getDataUsageBinding = bind<[], DataUsage>('shellService.GetDataUsage', () => []);
+const backupDataBinding = bind<[], BackupResult>('shellService.BackupData', () => []);
+const restoreDataBinding = bind<[], RestoreResult>('shellService.RestoreData', () => []);
 // Bug-report commands (#176): the payload is aggregates only, and the URL is
 // allow-listed to this repo's issue tracker on the Go side.
-const getBugReportBinding = bind<[], BugReport>(
-  'shellService.GetBugReport', () => [],
-);
+const getBugReportBinding = bind<[], BugReport>('shellService.GetBugReport', () => []);
 const openExternalURLBinding = bind<[string], void>(
-  'shellService.OpenExternalURL', (url: string) => [url],
+  'shellService.OpenExternalURL',
+  (url: string) => [url],
 );
 const approveSectionBinding = bind<[string, string], void>(
-  'shellService.ApproveSection', (taskID: string, sectionID: string) => [taskID, sectionID],
+  'shellService.ApproveSection',
+  (taskID: string, sectionID: string) => [taskID, sectionID],
 );
 const regenerateSectionBinding = bind<[string, string], void>(
-  'shellService.RegenerateSection', (taskID: string, sectionID: string) => [taskID, sectionID],
+  'shellService.RegenerateSection',
+  (taskID: string, sectionID: string) => [taskID, sectionID],
 );
 const exportReportBinding = bind<[string], ReportExport>(
-  'shellService.ExportReport', (taskID: string) => [taskID],
+  'shellService.ExportReport',
+  (taskID: string) => [taskID],
 );
 
 /** Uses the TypeScript client generated from the Go bindings by `mygo generate`. */
@@ -276,7 +312,10 @@ export class MyGoIPC implements IPC {
     return shellService.listConversations(projectId, cursor, limit);
   }
 
-  listRecentConversations(cursor: string, limit: number): Promise<{ items: Conversation[]; nextCursor: string }> {
+  listRecentConversations(
+    cursor: string,
+    limit: number,
+  ): Promise<{ items: Conversation[]; nextCursor: string }> {
     return shellService.listRecentConversations(cursor, limit);
   }
 
@@ -288,7 +327,9 @@ export class MyGoIPC implements IPC {
         ...m,
         role: m.role as Role,
         media: m.media?.map((item) => ({ ...item, kind: item.kind as Attachment['kind'] })),
-        blocks: (m.blocks ?? []).map(parseUIBlock).filter((block): block is UIBlock => block !== null),
+        blocks: (m.blocks ?? [])
+          .map(parseUIBlock)
+          .filter((block): block is UIBlock => block !== null),
       })),
     };
   }
@@ -341,7 +382,12 @@ export class MyGoIPC implements IPC {
     return shellService.getProject(projectId);
   }
 
-  async updateProject(projectId: string, name: string, rootUri: string, instructions: string): Promise<Project> {
+  async updateProject(
+    projectId: string,
+    name: string,
+    rootUri: string,
+    instructions: string,
+  ): Promise<Project> {
     return shellService.updateProject(projectId, name, rootUri, instructions);
   }
 
@@ -388,7 +434,10 @@ export class MyGoIPC implements IPC {
 
   async getSkillSettings(): Promise<SkillSettings> {
     const settings = await shellService.getSkillSettings();
-    return { includeGlobalAgents: settings.includeGlobalAgents, trustedRoots: settings.trustedRoots ?? [] };
+    return {
+      includeGlobalAgents: settings.includeGlobalAgents,
+      trustedRoots: settings.trustedRoots ?? [],
+    };
   }
 
   async setSkillsIncludeGlobalAgents(include: boolean): Promise<void> {
@@ -407,7 +456,11 @@ export class MyGoIPC implements IPC {
     return pickAttachmentsBinding(conversationId);
   }
 
-  async attachMedia(conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]> {
+  async attachMedia(
+    conversationId: string,
+    name: string,
+    bytes: Uint8Array,
+  ): Promise<Attachment[]> {
     if (bytes.byteLength > MAX_PASTE_BYTES) throw new Error('image_too_large');
     return attachMediaBinding({ conversationId, name, data: encodeBase64(bytes) });
   }
@@ -420,7 +473,12 @@ export class MyGoIPC implements IPC {
     return listPendingApprovalsBinding(conversationId);
   }
 
-  async resolveApproval(approvalId: string, decision: ApprovalDecision, args: string, onEvent?: (event: RunEvent) => void): Promise<RunHandle | null> {
+  async resolveApproval(
+    approvalId: string,
+    decision: ApprovalDecision,
+    args: string,
+    onEvent?: (event: RunEvent) => void,
+  ): Promise<RunHandle | null> {
     if (!args) throw new Error('approval arguments are missing');
     const events = new Channel<RunEvent>((event) => onEvent?.(event));
     const runId = await resolveApprovalBinding(approvalId, decision, args, events);
@@ -437,7 +495,11 @@ export class MyGoIPC implements IPC {
 
   async getUIData(ref: string, limit: number): Promise<UIData> {
     const data = await shellService.getUIData(ref, limit);
-    return { ref: data.ref, rows: (data.rows ?? []) as UIData['rows'], truncated: !!data.truncated };
+    return {
+      ref: data.ref,
+      rows: (data.rows ?? []) as UIData['rows'],
+      truncated: !!data.truncated,
+    };
   }
 
   async saveUIState(runId: string, blockId: string, patch: Record<string, unknown>): Promise<void> {
@@ -520,7 +582,12 @@ export class MyGoIPC implements IPC {
     await regenerateSectionBinding(taskId, sectionId);
   }
 
-  async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
+  async rewriteSelection(
+    taskId: string,
+    sectionId: string,
+    old: string,
+    next: string,
+  ): Promise<void> {
     await rewriteSelectionCommand(taskId, sectionId, old, next);
   }
 
@@ -573,19 +640,36 @@ const FAKE_SCHEMA_VERSION = 20;
 
 // A 1x1 PNG stands in for the app-owned media:// route in fake mode. The DOM
 // only ever holds this tiny placeholder, never a full-size image as base64.
-const FAKE_PREVIEW = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const FAKE_PREVIEW =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 const fakeImage: Attachment = {
-  id: 'media-image-1', kind: 'image', mime: 'image/png', name: 'whiteboard.png',
-  size: 1024, width: 640, height: 480, previewUrl: FAKE_PREVIEW,
+  id: 'media-image-1',
+  kind: 'image',
+  mime: 'image/png',
+  name: 'whiteboard.png',
+  size: 1024,
+  width: 640,
+  height: 480,
+  previewUrl: FAKE_PREVIEW,
 };
 const fakeAudio: Attachment = {
-  id: 'media-audio-1', kind: 'audio', mime: 'audio/mpeg', name: 'voice-note.mp3', size: 2048,
-  durationSeconds: 3, previewUrl: 'media://media-audio-1',
+  id: 'media-audio-1',
+  kind: 'audio',
+  mime: 'audio/mpeg',
+  name: 'voice-note.mp3',
+  size: 2048,
+  durationSeconds: 3,
+  previewUrl: 'media://media-audio-1',
 };
 const fakeVideo: Attachment = {
-  id: 'media-video-1', kind: 'video', mime: 'video/mp4', name: 'screen-recording.mp4',
-  size: 4096, durationSeconds: 12.345, previewUrl: 'media://media-video-1',
+  id: 'media-video-1',
+  kind: 'video',
+  mime: 'video/mp4',
+  name: 'screen-recording.mp4',
+  size: 4096,
+  durationSeconds: 12.345,
+  previewUrl: 'media://media-video-1',
 };
 
 function seedState(): StoredState {
@@ -604,8 +688,26 @@ function seedState(): StoredState {
     snapshots: {},
     runs: [],
     projects: [
-      { id: 'p1', name: 'Work', rootUri: 'file:///work', instructions: 'Fokus Q3.', conversationCount: 1, documentCount: 0, createdAt: now, updatedAt: now },
-      { id: 'p2', name: 'Personal', rootUri: '', instructions: '', conversationCount: 0, documentCount: 0, createdAt: now, updatedAt: now },
+      {
+        id: 'p1',
+        name: 'Work',
+        rootUri: 'file:///work',
+        instructions: 'Fokus Q3.',
+        conversationCount: 1,
+        documentCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'p2',
+        name: 'Personal',
+        rootUri: '',
+        instructions: '',
+        conversationCount: 0,
+        documentCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
     ],
     documents: {},
     approvals: {},
@@ -627,25 +729,34 @@ function seedState(): StoredState {
     },
     skills: [
       {
-        name: 'code-review', description: 'Audit perubahan kode terhadap standar repo dan potensi bug.',
-        source: 'user-sasmita', body: '# Code Review\n\nPeriksa diff dan blast radius.',
+        name: 'code-review',
+        description: 'Audit perubahan kode terhadap standar repo dan potensi bug.',
+        source: 'user-sasmita',
+        body: '# Code Review\n\nPeriksa diff dan blast radius.',
         dir: '~/.sasmita/skills/code-review',
         allowedTools: ['read_project_file', 'search'],
-        disableModelInvocation: false, internal: false,
+        disableModelInvocation: false,
+        internal: false,
       },
       {
-        name: 'tdd', description: 'Panduan test-driven development sebelum mengubah kode produksi.',
-        source: 'user-sasmita', body: '# TDD\n\nTulis test yang gagal lebih dulu.',
+        name: 'tdd',
+        description: 'Panduan test-driven development sebelum mengubah kode produksi.',
+        source: 'user-sasmita',
+        body: '# TDD\n\nTulis test yang gagal lebih dulu.',
         dir: '~/.sasmita/skills/tdd',
         allowedTools: ['read_project_file', 'shell'],
-        disableModelInvocation: false, internal: false,
+        disableModelInvocation: false,
+        internal: false,
       },
       {
-        name: 'statechart', description: 'Verifikasi state machine (hanya dipanggil manual lewat /statechart).',
-        source: 'user-sasmita', body: '# Statechart\n\nModelkan transisi state.',
+        name: 'statechart',
+        description: 'Verifikasi state machine (hanya dipanggil manual lewat /statechart).',
+        source: 'user-sasmita',
+        body: '# Statechart\n\nModelkan transisi state.',
         dir: '~/.sasmita/skills/statechart',
         allowedTools: ['read_project_file'],
-        disableModelInvocation: true, internal: false,
+        disableModelInvocation: true,
+        internal: false,
       },
     ],
     skillSettings: { includeGlobalAgents: false, trustedRoots: [] },
@@ -687,9 +798,15 @@ function fakeSendGate(req: StartRunRequest, media: Attachment[]): void {
  * never becomes dozens of sections.
  */
 function outlineFromPrompt(prompt: string): { id: string; title: string; requirements: string }[] {
-  let parts = prompt.split('\n').map((part) => part.trim()).filter((part) => part !== '');
+  let parts = prompt
+    .split('\n')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
   if (parts.length <= 1) {
-    parts = prompt.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter((part) => part !== '');
+    parts = prompt
+      .split(/(?<=[.!?])\s+/)
+      .map((part) => part.trim())
+      .filter((part) => part !== '');
   }
   return parts.slice(0, 8).map((title, i) => ({
     id: `o${i + 1}`,
@@ -764,7 +881,11 @@ export class FakeIPC implements IPC {
     return `run-${Date.now()}-${this.nextRun++}`;
   }
 
-  async createConversation(projectId: string, title: string, modeId: string): Promise<Conversation> {
+  async createConversation(
+    projectId: string,
+    title: string,
+    modeId: string,
+  ): Promise<Conversation> {
     const now = new Date().toISOString();
     const conversation: Conversation = {
       id: `conv-${Date.now()}`,
@@ -797,16 +918,21 @@ export class FakeIPC implements IPC {
   }
 
   async listRecentConversations(): Promise<{ items: Conversation[]; nextCursor: string }> {
-    const items = [...this.state.conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const items = [...this.state.conversations].sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt),
+    );
     return { items, nextCursor: '' };
   }
 
   async renameConversation(conversationId: string, title: string): Promise<Conversation> {
     const now = new Date().toISOString();
     const update = (c: Conversation): Conversation => ({ ...c, title, updatedAt: now });
-    this.state.conversations = this.state.conversations.map((c) => c.id === conversationId ? update(c) : c);
+    this.state.conversations = this.state.conversations.map((c) =>
+      c.id === conversationId ? update(c) : c,
+    );
     const detail = this.state.details[conversationId];
-    if (detail) this.state.details[conversationId] = { ...detail, conversation: update(detail.conversation) };
+    if (detail)
+      this.state.details[conversationId] = { ...detail, conversation: update(detail.conversation) };
     this.save();
     return this.state.conversations.find((c) => c.id === conversationId)!;
   }
@@ -814,9 +940,12 @@ export class FakeIPC implements IPC {
   async moveConversation(conversationId: string, projectId: string): Promise<Conversation> {
     const now = new Date().toISOString();
     const update = (c: Conversation): Conversation => ({ ...c, projectId, updatedAt: now });
-    this.state.conversations = this.state.conversations.map((c) => c.id === conversationId ? update(c) : c);
+    this.state.conversations = this.state.conversations.map((c) =>
+      c.id === conversationId ? update(c) : c,
+    );
     const detail = this.state.details[conversationId];
-    if (detail) this.state.details[conversationId] = { ...detail, conversation: update(detail.conversation) };
+    if (detail)
+      this.state.details[conversationId] = { ...detail, conversation: update(detail.conversation) };
     this.save();
     return this.state.conversations.find((c) => c.id === conversationId)!;
   }
@@ -834,15 +963,21 @@ export class FakeIPC implements IPC {
     }
     this.state.runs = this.state.runs.filter((run) => run.conversationId !== conversationId);
     this.state.approvals = Object.fromEntries(
-      Object.entries(this.state.approvals).filter(([, approval]) => approval.conversationId !== conversationId),
+      Object.entries(this.state.approvals).filter(
+        ([, approval]) => approval.conversationId !== conversationId,
+      ),
     );
     const removedExports = new Set(
       this.state.generations
         .filter((task) => task.conversationId === conversationId)
         .map((task) => `export-${task.id}`),
     );
-    this.state.reportExports = this.state.reportExports.filter((item) => !removedExports.has(item.artifactId));
-    this.state.generations = this.state.generations.filter((task) => task.conversationId !== conversationId);
+    this.state.reportExports = this.state.reportExports.filter(
+      (item) => !removedExports.has(item.artifactId),
+    );
+    this.state.generations = this.state.generations.filter(
+      (task) => task.conversationId !== conversationId,
+    );
     this.save();
   }
 
@@ -855,7 +990,12 @@ export class FakeIPC implements IPC {
       for (const text of [c.title, ...messages.map((m) => m.text)]) {
         const lower = text.toLowerCase();
         if (terms.every((term) => lower.includes(term))) {
-          results.push({ conversationId: c.id, title: c.title, projectId: c.projectId, snippet: text });
+          results.push({
+            conversationId: c.id,
+            title: c.title,
+            projectId: c.projectId,
+            snippet: text,
+          });
         }
       }
     }
@@ -866,7 +1006,9 @@ export class FakeIPC implements IPC {
     // Counts derive from the stored rows at read time, like the real store:
     // a move or delete is visible immediately without a separate recount.
     for (const project of this.state.projects) {
-      project.conversationCount = this.state.conversations.filter((c) => c.projectId === project.id).length;
+      project.conversationCount = this.state.conversations.filter(
+        (c) => c.projectId === project.id,
+      ).length;
       project.documentCount = (this.state.documents[project.id] ?? []).length;
     }
     return structuredClone(this.state.projects);
@@ -879,7 +1021,9 @@ export class FakeIPC implements IPC {
   }
 
   private refreshProjectCounts(project: Project): void {
-    project.conversationCount = this.state.conversations.filter((c) => c.projectId === project.id).length;
+    project.conversationCount = this.state.conversations.filter(
+      (c) => c.projectId === project.id,
+    ).length;
     project.documentCount = (this.state.documents[project.id] ?? []).length;
     project.updatedAt = new Date().toISOString();
   }
@@ -890,9 +1034,13 @@ export class FakeIPC implements IPC {
     const now = new Date().toISOString();
     const project: Project = {
       id: `p${Date.now()}-${this.nextMedia++}`,
-      name: trimmed, rootUri: '', instructions: '',
-      conversationCount: 0, documentCount: 0,
-      createdAt: now, updatedAt: now,
+      name: trimmed,
+      rootUri: '',
+      instructions: '',
+      conversationCount: 0,
+      documentCount: 0,
+      createdAt: now,
+      updatedAt: now,
     };
     this.state.projects.push(project);
     this.save();
@@ -903,7 +1051,12 @@ export class FakeIPC implements IPC {
     return structuredClone(this.fakeProject(projectId));
   }
 
-  async updateProject(projectId: string, name: string, rootUri: string, instructions: string): Promise<Project> {
+  async updateProject(
+    projectId: string,
+    name: string,
+    rootUri: string,
+    instructions: string,
+  ): Promise<Project> {
     if (!name.trim()) throw new Error('project name is required');
     const project = this.fakeProject(projectId);
     project.name = name.trim();
@@ -938,14 +1091,20 @@ export class FakeIPC implements IPC {
     }
     const existing = this.state.documents[projectId] ?? [];
     if (existing.length >= 50) throw new Error('a project holds at most 50 documents');
-    if (existing.some((d) => d.relPath === base)) throw new Error('already imported; reindex instead');
+    if (existing.some((d) => d.relPath === base))
+      throw new Error('already imported; reindex instead');
     const now = new Date().toISOString();
     const doc: ProjectDocument = {
       id: `doc-${Date.now()}-${this.nextMedia++}`,
-      projectId, relPath: base, format: (base.split('.').pop() ?? '').toLowerCase(),
-      title: base.replace(/\.[^.]+$/, ''), sizeBytes: base.length * 16,
+      projectId,
+      relPath: base,
+      format: (base.split('.').pop() ?? '').toLowerCase(),
+      title: base.replace(/\.[^.]+$/, ''),
+      sizeBytes: base.length * 16,
       status: /scan/i.test(base) ? 'no_text_layer' : 'indexed',
-      partCount: 2, indexedAt: now, updatedAt: now,
+      partCount: 2,
+      indexedAt: now,
+      updatedAt: now,
     };
     this.state.documents[projectId] = [...existing, doc];
     this.refreshProjectCounts(this.fakeProject(projectId));
@@ -991,7 +1150,9 @@ export class FakeIPC implements IPC {
   async listSkills(): Promise<SkillList> {
     const skills = [...this.state.skills].sort((a, b) => a.name.localeCompare(b.name));
     return structuredClone({
-      skills: skills.map(({ body: _body, dir: _dir, tags: _g, version: _v, author: _a, ...summary }) => summary),
+      skills: skills.map(
+        ({ body: _body, dir: _dir, tags: _g, version: _v, author: _a, ...summary }) => summary,
+      ),
       needsTrust: [...this.state.skillNeedsTrust],
       warnings: [],
     });
@@ -1010,7 +1171,8 @@ export class FakeIPC implements IPC {
     }
     const parsed = parseSkillMd(content);
     if (!parsed.ok) throw new Error(`invalid SKILL.md: ${parsed.error}`);
-    if (parsed.skill.name !== trimmed) throw new Error('frontmatter name must match the skill name');
+    if (parsed.skill.name !== trimmed)
+      throw new Error('frontmatter name must match the skill name');
     const detail: SkillDetail = {
       name: trimmed,
       description: parsed.skill.description,
@@ -1051,16 +1213,22 @@ export class FakeIPC implements IPC {
     if (!cleaned) throw new Error('skill root is required');
     this.state.skillNeedsTrust = this.state.skillNeedsTrust.filter((r) => r !== cleaned);
     if (!this.state.skillSettings.trustedRoots?.includes(cleaned)) {
-      this.state.skillSettings.trustedRoots = [...(this.state.skillSettings.trustedRoots ?? []), cleaned];
+      this.state.skillSettings.trustedRoots = [
+        ...(this.state.skillSettings.trustedRoots ?? []),
+        cleaned,
+      ];
     }
     // A trusted external folder contributes its pack, mirroring the Go scan.
     if (cleaned === '/external/acme' && !this.state.skills.some((s) => s.name === 'acme-review')) {
       this.state.skills.push({
-        name: 'acme-review', description: 'Audit eksternal dari folder tepercaya.',
-        source: 'project-sasmita', body: '# Acme Review\n\nPeriksa dari folder tepercaya.',
+        name: 'acme-review',
+        description: 'Audit eksternal dari folder tepercaya.',
+        source: 'project-sasmita',
+        body: '# Acme Review\n\nPeriksa dari folder tepercaya.',
         dir: '/external/acme/.sasmita/skills/acme-review',
         allowedTools: ['read_project_file'],
-        disableModelInvocation: false, internal: false,
+        disableModelInvocation: false,
+        internal: false,
       });
     }
     this.save();
@@ -1068,7 +1236,9 @@ export class FakeIPC implements IPC {
 
   async untrustSkillRoot(root: string): Promise<void> {
     const cleaned = root.trim();
-    this.state.skillSettings.trustedRoots = (this.state.skillSettings.trustedRoots ?? []).filter((r) => r !== cleaned);
+    this.state.skillSettings.trustedRoots = (this.state.skillSettings.trustedRoots ?? []).filter(
+      (r) => r !== cleaned,
+    );
     if (cleaned === '/external/acme') {
       this.state.skills = this.state.skills.filter((s) => s.name !== 'acme-review');
       if (!this.state.skillNeedsTrust.includes(cleaned)) this.state.skillNeedsTrust.push(cleaned);
@@ -1099,20 +1269,34 @@ export class FakeIPC implements IPC {
       this.save();
       return [fakeVideo];
     }
-    return [{
-      id: 'note.txt', kind: 'document', mime: 'text/plain', name: 'note.txt',
-      size: 16, path: 'note.txt',
-    }];
+    return [
+      {
+        id: 'note.txt',
+        kind: 'document',
+        mime: 'text/plain',
+        name: 'note.txt',
+        size: 16,
+        path: 'note.txt',
+      },
+    ];
   }
 
-  async attachMedia(_conversationId: string, name: string, bytes: Uint8Array): Promise<Attachment[]> {
+  async attachMedia(
+    _conversationId: string,
+    name: string,
+    bytes: Uint8Array,
+  ): Promise<Attachment[]> {
     if (bytes.byteLength > MAX_PASTE_BYTES) throw new Error('image_too_large');
     // Fake mode keeps only the opaque ID, the name and the tiny preview; the
     // pasted bytes are never written to localStorage or into the DOM.
     const id = `media-paste-${Date.now()}-${this.nextMedia++}`;
     const attachment: Attachment = {
-      id, kind: 'image', mime: 'image/png', name: name || 'clipboard.png',
-      size: bytes.byteLength, previewUrl: FAKE_PREVIEW,
+      id,
+      kind: 'image',
+      mime: 'image/png',
+      name: name || 'clipboard.png',
+      size: bytes.byteLength,
+      previewUrl: FAKE_PREVIEW,
     };
     this.state.mediaById[id] = attachment;
     this.save();
@@ -1123,17 +1307,24 @@ export class FakeIPC implements IPC {
     const detail = this.state.details[conversationId];
     if (!detail) throw new Error(`conversation ${conversationId} not found`);
     const record: CompactionRecord = {
-      id: `compact-${Date.now()}`, conversationId, runId: '',
-      summary: 'ringkasan percakapan', estimatedTokens: detail.messages.length * 16,
+      id: `compact-${Date.now()}`,
+      conversationId,
+      runId: '',
+      summary: 'ringkasan percakapan',
+      estimatedTokens: detail.messages.length * 16,
     };
-    const latest = [...this.state.runs].reverse().find((run) => run.conversationId === conversationId);
+    const latest = [...this.state.runs]
+      .reverse()
+      .find((run) => run.conversationId === conversationId);
     if (latest) {
       record.runId = latest.runId;
       const snapshot = this.state.snapshots[latest.runId];
       if (snapshot) {
         snapshot.events.push({
-          runId: latest.runId, seq: latestSeq(snapshot.events) + 1,
-          type: 'context.compacted', timestamp: new Date().toISOString(),
+          runId: latest.runId,
+          seq: latestSeq(snapshot.events) + 1,
+          type: 'context.compacted',
+          timestamp: new Date().toISOString(),
           payload: { version: 1, compaction: record },
         });
       }
@@ -1147,7 +1338,8 @@ export class FakeIPC implements IPC {
     if (!conversation) throw new Error(`conversation ${conversationId} not found`);
     const detail = this.state.details[conversationId];
     const messages = detail?.messages ?? [];
-    const mediaCount = new Set(messages.flatMap((m) => (m.media ?? []).map((item) => item.id))).size;
+    const mediaCount = new Set(messages.flatMap((m) => (m.media ?? []).map((item) => item.id)))
+      .size;
     const taskIds = this.state.generations
       .filter((task) => task.conversationId === conversationId)
       .map((task) => task.id);
@@ -1249,7 +1441,12 @@ export class FakeIPC implements IPC {
     for (const run of this.state.runs) {
       // A run waiting on an approval is paused, not stale; a reload must keep
       // its badge instead of turning it into an interrupted run.
-      if (run.conversationId !== conversationId || !isActiveStatus(run.status) || run.status === 'awaiting_approval') continue;
+      if (
+        run.conversationId !== conversationId ||
+        !isActiveStatus(run.status) ||
+        run.status === 'awaiting_approval'
+      )
+        continue;
       run.status = 'interrupted';
       const snapshot = this.state.snapshots[run.runId];
       if (snapshot) {
@@ -1304,7 +1501,9 @@ export class FakeIPC implements IPC {
       // Storage failures must never break a run.
     }
     const mediaIds = [...(req.mediaIds ?? [])];
-    const media = mediaIds.map((id) => this.state.mediaById[id]).filter((a): a is Attachment => !!a);
+    const media = mediaIds
+      .map((id) => this.state.mediaById[id])
+      .filter((a): a is Attachment => !!a);
     fakeSendGate(req, media); // before any run or message is stored
     detail.messages = [
       ...detail.messages,
@@ -1384,9 +1583,13 @@ export class FakeIPC implements IPC {
 
   async startGeneration(req: StartGenerationRequest): Promise<GenerationTask> {
     const now = new Date().toISOString();
-    let outline = (req.outline ?? []).map((item, i) => ({
-      id: item.id || `o${i + 1}`, title: (item.title ?? '').trim(), requirements: item.requirements ?? '',
-    })).filter((item) => item.title !== '');
+    let outline = (req.outline ?? [])
+      .map((item, i) => ({
+        id: item.id || `o${i + 1}`,
+        title: (item.title ?? '').trim(),
+        requirements: item.requirements ?? '',
+      }))
+      .filter((item) => item.title !== '');
     if (outline.length === 0) {
       const prompt = (req.prompt ?? '').trim();
       // Mirrors the Go seam: an empty outline is planned from the prompt, and
@@ -1507,7 +1710,9 @@ export class FakeIPC implements IPC {
         // A run that already settled needs no stop; the task still deletes.
       }
     }
-    this.state.reportExports = this.state.reportExports.filter((item) => item.artifactId !== `export-${taskId}`);
+    this.state.reportExports = this.state.reportExports.filter(
+      (item) => item.artifactId !== `export-${taskId}`,
+    );
     this.state.generations = this.state.generations.filter((item) => item.id !== taskId);
     this.save();
   }
@@ -1517,8 +1722,10 @@ export class FakeIPC implements IPC {
     if (!task) throw new Error(`generation task ${taskId} not found`);
     // Same guards as the Go seam: only a paused or failed task can grow, and
     // the increment must be a positive number.
-    if (task.status !== 'paused' && task.status !== 'failed') throw new Error('illegal run transition');
-    if (!Number.isFinite(additionalTokens) || additionalTokens <= 0) throw new Error('invalid argument');
+    if (task.status !== 'paused' && task.status !== 'failed')
+      throw new Error('illegal run transition');
+    if (!Number.isFinite(additionalTokens) || additionalTokens <= 0)
+      throw new Error('invalid argument');
     task.budgetTokens = Math.min(task.budgetTokens + Math.floor(additionalTokens), 128_000);
     task.updatedAt = new Date().toISOString();
     this.save();
@@ -1620,7 +1827,13 @@ export class FakeIPC implements IPC {
   async approveSection(taskId: string, sectionId: string): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
     if (!section.versions || section.versions.length === 0) {
-      section.versions = [{ number: section.version || 1, content: section.content, createdAt: new Date().toISOString() }];
+      section.versions = [
+        {
+          number: section.version || 1,
+          content: section.content,
+          createdAt: new Date().toISOString(),
+        },
+      ];
     }
     section.versions[section.versions.length - 1].approved = true;
     section.state = 'approved';
@@ -1629,11 +1842,19 @@ export class FakeIPC implements IPC {
 
   async regenerateSection(taskId: string, sectionId: string): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
-    this.appendSectionVersion(section, `Bagian ${section.position}: ${section.title} (ditulis ulang).`);
+    this.appendSectionVersion(
+      section,
+      `Bagian ${section.position}: ${section.title} (ditulis ulang).`,
+    );
     this.save();
   }
 
-  async rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void> {
+  async rewriteSelection(
+    taskId: string,
+    sectionId: string,
+    old: string,
+    next: string,
+  ): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
     if (!old || section.content.split(old).length - 1 !== 1) {
       // Same stable text as the Go artifact edit gate, so seam-2 copy matches.
@@ -1656,7 +1877,8 @@ export class FakeIPC implements IPC {
     const task = this.state.generations.find((item) => item.id === taskId);
     if (!task) throw new Error(`generation task ${taskId} not found`);
     const artifactId = `export-${taskId}`;
-    const version = this.state.reportExports.filter((item) => item.artifactId === artifactId).length + 1;
+    const version =
+      this.state.reportExports.filter((item) => item.artifactId === artifactId).length + 1;
     const record: ReportExport = {
       artifactId,
       ref: `artifact://${artifactId}`,
@@ -1685,11 +1907,25 @@ export class FakeIPC implements IPC {
   }
 
   /** Drafts each remaining section, committing it before moving to the next. */
-  private async draftSections(task: GenerationTask, onEvent: (event: RunEvent) => void): Promise<RunHandle> {
+  private async draftSections(
+    task: GenerationTask,
+    onEvent: (event: RunEvent) => void,
+  ): Promise<RunHandle> {
     const runId = this.newRunId();
-    const snapshot: RunSnapshot = { runId, conversationId: task.conversationId, status: 'running', answer: '', events: [] };
+    const snapshot: RunSnapshot = {
+      runId,
+      conversationId: task.conversationId,
+      status: 'running',
+      answer: '',
+      events: [],
+    };
     this.state.snapshots[runId] = snapshot;
-    this.state.runs.push({ runId, conversationId: task.conversationId, status: 'running', answer: '' });
+    this.state.runs.push({
+      runId,
+      conversationId: task.conversationId,
+      status: 'running',
+      answer: '',
+    });
     task.currentRunId = runId;
     task.status = 'drafting';
     this.save();
@@ -1707,21 +1943,40 @@ export class FakeIPC implements IPC {
           }
           task.status = 'paused';
           this.save();
-          this.emitReportEvent(runId, snapshot, {
-            runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.budget',
-            timestamp: new Date().toISOString(),
-            payload: {
-              version: 1, taskId: task.id, budgetTokens: task.budgetTokens,
-              usedTokens: task.usedTokens, estimated: true, exhausted: true,
+          this.emitReportEvent(
+            runId,
+            snapshot,
+            {
+              runId,
+              seq: latestSeq(snapshot.events) + 1,
+              type: 'generation.budget',
+              timestamp: new Date().toISOString(),
+              payload: {
+                version: 1,
+                taskId: task.id,
+                budgetTokens: task.budgetTokens,
+                usedTokens: task.usedTokens,
+                estimated: true,
+                exhausted: true,
+              },
             },
-          }, onEvent);
+            onEvent,
+          );
           snapshot.status = 'completed';
           const budgetRecord = this.state.runs.find((item) => item.runId === runId);
           if (budgetRecord) budgetRecord.status = snapshot.status;
-          this.emitReportEvent(runId, snapshot, {
-            runId, seq: latestSeq(snapshot.events) + 1, type: 'run.completed',
-            timestamp: new Date().toISOString(), payload: { version: 1, status: 'completed' },
-          }, onEvent);
+          this.emitReportEvent(
+            runId,
+            snapshot,
+            {
+              runId,
+              seq: latestSeq(snapshot.events) + 1,
+              type: 'run.completed',
+              timestamp: new Date().toISOString(),
+              payload: { version: 1, status: 'completed' },
+            },
+            onEvent,
+          );
           this.controllers.delete(runId);
           this.listeners.delete(runId);
           this.save();
@@ -1730,14 +1985,26 @@ export class FakeIPC implements IPC {
         if (section.state === 'done' || section.state === 'approved') continue;
         section.state = 'drafting';
         this.save();
-        this.emitReportEvent(runId, snapshot, {
-          runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.section',
-          timestamp: new Date().toISOString(),
-          payload: {
-            version: 1, taskId: task.id, runId, sectionId: section.id,
-            position: section.position, title: section.title, state: 'drafting',
+        this.emitReportEvent(
+          runId,
+          snapshot,
+          {
+            runId,
+            seq: latestSeq(snapshot.events) + 1,
+            type: 'generation.section',
+            timestamp: new Date().toISOString(),
+            payload: {
+              version: 1,
+              taskId: task.id,
+              runId,
+              sectionId: section.id,
+              position: section.position,
+              title: section.title,
+              state: 'drafting',
+            },
           },
-        }, onEvent);
+          onEvent,
+        );
         await new Promise((resolve) => setTimeout(resolve, this.reportStepMs()));
         if (controller.cancelled) break;
         section.state = 'done';
@@ -1745,26 +2012,52 @@ export class FakeIPC implements IPC {
         section.artifactId = `report-${task.id}-s${section.position}`;
         task.usedTokens += 100;
         task.continuitySummary = 'compaction summary\nplan:\n- (none)';
-        task.references = [...(task.references ?? []), `${section.position}. ${section.title} (${section.artifactId})`];
+        task.references = [
+          ...(task.references ?? []),
+          `${section.position}. ${section.title} (${section.artifactId})`,
+        ];
         task.artifactIds = [...(task.artifactIds ?? []), section.artifactId];
         this.save();
-        this.emitReportEvent(runId, snapshot, {
-          runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.section',
-          timestamp: new Date().toISOString(),
-          payload: {
-            version: 1, taskId: task.id, runId, sectionId: section.id,
-            position: section.position, title: section.title, state: 'done',
-            content: section.content, artifactId: section.artifactId,
+        this.emitReportEvent(
+          runId,
+          snapshot,
+          {
+            runId,
+            seq: latestSeq(snapshot.events) + 1,
+            type: 'generation.section',
+            timestamp: new Date().toISOString(),
+            payload: {
+              version: 1,
+              taskId: task.id,
+              runId,
+              sectionId: section.id,
+              position: section.position,
+              title: section.title,
+              state: 'done',
+              content: section.content,
+              artifactId: section.artifactId,
+            },
           },
-        }, onEvent);
-        this.emitReportEvent(runId, snapshot, {
-          runId, seq: latestSeq(snapshot.events) + 1, type: 'generation.budget',
-          timestamp: new Date().toISOString(),
-          payload: {
-            version: 1, taskId: task.id, budgetTokens: task.budgetTokens,
-            usedTokens: task.usedTokens, estimated: true,
+          onEvent,
+        );
+        this.emitReportEvent(
+          runId,
+          snapshot,
+          {
+            runId,
+            seq: latestSeq(snapshot.events) + 1,
+            type: 'generation.budget',
+            timestamp: new Date().toISOString(),
+            payload: {
+              version: 1,
+              taskId: task.id,
+              budgetTokens: task.budgetTokens,
+              usedTokens: task.usedTokens,
+              estimated: true,
+            },
           },
-        }, onEvent);
+          onEvent,
+        );
         await new Promise((resolve) => setTimeout(resolve, this.reportStepMs()));
       }
       if (!controller.cancelled) {
@@ -1775,10 +2068,18 @@ export class FakeIPC implements IPC {
           snapshot.status = 'cancelled';
           const settled = this.state.runs.find((item) => item.runId === runId);
           if (settled) settled.status = snapshot.status;
-          this.emitReportEvent(runId, snapshot, {
-            runId, seq: latestSeq(snapshot.events) + 1, type: 'run.cancelled',
-            timestamp: new Date().toISOString(), payload: { version: 1, message: task.status },
-          }, onEvent);
+          this.emitReportEvent(
+            runId,
+            snapshot,
+            {
+              runId,
+              seq: latestSeq(snapshot.events) + 1,
+              type: 'run.cancelled',
+              timestamp: new Date().toISOString(),
+              payload: { version: 1, message: task.status },
+            },
+            onEvent,
+          );
           this.controllers.delete(runId);
           this.listeners.delete(runId);
           this.save();
@@ -1788,10 +2089,18 @@ export class FakeIPC implements IPC {
         snapshot.status = task.status;
         const record = this.state.runs.find((item) => item.runId === runId);
         if (record) record.status = snapshot.status;
-        this.emitReportEvent(runId, snapshot, {
-          runId, seq: latestSeq(snapshot.events) + 1, type: 'run.completed',
-          timestamp: new Date().toISOString(), payload: { version: 1, status: 'completed' },
-        }, onEvent);
+        this.emitReportEvent(
+          runId,
+          snapshot,
+          {
+            runId,
+            seq: latestSeq(snapshot.events) + 1,
+            type: 'run.completed',
+            timestamp: new Date().toISOString(),
+            payload: { version: 1, status: 'completed' },
+          },
+          onEvent,
+        );
         this.controllers.delete(runId);
         this.listeners.delete(runId);
         this.save();
@@ -1800,9 +2109,19 @@ export class FakeIPC implements IPC {
     return { runId };
   }
 
-  private replay(runId: string, conversationId: string, onEvent: (event: RunEvent) => void): Promise<void> {
+  private replay(
+    runId: string,
+    conversationId: string,
+    onEvent: (event: RunEvent) => void,
+  ): Promise<void> {
     const detail = this.state.details[conversationId];
-    const snapshot: RunSnapshot = { runId, conversationId, status: 'running', answer: '', events: [] };
+    const snapshot: RunSnapshot = {
+      runId,
+      conversationId,
+      status: 'running',
+      answer: '',
+      events: [],
+    };
     this.state.snapshots[runId] = snapshot;
     const controller = { cancelled: false };
     this.controllers.set(runId, controller);
@@ -1812,33 +2131,35 @@ export class FakeIPC implements IPC {
     const blocks: UIBlock[] = [];
 
     const params = new URLSearchParams(location.search);
-    const stream = (params.get('websearch') === 'approval'
-      ? webSearchApprovalReplay
-      : params.get('websearch') === '1'
-      ? webSearchReplay
-      : params.get('reasoning') === '1'
-      ? reasoningReplay
-      : params.get('markdown') === '1'
-      ? markdownReplay
-      : params.get('visualfail') === '1'
-      ? visualFailReplay
-      : params.get('revision') === '1'
-      ? artifactReviseReplay
-      : params.get('visual') === '1'
-        ? visualReplay
-        : params.get('approval') === '1'
-          ? approvalReplay
-          : params.get('acp') === 'approval'
-            ? acpApprovalReplay
-          : params.get('query') === '1'
-            ? queryReplay
-            : params.get('tools') === '1'
-              ? toolReplay
-              : params.get('ui') === 'fallback'
-                ? uiFallbackReplay
-                : params.get('ui') === '1'
-                  ? uiReplay
-                  : replay) as RunEvent[];
+    const stream = (
+      params.get('websearch') === 'approval'
+        ? webSearchApprovalReplay
+        : params.get('websearch') === '1'
+          ? webSearchReplay
+          : params.get('reasoning') === '1'
+            ? reasoningReplay
+            : params.get('markdown') === '1'
+              ? markdownReplay
+              : params.get('visualfail') === '1'
+                ? visualFailReplay
+                : params.get('revision') === '1'
+                  ? artifactReviseReplay
+                  : params.get('visual') === '1'
+                    ? visualReplay
+                    : params.get('approval') === '1'
+                      ? approvalReplay
+                      : params.get('acp') === 'approval'
+                        ? acpApprovalReplay
+                        : params.get('query') === '1'
+                          ? queryReplay
+                          : params.get('tools') === '1'
+                            ? toolReplay
+                            : params.get('ui') === 'fallback'
+                              ? uiFallbackReplay
+                              : params.get('ui') === '1'
+                                ? uiReplay
+                                : replay
+    ) as RunEvent[];
     return (async () => {
       for (const recorded of stream) {
         if (controller.cancelled) break;
@@ -1855,7 +2176,10 @@ export class FakeIPC implements IPC {
           );
           if (!alreadyDecided) {
             this.state.approvals[approvalId] = {
-              runId, conversationId, decision: null, card: event.payload as Approval,
+              runId,
+              conversationId,
+              decision: null,
+              card: event.payload as Approval,
             };
             const record = this.state.runs.find((run) => run.runId === runId);
             if (record) record.status = 'awaiting_approval';
@@ -1872,7 +2196,12 @@ export class FakeIPC implements IPC {
             event = {
               ...event,
               type: 'tool.denied',
-              payload: { ...(event.payload as object), executed: false, status: 'denied', error: 'not approved' },
+              payload: {
+                ...(event.payload as object),
+                executed: false,
+                status: 'denied',
+                error: 'not approved',
+              },
             };
           }
         }
@@ -1889,8 +2218,17 @@ export class FakeIPC implements IPC {
           if (block) blocks.push(block);
         }
         snapshot.events.push(event);
-        if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
-          snapshot.status = event.type === 'run.completed' ? 'completed' : event.type === 'run.failed' ? 'failed' : 'cancelled';
+        if (
+          event.type === 'run.completed' ||
+          event.type === 'run.failed' ||
+          event.type === 'run.cancelled'
+        ) {
+          snapshot.status =
+            event.type === 'run.completed'
+              ? 'completed'
+              : event.type === 'run.failed'
+                ? 'failed'
+                : 'cancelled';
           // Persist the assistant answer before delivering the terminal event,
           // so a refresh triggered by it sees the final message.
           detail.messages = [

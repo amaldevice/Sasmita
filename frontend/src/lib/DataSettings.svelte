@@ -6,7 +6,12 @@
 
   let { ipc, onClose }: { ipc: IPC; onClose: () => void } = $props();
 
-  let usage = $state<DataUsage>({ historyBytes: 0, artifactsBytes: 0, mediaBytes: 0, totalBytes: 0 });
+  let usage = $state<DataUsage>({
+    historyBytes: 0,
+    artifactsBytes: 0,
+    mediaBytes: 0,
+    totalBytes: 0,
+  });
   let status = $state('');
   let error = $state('');
   let busy = $state(false);
@@ -64,7 +69,9 @@
 <section class="data-panel" data-testid="data-panel" aria-label={i18n.t('dataSection')}>
   <div class="data-head">
     <h2>{i18n.t('dataSection')}</h2>
-    <button class="setting-button" data-testid="data-close" onclick={onClose}>{i18n.t('close')}</button>
+    <button class="setting-button" data-testid="data-close" onclick={onClose}
+      >{i18n.t('close')}</button
+    >
   </div>
   <dl class="usage" data-testid="data-usage">
     <div class="usage-row">
@@ -90,14 +97,14 @@
       class="setting-button"
       data-testid="data-backup"
       disabled={busy}
-      onclick={() => void backup()}
-    >{i18n.t('dataBackup')}</button>
+      onclick={() => void backup()}>{i18n.t('dataBackup')}</button
+    >
     <button
       class="setting-button"
       data-testid="data-restore"
       disabled={busy}
-      onclick={() => void restore()}
-    >{i18n.t('dataRestore')}</button>
+      onclick={() => void restore()}>{i18n.t('dataRestore')}</button
+    >
   </div>
   {#if status}<p class="status" data-testid="data-status">{status}</p>{/if}
   {#if error}<p class="error" data-testid="data-error">{error}</p>{/if}
@@ -111,15 +118,53 @@
     border-radius: var(--r-card, 12px);
     background: var(--surface);
   }
-  .data-head { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 0; font-family: var(--serif); font-size: 20px; }
-  .usage { margin: 12px 0 0; }
-  .usage-row { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--line); }
-  .usage-row dt, .usage-row dd { margin: 0; }
-  .usage-row.total { border-bottom: 0; font-weight: 600; }
-  .note { margin: 10px 0 14px; opacity: 0.7; font-size: 13px; }
-  .data-actions { display: flex; gap: 10px; }
-  .status { margin: 12px 0 0; color: var(--violet); }
-  .error { margin: 12px 0 0; color: var(--danger); }
-  button:disabled { opacity: 0.5; cursor: default; }
+  .data-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 20px;
+  }
+  .usage {
+    margin: 12px 0 0;
+  }
+  .usage-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .usage-row dt,
+  .usage-row dd {
+    margin: 0;
+  }
+  .usage-row.total {
+    border-bottom: 0;
+    font-weight: 600;
+  }
+  .note {
+    margin: 10px 0 14px;
+    opacity: 0.7;
+    font-size: 13px;
+  }
+  .data-actions {
+    display: flex;
+    gap: 10px;
+  }
+  .status {
+    margin: 12px 0 0;
+    color: var(--violet);
+  }
+  .error {
+    margin: 12px 0 0;
+    color: var(--danger);
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
 </style>

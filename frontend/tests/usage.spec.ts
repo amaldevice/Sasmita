@@ -7,7 +7,9 @@ async function answerQuestion(page: import('@playwright/test').Page): Promise<vo
   await page.goto('/?fake=1');
   await page.getByTestId('composer-input').fill(QUESTION);
   await page.getByTestId('send-button').click();
-  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, { timeout: 15_000 });
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, {
+    timeout: 15_000,
+  });
 }
 
 /**

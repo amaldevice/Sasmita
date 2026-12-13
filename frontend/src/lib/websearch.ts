@@ -35,7 +35,10 @@ export interface WebSearchIPC {
 }
 
 /** Shared parser for the websearch tool result (GLOSSARY: Search result). */
-export function sourcesFromOutput(output: unknown): { sources: import('./types').SearchSource[]; unavailable: boolean } {
+export function sourcesFromOutput(output: unknown): {
+  sources: import('./types').SearchSource[];
+  unavailable: boolean;
+} {
   if (typeof output !== 'string') return { sources: [], unavailable: false };
   try {
     const parsed = JSON.parse(output);
@@ -71,27 +74,118 @@ const bindings = {
 };
 
 class MyGoWebSearchIPC implements WebSearchIPC {
-  listProviders() { return bindings.listProviders(); }
-  updateProvider(id: string, req: UpdateWebSearchRequest) { return bindings.updateProvider(id, req); }
-  setEnabled(enabled: boolean) { return bindings.setEnabled(enabled); }
-  test(id: string) { return bindings.test(id); }
-  adoptEnv(id: string) { return bindings.adoptEnv(id); }
-  detectSearxng() { return bindings.detectSearxng(); }
+  listProviders() {
+    return bindings.listProviders();
+  }
+  updateProvider(id: string, req: UpdateWebSearchRequest) {
+    return bindings.updateProvider(id, req);
+  }
+  setEnabled(enabled: boolean) {
+    return bindings.setEnabled(enabled);
+  }
+  test(id: string) {
+    return bindings.test(id);
+  }
+  adoptEnv(id: string) {
+    return bindings.adoptEnv(id);
+  }
+  detectSearxng() {
+    return bindings.detectSearxng();
+  }
 }
 
 const fixture: WebSearchProvider[] = [
-  { id: 'tinysearch', position: 0, enabled: true, secretRef: 'sasmita-websearch-tinysearch', apiKeyEnv: 'TINYFISH_API_KEY', baseUrl: '', hasKey: true, detectedEnv: false, keyless: false, egress: 'remote' },
-  { id: 'tavily', position: 1, enabled: true, secretRef: 'sasmita-websearch-tavily', apiKeyEnv: 'TAVILY_API_KEY', baseUrl: '', hasKey: false, detectedEnv: true, keyless: false, egress: 'remote' },
-  { id: 'exa', position: 2, enabled: false, secretRef: 'sasmita-websearch-exa', apiKeyEnv: 'EXA_API_KEY', baseUrl: '', hasKey: false, detectedEnv: false, keyless: false, egress: 'remote' },
-  { id: 'parallel', position: 3, enabled: true, secretRef: 'sasmita-websearch-parallel', apiKeyEnv: 'PARALLEL_API_KEY', baseUrl: '', hasKey: true, detectedEnv: false, keyless: false, egress: 'remote' },
-  { id: 'firecrawl', position: 4, enabled: false, secretRef: 'sasmita-websearch-firecrawl', apiKeyEnv: 'FIRECRAWL_API_KEY', baseUrl: '', hasKey: false, detectedEnv: false, keyless: false, egress: 'remote' },
-  { id: 'searxng', position: 5, enabled: true, secretRef: '', apiKeyEnv: '', baseUrl: 'http://127.0.0.1:8888', hasKey: false, detectedEnv: false, keyless: true, egress: 'local' },
-  { id: 'exa-mcp', position: 6, enabled: false, secretRef: '', apiKeyEnv: '', baseUrl: '', hasKey: false, detectedEnv: false, keyless: true, egress: 'remote' },
+  {
+    id: 'tinysearch',
+    position: 0,
+    enabled: true,
+    secretRef: 'sasmita-websearch-tinysearch',
+    apiKeyEnv: 'TINYFISH_API_KEY',
+    baseUrl: '',
+    hasKey: true,
+    detectedEnv: false,
+    keyless: false,
+    egress: 'remote',
+  },
+  {
+    id: 'tavily',
+    position: 1,
+    enabled: true,
+    secretRef: 'sasmita-websearch-tavily',
+    apiKeyEnv: 'TAVILY_API_KEY',
+    baseUrl: '',
+    hasKey: false,
+    detectedEnv: true,
+    keyless: false,
+    egress: 'remote',
+  },
+  {
+    id: 'exa',
+    position: 2,
+    enabled: false,
+    secretRef: 'sasmita-websearch-exa',
+    apiKeyEnv: 'EXA_API_KEY',
+    baseUrl: '',
+    hasKey: false,
+    detectedEnv: false,
+    keyless: false,
+    egress: 'remote',
+  },
+  {
+    id: 'parallel',
+    position: 3,
+    enabled: true,
+    secretRef: 'sasmita-websearch-parallel',
+    apiKeyEnv: 'PARALLEL_API_KEY',
+    baseUrl: '',
+    hasKey: true,
+    detectedEnv: false,
+    keyless: false,
+    egress: 'remote',
+  },
+  {
+    id: 'firecrawl',
+    position: 4,
+    enabled: false,
+    secretRef: 'sasmita-websearch-firecrawl',
+    apiKeyEnv: 'FIRECRAWL_API_KEY',
+    baseUrl: '',
+    hasKey: false,
+    detectedEnv: false,
+    keyless: false,
+    egress: 'remote',
+  },
+  {
+    id: 'searxng',
+    position: 5,
+    enabled: true,
+    secretRef: '',
+    apiKeyEnv: '',
+    baseUrl: 'http://127.0.0.1:8888',
+    hasKey: false,
+    detectedEnv: false,
+    keyless: true,
+    egress: 'local',
+  },
+  {
+    id: 'exa-mcp',
+    position: 6,
+    enabled: false,
+    secretRef: '',
+    apiKeyEnv: '',
+    baseUrl: '',
+    hasKey: false,
+    detectedEnv: false,
+    keyless: true,
+    egress: 'remote',
+  },
 ];
 
 class FakeWebSearchIPC implements WebSearchIPC {
   private rows = structuredClone(fixture);
-  async listProviders() { return structuredClone(this.rows); }
+  async listProviders() {
+    return structuredClone(this.rows);
+  }
   async updateProvider(id: string, req: UpdateWebSearchRequest) {
     const row = this.rows.find((item) => item.id === id)!;
     if (req.enabled !== undefined) row.enabled = req.enabled;
@@ -100,14 +194,20 @@ class FakeWebSearchIPC implements WebSearchIPC {
     if (req.apiKey) row.hasKey = true;
     return structuredClone(row);
   }
-  async setEnabled(enabled: boolean) { this.rows.forEach((row) => (row.enabled = enabled)); }
-  async test(_id: string) { return { ok: true, message: 'Connected · 312 ms' }; }
+  async setEnabled(enabled: boolean) {
+    this.rows.forEach((row) => (row.enabled = enabled));
+  }
+  async test(_id: string) {
+    return { ok: true, message: 'Connected · 312 ms' };
+  }
   async adoptEnv(id: string) {
     const row = this.rows.find((item) => item.id === id)!;
     row.hasKey = true;
     return structuredClone(row);
   }
-  async detectSearxng() { return new URLSearchParams(location.search).get('searxng') !== '0'; }
+  async detectSearxng() {
+    return new URLSearchParams(location.search).get('searxng') !== '0';
+  }
 }
 
 export function createWebSearchIPC(): WebSearchIPC {

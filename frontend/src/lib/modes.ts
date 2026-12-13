@@ -66,29 +66,57 @@ export const BUILT_IN_MODES: Mode[] = modeFixture as Mode[];
 
 /** Tool IDs a user Mode may name explicitly (plus discovered MCP tools). */
 export const BUILT_IN_TOOL_IDS: string[] = [
-  'calculator', 'search', 'find_tools', 'read_project_file', 'read_document',
-  'query_table', 'render_ui', 'load_skill', 'create_artifact', 'edit_artifact',
-  'rewrite_artifact', 'write_artifact', 'shell', 'run_script',
+  'calculator',
+  'search',
+  'find_tools',
+  'read_project_file',
+  'read_document',
+  'query_table',
+  'render_ui',
+  'load_skill',
+  'create_artifact',
+  'edit_artifact',
+  'rewrite_artifact',
+  'write_artifact',
+  'shell',
+  'run_script',
 ];
 
 /** One ID per line or comma; sorted and deduplicated like the Go repository. */
 export function parseToolIds(text: string): string[] {
-  return [...new Set(text.split(/[\n,]/).map((id) => id.trim()).filter(Boolean))].sort();
+  return [
+    ...new Set(
+      text
+        .split(/[\n,]/)
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  ].sort();
 }
 
 export function emptyModeInput(): ModeInput {
   return {
-    name: '', instructions: '', toolIds: [], skillIds: [],
-    workspace: 'none', permissionProfile: 'read-only', contextPolicy: 'full-history', maxTurns: 8,
+    name: '',
+    instructions: '',
+    toolIds: [],
+    skillIds: [],
+    workspace: 'none',
+    permissionProfile: 'read-only',
+    contextPolicy: 'full-history',
+    maxTurns: 8,
   };
 }
 
 export function modeInputOf(mode: Mode): ModeInput {
   return {
-    name: mode.name, instructions: mode.instructions,
-    toolIds: [...mode.toolsetIds], skillIds: [...mode.skillIds],
-    workspace: mode.workspace, permissionProfile: mode.permissionProfile,
-    contextPolicy: mode.contextPolicy, maxTurns: mode.maxTurns || 8,
+    name: mode.name,
+    instructions: mode.instructions,
+    toolIds: [...mode.toolsetIds],
+    skillIds: [...mode.skillIds],
+    workspace: mode.workspace,
+    permissionProfile: mode.permissionProfile,
+    contextPolicy: mode.contextPolicy,
+    maxTurns: mode.maxTurns || 8,
   };
 }
 
@@ -114,7 +142,10 @@ const bindings = {
     (req) => [req],
   ),
   createMode: bind<[ModeInput], Mode>('shellService.CreateUserMode', (input) => [input]),
-  updateMode: bind<[string, ModeInput], Mode>('shellService.UpdateUserMode', (id, input) => [id, input]),
+  updateMode: bind<[string, ModeInput], Mode>('shellService.UpdateUserMode', (id, input) => [
+    id,
+    input,
+  ]),
   duplicateMode: bind<[string], Mode>('shellService.DuplicateUserMode', (id) => [id]),
   deleteMode: bind<[string], void>('shellService.DeleteUserMode', (id) => [id]),
 };
@@ -166,7 +197,9 @@ class FakeModeIPC implements ModeIPC {
     try {
       const raw = localStorage.getItem(MODES_STORAGE_KEY);
       const parsed = raw ? (JSON.parse(raw) as Partial<StoredModes>) : null;
-      return (parsed?.modes ?? []).filter((mode) => !mode.builtIn).map((mode) => ({ ...mode, available: true, builtIn: false }));
+      return (parsed?.modes ?? [])
+        .filter((mode) => !mode.builtIn)
+        .map((mode) => ({ ...mode, available: true, builtIn: false }));
     } catch {
       return [];
     }
@@ -190,9 +223,10 @@ class FakeModeIPC implements ModeIPC {
     // Test-only failure seam: `?estimate=error` (or the runtime flag) lets the
     // switch reducer's error and retry transitions be exercised in the browser.
     const override = (window as unknown as { __estimateError?: boolean }).__estimateError;
-    const fail = override === undefined
-      ? new URLSearchParams(location.search).get('estimate') === 'error'
-      : override;
+    const fail =
+      override === undefined
+        ? new URLSearchParams(location.search).get('estimate') === 'error'
+        : override;
     if (fail) throw new Error('estimate failed');
     const detail = await this.ipc.getConversation(req.conversationId);
     return estimateHistory(detail.messages);
@@ -201,18 +235,26 @@ class FakeModeIPC implements ModeIPC {
   async createMode(input: ModeInput): Promise<Mode> {
     const name = input.name.trim();
     if (!name) throw new Error('mode name is required');
-    if (BUILT_IN_MODES.some((mode) => mode.name.toLowerCase() === name.toLowerCase() || mode.id === name.toLowerCase())) {
+    if (
+      BUILT_IN_MODES.some(
+        (mode) => mode.name.toLowerCase() === name.toLowerCase() || mode.id === name.toLowerCase(),
+      )
+    ) {
       throw new Error('built-in Mode is read-only');
     }
     const mode: Mode = {
       id: `mode-${Date.now()}-${this.stored().length + 1}`,
-      name, instructions: input.instructions.trim(),
+      name,
+      instructions: input.instructions.trim(),
       toolsetIds: parseToolIds(input.toolIds.join('\n')),
-      skillIds: [...input.skillIds], workspace: input.workspace || 'none',
+      skillIds: [...input.skillIds],
+      workspace: input.workspace || 'none',
       permissionProfile: input.permissionProfile || 'read-only',
       contextPolicy: input.contextPolicy || 'full-history',
       maxTurns: input.maxTurns || 8,
-      available: true, phase: 0, builtIn: false,
+      available: true,
+      phase: 0,
+      builtIn: false,
     };
     const all = this.stored();
     all.push(mode);
@@ -226,14 +268,16 @@ class FakeModeIPC implements ModeIPC {
     if (!name) throw new Error('mode name is required');
     const updated: Mode = {
       ...all.find((mode) => mode.id === id)!,
-      name, instructions: input.instructions.trim(),
+      name,
+      instructions: input.instructions.trim(),
       toolsetIds: parseToolIds(input.toolIds.join('\n')),
-      skillIds: [...input.skillIds], workspace: input.workspace || 'none',
+      skillIds: [...input.skillIds],
+      workspace: input.workspace || 'none',
       permissionProfile: input.permissionProfile || 'read-only',
       contextPolicy: input.contextPolicy || 'full-history',
       maxTurns: input.maxTurns || 8,
     };
-    this.save(all.map((mode) => mode.id === id ? updated : mode));
+    this.save(all.map((mode) => (mode.id === id ? updated : mode)));
     return structuredClone(updated);
   }
 
@@ -241,7 +285,8 @@ class FakeModeIPC implements ModeIPC {
     const all = this.requireUser(id);
     const source = all.find((mode) => mode.id === id)!;
     const copy: Mode = {
-      ...structuredClone(source), id: `mode-${Date.now()}-${all.length + 1}`,
+      ...structuredClone(source),
+      id: `mode-${Date.now()}-${all.length + 1}`,
       name: `${source.name} copy`,
     };
     all.push(copy);

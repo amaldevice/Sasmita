@@ -104,9 +104,21 @@ export function hitRate(input: number, cacheRead: number): number {
   return input > 0 ? cacheRead / input : 0;
 }
 
-function estimateCost(modelId: string, uncached: number, cacheRead: number, cacheWrite: number, output: number): number {
+function estimateCost(
+  modelId: string,
+  uncached: number,
+  cacheRead: number,
+  cacheWrite: number,
+  output: number,
+): number {
   const rate = MODEL_RATES[modelId] ?? DEFAULT_RATE;
-  return (uncached * rate.input + cacheRead * rate.cacheRead + cacheWrite * rate.cacheWrite + output * rate.output) / 1_000_000;
+  return (
+    (uncached * rate.input +
+      cacheRead * rate.cacheRead +
+      cacheWrite * rate.cacheWrite +
+      output * rate.output) /
+    1_000_000
+  );
 }
 
 /** Normalize a recorded usage payload, reusing #17's cache-field semantics. */
@@ -143,7 +155,9 @@ function normalize(raw: RawUsage, durationMs = 0): UsageData | null {
     uncachedTokens: uncached,
     tokenEstimated,
     hitRate: hitRate(input, cacheRead),
-    costUsd: providerReported ? reported : estimateCost(raw.modelId ?? '', uncached, cacheRead, cacheWrite, output),
+    costUsd: providerReported
+      ? reported
+      : estimateCost(raw.modelId ?? '', uncached, cacheRead, cacheWrite, output),
     costEstimated: !providerReported,
     durationMs,
     ttftMs: raw.ttftMs ?? 0,
@@ -168,10 +182,13 @@ export function usageFromEvents(events: RunEvent[]): UsageData | null {
   const usageEvent = [...events].reverse().find((event) => event.type === 'model.usage');
   const raw = usageEvent ? usagePayload(usageEvent) : null;
   if (!raw) return null;
-  const started = events.find((event) => event.type === 'run.queued' || event.type === 'run.started');
-  const durationMs = started && usageEvent
-    ? Math.max(0, Date.parse(usageEvent.timestamp) - Date.parse(started.timestamp))
-    : 0;
+  const started = events.find(
+    (event) => event.type === 'run.queued' || event.type === 'run.started',
+  );
+  const durationMs =
+    started && usageEvent
+      ? Math.max(0, Date.parse(usageEvent.timestamp) - Date.parse(started.timestamp))
+      : 0;
   return normalize(raw, durationMs);
 }
 
@@ -190,7 +207,10 @@ export function formatPercent(rate: number, locale: Locale): string {
 export function formatCost(value: UsageData | number, locale: Locale): string {
   const amount = typeof value === 'number' ? value : value.costUsd;
   return new Intl.NumberFormat(locale === 'id' ? 'id-ID' : 'en-US', {
-    style: 'currency', currency: 'USD', minimumFractionDigits: 6, maximumFractionDigits: 6,
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 6,
+    maximumFractionDigits: 6,
   }).format(amount);
 }
 
@@ -251,8 +271,15 @@ function addRow(rows: Map<string, UsageRow>, key: string, usage: UsageData): voi
   let row = rows.get(key);
   if (!row) {
     row = {
-      key, providerId: usage.providerId, requests: 0, inputTokens: 0, outputTokens: 0,
-      cacheReadTokens: 0, hitRate: 0, costUsd: 0, costEstimated: false,
+      key,
+      providerId: usage.providerId,
+      requests: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      hitRate: 0,
+      costUsd: 0,
+      costEstimated: false,
     };
     rows.set(key, row);
   }
@@ -264,7 +291,11 @@ function addRow(rows: Map<string, UsageRow>, key: string, usage: UsageData): voi
   if (usage.costEstimated) row.costEstimated = true;
 }
 
-function accumulate(records: Iterable<StoredUsage>, models: Map<string, UsageRow>, days: Map<string, UsageRow>): void {
+function accumulate(
+  records: Iterable<StoredUsage>,
+  models: Map<string, UsageRow>,
+  days: Map<string, UsageRow>,
+): void {
   for (const record of records) {
     addRow(models, record.usage.modelId || 'unknown', record.usage);
     addRow(days, record.day, record.usage);
@@ -309,11 +340,49 @@ export interface UsageIPC {
 
 const webSearchUsageFixture: { providers: WebSearchUsageRow[]; days: WebSearchUsageRow[] } = {
   providers: [
-    { key: 'tavily', providerId: 'tavily', calls: 12, results: 84, success: 10, quota: 1, cooldown: 1, budget: 0, auth: 0, config: 0, other: 0, measured: true },
-    { key: 'exa-mcp', providerId: 'exa-mcp', calls: 4, results: 21, success: 3, quota: 1, cooldown: 0, budget: 0, auth: 0, config: 0, other: 0, measured: true },
+    {
+      key: 'tavily',
+      providerId: 'tavily',
+      calls: 12,
+      results: 84,
+      success: 10,
+      quota: 1,
+      cooldown: 1,
+      budget: 0,
+      auth: 0,
+      config: 0,
+      other: 0,
+      measured: true,
+    },
+    {
+      key: 'exa-mcp',
+      providerId: 'exa-mcp',
+      calls: 4,
+      results: 21,
+      success: 3,
+      quota: 1,
+      cooldown: 0,
+      budget: 0,
+      auth: 0,
+      config: 0,
+      other: 0,
+      measured: true,
+    },
   ],
   days: [
-    { key: '2026-11-30', calls: 16, results: 105, success: 13, quota: 2, cooldown: 1, budget: 0, auth: 0, config: 0, other: 0, measured: true },
+    {
+      key: '2026-11-30',
+      calls: 16,
+      results: 105,
+      success: 13,
+      quota: 2,
+      cooldown: 1,
+      budget: 0,
+      auth: 0,
+      config: 0,
+      other: 0,
+      measured: true,
+    },
   ],
 };
 
@@ -337,7 +406,10 @@ export class FakeUsageIPC implements UsageIPC {
       const usage = usageFromEvent(event);
       if (!usage) continue;
       all.set(`${event.runId}:${event.seq}`, {
-        day: event.timestamp.slice(0, 10), runId: event.runId, seq: event.seq, usage,
+        day: event.timestamp.slice(0, 10),
+        runId: event.runId,
+        seq: event.seq,
+        usage,
       });
     }
     for (const record of stored()) all.set(`${record.runId}:${record.seq}`, record);

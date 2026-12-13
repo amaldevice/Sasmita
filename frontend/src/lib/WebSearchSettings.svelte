@@ -1,11 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { i18n } from './i18n.svelte';
-  import {
-    createWebSearchIPC,
-    type ConnectionResult,
-    type WebSearchProvider,
-  } from './websearch';
+  import { createWebSearchIPC, type ConnectionResult, type WebSearchProvider } from './websearch';
 
   let { onClose }: { onClose: () => void } = $props();
 
@@ -41,10 +37,14 @@
       noKey: 'Tanpa key',
       searxngHint: 'Wajib mengaktifkan format=json di settings.yml.',
       detectedLocal: 'Terdeteksi di 127.0.0.1:8888',
-      exaWarning: 'Query dikirim ke endpoint publik Exa. Tanpa akun, 150 call/hari, wajib IPv4. Jangan kirim data sensitif.',
+      exaWarning:
+        'Query dikirim ke endpoint publik Exa. Tanpa akun, 150 call/hari, wajib IPv4. Jangan kirim data sensitif.',
       close: 'Tutup',
-      up: 'Naikkan', down: 'Turunkan', useEnv: 'Pakai key dari env',
-      modeRiset: 'Mode Riset', modeNote: 'Enam pencarian per run, diatur oleh Mode Riset (bukan toggle).',
+      up: 'Naikkan',
+      down: 'Turunkan',
+      useEnv: 'Pakai key dari env',
+      modeRiset: 'Mode Riset',
+      modeNote: 'Enam pencarian per run, diatur oleh Mode Riset (bukan toggle).',
       notDetected: 'Tidak terdeteksi di port lokal.',
     },
     en: {
@@ -71,10 +71,14 @@
       noKey: 'No key needed',
       searxngHint: 'Enable format=json in settings.yml.',
       detectedLocal: 'Detected at 127.0.0.1:8888',
-      exaWarning: 'Queries go to Exa’s public endpoint. No account, 150 calls/day, IPv4 only. Do not send sensitive data.',
+      exaWarning:
+        'Queries go to Exa’s public endpoint. No account, 150 calls/day, IPv4 only. Do not send sensitive data.',
       close: 'Close',
-      up: 'Up', down: 'Down', useEnv: 'Use key from env',
-      modeRiset: 'Mode Riset', modeNote: 'Six searches per run, controlled by Mode Riset (no toggle).',
+      up: 'Up',
+      down: 'Down',
+      useEnv: 'Use key from env',
+      modeRiset: 'Mode Riset',
+      modeNote: 'Six searches per run, controlled by Mode Riset (no toggle).',
       notDetected: 'Not detected on the local port.',
     },
   };
@@ -143,9 +147,17 @@
   </header>
 
   <div class="master">
-    <div><strong>{t.master}</strong><p>{t.masterHint}</p></div>
+    <div>
+      <strong>{t.master}</strong>
+      <p>{t.masterHint}</p>
+    </div>
     <label class="switch">
-      <input type="checkbox" data-testid="websearch-master" checked={master} onchange={(e) => void toggleMaster(e)} />
+      <input
+        type="checkbox"
+        data-testid="websearch-master"
+        checked={master}
+        onchange={(e) => void toggleMaster(e)}
+      />
       <span></span>
     </label>
   </div>
@@ -154,30 +166,63 @@
   <p class="hint">{t.chainHint}</p>
   <table>
     <thead>
-      <tr><th>#</th><th>{t.provider}</th><th>{t.access}</th><th>{t.key}</th><th>{t.status}</th><th></th></tr>
+      <tr
+        ><th>#</th><th>{t.provider}</th><th>{t.access}</th><th>{t.key}</th><th>{t.status}</th><th
+        ></th></tr
+      >
     </thead>
     <tbody>
       {#each providers as row, index (row.id)}
         <tr data-testid={`websearch-row-${row.id}`} class:off={!row.enabled}>
           <td class="num">{row.position + 1}</td>
           <td><strong>{row.id}</strong></td>
-          <td><span class="chip" class:local={row.egress === 'local'}>{row.egress === 'local' ? t.local : t.remote}</span>{#if row.id === 'exa-mcp'}<span class="chip warn">{t.shared}</span>{/if}</td>
+          <td
+            ><span class="chip" class:local={row.egress === 'local'}
+              >{row.egress === 'local' ? t.local : t.remote}</span
+            >{#if row.id === 'exa-mcp'}<span class="chip warn">{t.shared}</span>{/if}</td
+          >
           <td class="muted">
-            {row.keyless ? t.noKey : row.hasKey ? t.ready : row.detectedEnv ? t.detected : t.missing}
+            {row.keyless
+              ? t.noKey
+              : row.hasKey
+                ? t.ready
+                : row.detectedEnv
+                  ? t.detected
+                  : t.missing}
             {#if row.detectedEnv && !row.hasKey}
-              <button data-testid={`websearch-adopt-${row.id}`} onclick={() => void adoptEnv(row.id)}>{t.useEnv}</button>
+              <button
+                data-testid={`websearch-adopt-${row.id}`}
+                onclick={() => void adoptEnv(row.id)}>{t.useEnv}</button
+              >
             {/if}
           </td>
           <td>
             <span class="dot" class:on={row.enabled}></span>{row.enabled ? t.ready : t.off}
-            {#if results[row.id]}<span class="result" class:bad={!results[row.id]?.ok}>{results[row.id]?.message}</span>{/if}
+            {#if results[row.id]}<span class="result" class:bad={!results[row.id]?.ok}
+                >{results[row.id]?.message}</span
+              >{/if}
           </td>
           <td>
-            <button data-testid={`websearch-up-${row.id}`} disabled={index === 0} onclick={() => void move(row.id, -1)}>{t.up}</button>
-            <button data-testid={`websearch-down-${row.id}`} disabled={index === providers.length - 1} onclick={() => void move(row.id, 1)}>{t.down}</button>
-            <button data-testid={`websearch-test-${row.id}`} onclick={() => void test(row.id)}>{t.test}</button>
+            <button
+              data-testid={`websearch-up-${row.id}`}
+              disabled={index === 0}
+              onclick={() => void move(row.id, -1)}>{t.up}</button
+            >
+            <button
+              data-testid={`websearch-down-${row.id}`}
+              disabled={index === providers.length - 1}
+              onclick={() => void move(row.id, 1)}>{t.down}</button
+            >
+            <button data-testid={`websearch-test-${row.id}`} onclick={() => void test(row.id)}
+              >{t.test}</button
+            >
             <label class="switch small">
-              <input type="checkbox" data-testid={`websearch-toggle-${row.id}`} checked={row.enabled} onchange={(e) => void toggleProvider(row.id, e.currentTarget.checked)} />
+              <input
+                type="checkbox"
+                data-testid={`websearch-toggle-${row.id}`}
+                checked={row.enabled}
+                onchange={(e) => void toggleProvider(row.id, e.currentTarget.checked)}
+              />
               <span></span>
             </label>
           </td>
@@ -186,7 +231,9 @@
     </tbody>
   </table>
 
-  <div class="mode-row"><span class="mode-chip">{t.modeRiset} · 6</span><span>{t.modeNote}</span></div>
+  <div class="mode-row">
+    <span class="mode-chip">{t.modeRiset} · 6</span><span>{t.modeNote}</span>
+  </div>
   <h3>{t.keyless}</h3>
   <p class="hint">{t.keylessHint}</p>
   <div class="keyless">
@@ -194,11 +241,19 @@
       <strong>SearXNG</strong>
       <p>{t.searxngHint}</p>
       <div class="field">
-        <input data-testid="websearch-searxng-url" bind:value={searxngUrl} onchange={() => void saveSearxng()} />
-        <button data-testid="websearch-searxng-test" onclick={() => void test('searxng')}>{t.test}</button>
+        <input
+          data-testid="websearch-searxng-url"
+          bind:value={searxngUrl}
+          onchange={() => void saveSearxng()}
+        />
+        <button data-testid="websearch-searxng-test" onclick={() => void test('searxng')}
+          >{t.test}</button
+        >
       </div>
       <p class="hint">{searxngDetected ? t.detectedLocal : t.notDetected}</p>
-      {#if results['searxng']}<p class="result" class:bad={!results['searxng']?.ok}>{results['searxng']?.message}</p>{/if}
+      {#if results['searxng']}<p class="result" class:bad={!results['searxng']?.ok}>
+          {results['searxng']?.message}
+        </p>{/if}
     </article>
     <article class="tile warn">
       <strong>Exa MCP</strong>
@@ -206,7 +261,12 @@
       <div class="tile-foot">
         <span class="chip warn">{t.shared}</span>
         <label class="switch small">
-          <input type="checkbox" data-testid="websearch-card-toggle-exa-mcp" checked={providers.find((p) => p.id === 'exa-mcp')?.enabled ?? false} onchange={(e) => void toggleProvider('exa-mcp', e.currentTarget.checked)} />
+          <input
+            type="checkbox"
+            data-testid="websearch-card-toggle-exa-mcp"
+            checked={providers.find((p) => p.id === 'exa-mcp')?.enabled ?? false}
+            onchange={(e) => void toggleProvider('exa-mcp', e.currentTarget.checked)}
+          />
           <span></span>
         </label>
       </div>
@@ -216,50 +276,243 @@
 </section>
 
 <style>
-  .websearch { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-  header { display: flex; align-items: baseline; justify-content: space-between; }
-  h2 { font: 400 20px/1.1 var(--serif); margin: 0; }
-  h3 { margin: 18px 0 4px; color: var(--mute); font-size: 13px; font-weight: 600; }
-  .head-actions { display: flex; gap: 6px; }
-  button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; }
-  @media (hover: hover) and (pointer: fine) {
-  button:hover:not(:disabled) { background: var(--raise); }
+  .websearch {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
   }
-  button:disabled { opacity: .4; }
-  .hint { margin: 2px 0 10px; color: var(--faint); font-size: 12px; }
-  .master { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
-  .master p { margin: 3px 0 0; color: var(--mute); font-size: 12px; }
-  table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; font-size: 11px; color: var(--faint); padding: 8px; border-bottom: 1px solid var(--line); }
-  td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; font-size: 13px; }
-  tr.off { opacity: .6; }
-  .num { color: var(--faint); font-family: var(--mono); }
-  .muted { color: var(--mute); }
-  .chip { display: inline-block; border: 1px solid var(--line-strong); border-radius: 999px; padding: 2px 8px; color: var(--mute); font-size: 11px; margin-right: 4px; }
-  .chip.local { color: var(--ok); border-color: rgba(123, 216, 164, .45); }
-  .chip.warn { color: var(--gold); border-color: rgba(246, 193, 119, .45); }
-  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); margin-right: 5px; }
-  .dot.on { background: var(--ok); }
-  .result { display: block; margin-top: 4px; color: var(--ok); font-size: 11px; }
-  .result.bad { color: var(--danger); }
-  .switch { position: relative; display: inline-block; width: 36px; height: 20px; flex: 0 0 36px; }
-  .switch.small { width: 30px; height: 18px; flex-basis: 30px; }
-  .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
-  .switch span { position: absolute; inset: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 180ms var(--ease-in-out); }
-  .switch span::after { content: ''; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--text); top: 3px; left: 3px; transition: transform 180ms var(--ease-in-out); }
-  .switch.small span::after { width: 12px; height: 12px; }
-  .switch input:checked + span { background: var(--violet); }
-  .switch input:checked + span::after { transform: translateX(16px); }
-  .switch.small input:checked + span::after { transform: translateX(12px); }
-  .mode-row { display: flex; align-items: center; gap: 12px; margin-top: 18px; color: var(--mute); font-size: 12px; }
-  .mode-chip { border: 1px solid rgba(179,155,255,.45); color: var(--accent); border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
-  .keyless { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .tile { padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
-  .tile.warn { border-color: rgba(246, 193, 119, .35); }
-  .tile p { color: var(--mute); font-size: 12px; margin: 5px 0 10px; }
-  .tile-foot { display: flex; align-items: center; justify-content: space-between; }
-  .field { display: flex; gap: 8px; }
-  .field input { flex: 1; min-width: 0; background: var(--ground); border: 1px solid var(--line-strong); border-radius: 8px; padding: 7px 9px; font-family: var(--mono); font-size: 12px; }
-  .error { color: var(--danger); font-size: 12px; }
-  @media (max-width: 860px) { .keyless { grid-template-columns: 1fr; } }
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  h2 {
+    font: 400 20px/1.1 var(--serif);
+    margin: 0;
+  }
+  h3 {
+    margin: 18px 0 4px;
+    color: var(--mute);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .head-actions {
+    display: flex;
+    gap: 6px;
+  }
+  button {
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    button:hover:not(:disabled) {
+      background: var(--raise);
+    }
+  }
+  button:disabled {
+    opacity: 0.4;
+  }
+  .hint {
+    margin: 2px 0 10px;
+    color: var(--faint);
+    font-size: 12px;
+  }
+  .master {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+  }
+  .master p {
+    margin: 3px 0 0;
+    color: var(--mute);
+    font-size: 12px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  th {
+    text-align: left;
+    font-size: 11px;
+    color: var(--faint);
+    padding: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  td {
+    padding: 9px 8px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+    font-size: 13px;
+  }
+  tr.off {
+    opacity: 0.6;
+  }
+  .num {
+    color: var(--faint);
+    font-family: var(--mono);
+  }
+  .muted {
+    color: var(--mute);
+  }
+  .chip {
+    display: inline-block;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    padding: 2px 8px;
+    color: var(--mute);
+    font-size: 11px;
+    margin-right: 4px;
+  }
+  .chip.local {
+    color: var(--ok);
+    border-color: rgba(123, 216, 164, 0.45);
+  }
+  .chip.warn {
+    color: var(--gold);
+    border-color: rgba(246, 193, 119, 0.45);
+  }
+  .dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--line-strong);
+    margin-right: 5px;
+  }
+  .dot.on {
+    background: var(--ok);
+  }
+  .result {
+    display: block;
+    margin-top: 4px;
+    color: var(--ok);
+    font-size: 11px;
+  }
+  .result.bad {
+    color: var(--danger);
+  }
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 36px;
+    height: 20px;
+    flex: 0 0 36px;
+  }
+  .switch.small {
+    width: 30px;
+    height: 18px;
+    flex-basis: 30px;
+  }
+  .switch input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+    z-index: 1;
+  }
+  .switch span {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--line-strong);
+    transition: background-color 180ms var(--ease-in-out);
+  }
+  .switch span::after {
+    content: '';
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text);
+    top: 3px;
+    left: 3px;
+    transition: transform 180ms var(--ease-in-out);
+  }
+  .switch.small span::after {
+    width: 12px;
+    height: 12px;
+  }
+  .switch input:checked + span {
+    background: var(--violet);
+  }
+  .switch input:checked + span::after {
+    transform: translateX(16px);
+  }
+  .switch.small input:checked + span::after {
+    transform: translateX(12px);
+  }
+  .mode-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 18px;
+    color: var(--mute);
+    font-size: 12px;
+  }
+  .mode-chip {
+    border: 1px solid rgba(179, 155, 255, 0.45);
+    color: var(--accent);
+    border-radius: 999px;
+    padding: 3px 9px;
+    white-space: nowrap;
+  }
+  .keyless {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .tile {
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+  }
+  .tile.warn {
+    border-color: rgba(246, 193, 119, 0.35);
+  }
+  .tile p {
+    color: var(--mute);
+    font-size: 12px;
+    margin: 5px 0 10px;
+  }
+  .tile-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .field {
+    display: flex;
+    gap: 8px;
+  }
+  .field input {
+    flex: 1;
+    min-width: 0;
+    background: var(--ground);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .error {
+    color: var(--danger);
+    font-size: 12px;
+  }
+  @media (max-width: 860px) {
+    .keyless {
+      grid-template-columns: 1fr;
+    }
+  }
 </style>

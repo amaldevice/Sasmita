@@ -43,7 +43,9 @@ test('a settings panel renders inside the modal dialog and Escape closes it', as
   await expect(page.getByTestId('connections-panel')).toHaveCount(0);
 });
 
-test('modal close button dismisses Diagnostics, which has no close of its own', async ({ page }) => {
+test('modal close button dismisses Diagnostics, which has no close of its own', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('open-diagnostics').click();
@@ -54,7 +56,9 @@ test('modal close button dismisses Diagnostics, which has no close of its own', 
   await expect(page.getByTestId('diagnostics')).toHaveCount(0);
 });
 
-test('backdrop click dismisses the modal without activating what is behind it', async ({ page }) => {
+test('backdrop click dismisses the modal without activating what is behind it', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('open-data').click();
@@ -87,7 +91,14 @@ test('settings rows and the composer skills trigger carry real line icons', asyn
   await page.getByTestId('nav-settings').click();
 
   // Every Manage/Open row is preceded by a rendered (non-empty path) icon.
-  for (const trigger of ['open-diagnostics', 'open-connections', 'open-websearch', 'open-mcp', 'open-modes', 'open-data']) {
+  for (const trigger of [
+    'open-diagnostics',
+    'open-connections',
+    'open-websearch',
+    'open-mcp',
+    'open-modes',
+    'open-data',
+  ]) {
     const row = page.getByTestId(trigger).locator('xpath=preceding-sibling::span');
     await expect(row.locator('svg')).toBeVisible();
     const d = await row.locator('svg path').first().getAttribute('d');
@@ -95,6 +106,10 @@ test('settings rows and the composer skills trigger carry real line icons', asyn
   }
 
   await page.getByTestId('nav-new-chat').click();
-  const skillsPath = await page.getByTestId('skills-manage').locator('svg path').first().getAttribute('d');
+  const skillsPath = await page
+    .getByTestId('skills-manage')
+    .locator('svg path')
+    .first()
+    .getAttribute('d');
   expect(skillsPath?.trim().length).toBeGreaterThan(0);
 });

@@ -36,14 +36,19 @@
       const moving = Math.abs(target.x - b.x) + Math.abs(target.y - b.y) > 0.6;
       raf = moving ? requestAnimationFrame(tick) : 0;
     };
-    const wake = () => { if (!raf) raf = requestAnimationFrame(tick); };
+    const wake = () => {
+      if (!raf) raf = requestAnimationFrame(tick);
+    };
 
     const move = (e: PointerEvent) => {
       const r = host.getBoundingClientRect();
       target = { x: e.clientX - r.left, y: e.clientY - r.top };
       wake();
     };
-    const leave = () => { target = rest(); wake(); };
+    const leave = () => {
+      target = rest();
+      wake();
+    };
 
     paint();
     if (still) return;
@@ -72,50 +77,134 @@
 
 <style>
   .field {
-
-    position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
     animation: fade-in 280ms var(--ease-out) both;
   }
   .dots {
-    position: absolute; inset: 0;
+    position: absolute;
+    inset: 0;
     background-image: radial-gradient(circle at 1px 1px, var(--dot) 1px, transparent 1.5px);
     background-size: 22px 22px;
-    -webkit-mask-image: radial-gradient(240px circle at var(--mx, 50%) var(--my, 40%), #000, transparent);
+    -webkit-mask-image: radial-gradient(
+      240px circle at var(--mx, 50%) var(--my, 40%),
+      #000,
+      transparent
+    );
     mask-image: radial-gradient(240px circle at var(--mx, 50%) var(--my, 40%), #000, transparent);
   }
-  .bloom, .spark { position: absolute; left: 0; top: 0; border-radius: 50%; will-change: transform; }
+  .bloom,
+  .spark {
+    position: absolute;
+    left: 0;
+    top: 0;
+    border-radius: 50%;
+    will-change: transform;
+  }
   .bloom {
-    width: 760px; height: 760px; margin: -380px 0 0 -380px;
+    width: 760px;
+    height: 760px;
+    margin: -380px 0 0 -380px;
     background: radial-gradient(closest-side, var(--glow-a), transparent);
   }
   .spark {
-    width: 240px; height: 240px; margin: -120px 0 0 -120px;
+    width: 240px;
+    height: 240px;
+    margin: -120px 0 0 -120px;
     background: radial-gradient(closest-side, var(--glow-gold), transparent);
     opacity: 0.35;
   }
 
   /* Brand lines (A's arc, B's horizon). The base layer is always faint; the shine layer is the
      same lines brighter and thicker, revealed only around the light, so the lines catch it. */
-  .lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-  .lines path { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; }
-  .base .v { stroke: var(--violet); stroke-width: 1.2; opacity: 0.4; filter: drop-shadow(0 0 10px var(--glow-a)); }
-  .base .g { stroke: var(--gold); stroke-width: 1.2; opacity: 0.55; filter: drop-shadow(0 -2px 10px var(--glow-gold)); }
+  .lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .lines path {
+    fill: none;
+    vector-effect: non-scaling-stroke;
+    stroke-linecap: round;
+  }
+  .base .v {
+    stroke: var(--violet);
+    stroke-width: 1.2;
+    opacity: 0.4;
+    filter: drop-shadow(0 0 10px var(--glow-a));
+  }
+  .base .g {
+    stroke: var(--gold);
+    stroke-width: 1.2;
+    opacity: 0.55;
+    filter: drop-shadow(0 -2px 10px var(--glow-gold));
+  }
   .shine {
-    -webkit-mask-image: radial-gradient(220px circle at var(--mx, 50%) var(--my, 40%), #000, transparent);
+    -webkit-mask-image: radial-gradient(
+      220px circle at var(--mx, 50%) var(--my, 40%),
+      #000,
+      transparent
+    );
     mask-image: radial-gradient(220px circle at var(--mx, 50%) var(--my, 40%), #000, transparent);
   }
-  .shine path { stroke-width: 2; }
-  .shine .v { stroke: color-mix(in oklab, var(--accent) 70%, white); filter: drop-shadow(0 0 6px var(--violet)) drop-shadow(0 0 18px var(--violet)); }
-  .shine .g { stroke: color-mix(in oklab, var(--gold) 60%, white); filter: drop-shadow(0 0 6px var(--gold)) drop-shadow(0 0 20px var(--gold)); }
+  .shine path {
+    stroke-width: 2;
+  }
+  .shine .v {
+    stroke: color-mix(in oklab, var(--accent) 70%, white);
+    filter: drop-shadow(0 0 6px var(--violet)) drop-shadow(0 0 18px var(--violet));
+  }
+  .shine .g {
+    stroke: color-mix(in oklab, var(--gold) 60%, white);
+    filter: drop-shadow(0 0 6px var(--gold)) drop-shadow(0 0 20px var(--gold));
+  }
   /* A sheen runs along both lines once when home opens, then rests. */
-  .sheen path { stroke-width: 2; stroke-dasharray: 0.14 1.3; stroke-dashoffset: 0.14; animation: sheen 2600ms 500ms var(--ease-out) both; }
-  .sheen .v { stroke: color-mix(in oklab, var(--accent) 60%, white); filter: drop-shadow(0 0 8px var(--violet)); }
-  .sheen .g { stroke: color-mix(in oklab, var(--gold) 55%, white); filter: drop-shadow(0 0 8px var(--gold)); animation-delay: 800ms; }
-  @keyframes sheen { from { stroke-dashoffset: 0.14; opacity: 1; } 90% { opacity: 1; } to { stroke-dashoffset: -1.16; opacity: 0; } }
+  .sheen path {
+    stroke-width: 2;
+    stroke-dasharray: 0.14 1.3;
+    stroke-dashoffset: 0.14;
+    animation: sheen 2600ms 500ms var(--ease-out) both;
+  }
+  .sheen .v {
+    stroke: color-mix(in oklab, var(--accent) 60%, white);
+    filter: drop-shadow(0 0 8px var(--violet));
+  }
+  .sheen .g {
+    stroke: color-mix(in oklab, var(--gold) 55%, white);
+    filter: drop-shadow(0 0 8px var(--gold));
+    animation-delay: 800ms;
+  }
+  @keyframes sheen {
+    from {
+      stroke-dashoffset: 0.14;
+      opacity: 1;
+    }
+    90% {
+      opacity: 1;
+    }
+    to {
+      stroke-dashoffset: -1.16;
+      opacity: 0;
+    }
+  }
   .horizon-glow {
-    position: absolute; left: 50%; bottom: -30%; width: 120%; height: 50%; translate: -50% 0;
+    position: absolute;
+    left: 50%;
+    bottom: -30%;
+    width: 120%;
+    height: 50%;
+    translate: -50% 0;
     background: radial-gradient(50% 50% at 50% 50%, var(--glow-a), transparent);
     opacity: 0.6;
   }
-  @keyframes fade-in { from { opacity: 0; } }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
 </style>

@@ -8,30 +8,43 @@ import { expect, test, type Page } from '@playwright/test';
  */
 type GateCaps = { vision?: string; audioInput?: string; videoInput?: string };
 
-async function seedModels(page: Page, models: { id: string; capabilities: GateCaps }[]): Promise<void> {
+async function seedModels(
+  page: Page,
+  models: { id: string; capabilities: GateCaps }[],
+): Promise<void> {
   await page.addInitScript((seeded) => {
     try {
       const stamp = '2026-11-29T00:00:00.000Z';
-      localStorage.setItem('sasmita.connections.v1', JSON.stringify({
-        profiles: [{
-          id: 'profile-ok', kind: 'openai-compatible', displayName: 'Gate provider',
-          baseUrl: 'https://gate.test/v1', auth: '', headers: null,
-          createdAt: stamp, updatedAt: stamp,
-        }],
-        models: {
-          'profile-ok': seeded.map((m) => ({
-            id: m.id,
-            capabilities: {
-              tools: 'supported',
-              vision: m.capabilities.vision ?? 'unknown',
-              audioInput: m.capabilities.audioInput ?? 'unknown',
-              videoInput: m.capabilities.videoInput ?? 'unknown',
-              contextWindow: null,
+      localStorage.setItem(
+        'sasmita.connections.v1',
+        JSON.stringify({
+          profiles: [
+            {
+              id: 'profile-ok',
+              kind: 'openai-compatible',
+              displayName: 'Gate provider',
+              baseUrl: 'https://gate.test/v1',
+              auth: '',
+              headers: null,
+              createdAt: stamp,
+              updatedAt: stamp,
             },
-            limitedSupport: false,
-          })),
-        },
-      }));
+          ],
+          models: {
+            'profile-ok': seeded.map((m) => ({
+              id: m.id,
+              capabilities: {
+                tools: 'supported',
+                vision: m.capabilities.vision ?? 'unknown',
+                audioInput: m.capabilities.audioInput ?? 'unknown',
+                videoInput: m.capabilities.videoInput ?? 'unknown',
+                contextWindow: null,
+              },
+              limitedSupport: false,
+            })),
+          },
+        }),
+      );
     } catch {
       // about:blank has no storage; the seed runs again on the app origin.
     }
@@ -40,7 +53,9 @@ async function seedModels(page: Page, models: { id: string; capabilities: GateCa
 
 async function fakeRuns(page: Page): Promise<unknown[]> {
   return page.evaluate(() => {
-    const state = JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}') as { runs?: unknown[] };
+    const state = JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}') as {
+      runs?: unknown[];
+    };
     return state.runs ?? [];
   });
 }
@@ -56,8 +71,14 @@ async function fakeMediaIds(page: Page): Promise<string[]> {
 
 test('unsupported audio refuses the send and offers a one-click switch (ID)', async ({ page }) => {
   await seedModels(page, [
-    { id: 'model-no-audio', capabilities: { vision: 'supported', audioInput: 'unsupported', videoInput: 'supported' } },
-    { id: 'model-audio', capabilities: { vision: 'supported', audioInput: 'supported', videoInput: 'unknown' } },
+    {
+      id: 'model-no-audio',
+      capabilities: { vision: 'supported', audioInput: 'unsupported', videoInput: 'supported' },
+    },
+    {
+      id: 'model-audio',
+      capabilities: { vision: 'supported', audioInput: 'supported', videoInput: 'unknown' },
+    },
   ]);
   await page.goto('/?fake=1&audio=1');
   await expect(page.getByTestId('model-chip')).toContainText('model-no-audio');
@@ -67,7 +88,9 @@ test('unsupported audio refuses the send and offers a one-click switch (ID)', as
   await page.getByTestId('composer-input').fill('Ringkas rekaman ini');
   await page.getByTestId('send-button').click();
 
-  await expect(page.getByTestId('send-refusal')).toContainText('Model ini tidak dapat membaca audio.');
+  await expect(page.getByTestId('send-refusal')).toContainText(
+    'Model ini tidak dapat membaca audio.',
+  );
   await expect(page.getByTestId('switch-model-model-audio')).toBeVisible();
   await expect(page.getByTestId('switch-model-model-no-audio')).toHaveCount(0);
   expect(await fakeRuns(page)).toHaveLength(0);
@@ -85,7 +108,10 @@ test('unsupported audio refuses the send and offers a one-click switch (ID)', as
 
 test('unknown support shows a non-blocking notice and still sends', async ({ page }) => {
   await seedModels(page, [
-    { id: 'model-unknown', capabilities: { vision: 'unknown', audioInput: 'unknown', videoInput: 'unknown' } },
+    {
+      id: 'model-unknown',
+      capabilities: { vision: 'unknown', audioInput: 'unknown', videoInput: 'unknown' },
+    },
     { id: 'model-audio', capabilities: { audioInput: 'supported' } },
   ]);
   await page.goto('/?fake=1&audio=1');
@@ -101,7 +127,10 @@ test('unknown support shows a non-blocking notice and still sends', async ({ pag
 
 test('supported audio sends without a refusal or an unknown notice', async ({ page }) => {
   await seedModels(page, [
-    { id: 'model-audio', capabilities: { vision: 'supported', audioInput: 'supported', videoInput: 'unsupported' } },
+    {
+      id: 'model-audio',
+      capabilities: { vision: 'supported', audioInput: 'supported', videoInput: 'unsupported' },
+    },
   ]);
   await page.goto('/?fake=1&audio=1');
   await page.getByTestId('attach-button').click();
@@ -114,7 +143,9 @@ test('supported audio sends without a refusal or an unknown notice', async ({ pa
   expect(await fakeMediaIds(page)).toContain('media-audio-1');
 });
 
-test('the refusal and switch action use English copy when the locale is English', async ({ page }) => {
+test('the refusal and switch action use English copy when the locale is English', async ({
+  page,
+}) => {
   await seedModels(page, [
     { id: 'model-no-audio', capabilities: { audioInput: 'unsupported' } },
     { id: 'model-audio', capabilities: { audioInput: 'supported' } },
@@ -132,7 +163,10 @@ test('the refusal and switch action use English copy when the locale is English'
 
 test('settings lists image, audio and video support in both languages', async ({ page }) => {
   await seedModels(page, [
-    { id: 'model-cap', capabilities: { vision: 'supported', audioInput: 'unsupported', videoInput: 'unknown' } },
+    {
+      id: 'model-cap',
+      capabilities: { vision: 'supported', audioInput: 'unsupported', videoInput: 'unknown' },
+    },
   ]);
   await page.goto('/?fake=1');
   await page.getByTestId('nav-settings').click();

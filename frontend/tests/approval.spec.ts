@@ -19,7 +19,9 @@ test('approval card shows action, resource and impact, then allows once', async 
 
   await page.getByTestId('approve-once').click();
   await expect(card).toHaveCount(0);
-  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText('Selesai.', { timeout: 15_000 });
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText('Selesai.', {
+    timeout: 15_000,
+  });
 });
 
 test('web search approval card and sources follow the English locale', async ({ page }) => {
@@ -57,13 +59,39 @@ test('deny records a denied tool step and never executes it', async ({ page }) =
 test('sidebar badge marks a conversation waiting elsewhere', async ({ page }) => {
   await page.addInitScript(() => {
     const now = new Date().toISOString();
-    localStorage.setItem('sasmita.fake.v1', JSON.stringify({
-      conversations: [{ id: 'conv-a', projectId: 'p1', title: 'Other chat', activeModeId: 'chat', createdAt: now, updatedAt: now }],
-      details: { 'conv-a': { conversation: { id: 'conv-a', projectId: 'p1', title: 'Other chat', activeModeId: 'chat', createdAt: now, updatedAt: now }, messages: [] } },
-      snapshots: {},
-      runs: [{ runId: 'r-wait', conversationId: 'conv-a', status: 'awaiting_approval', answer: '' }],
-      projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: now, updatedAt: now }],
-    }));
+    localStorage.setItem(
+      'sasmita.fake.v1',
+      JSON.stringify({
+        conversations: [
+          {
+            id: 'conv-a',
+            projectId: 'p1',
+            title: 'Other chat',
+            activeModeId: 'chat',
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        details: {
+          'conv-a': {
+            conversation: {
+              id: 'conv-a',
+              projectId: 'p1',
+              title: 'Other chat',
+              activeModeId: 'chat',
+              createdAt: now,
+              updatedAt: now,
+            },
+            messages: [],
+          },
+        },
+        snapshots: {},
+        runs: [
+          { runId: 'r-wait', conversationId: 'conv-a', status: 'awaiting_approval', answer: '' },
+        ],
+        projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: now, updatedAt: now }],
+      }),
+    );
   });
   await page.goto('/?fake=1');
   const badge = page.getByTestId('recent-conversation').getByTestId('sidebar-badge');
@@ -75,7 +103,7 @@ test('notification hook fires only when the app is not frontmost', async ({ page
   await page.addInitScript(() => {
     (window as unknown as Record<string, unknown>).__notifications = [];
     (window as unknown as Record<string, unknown>).__sasmitaNotify = (title: string) => {
-      ((window as unknown as Record<string, string[]>).__notifications).push(title);
+      (window as unknown as Record<string, string[]>).__notifications.push(title);
     };
     document.hasFocus = () => false;
   });
@@ -83,14 +111,18 @@ test('notification hook fires only when the app is not frontmost', async ({ page
   await page.getByTestId('composer-input').fill('Timpa chart');
   await page.getByTestId('send-button').click();
   await expect(page.getByTestId('approval-card')).toBeVisible();
-  await expect.poll(() => page.evaluate(() => (window as unknown as Record<string, string[]>).__notifications.length)).toBe(1);
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as Record<string, string[]>).__notifications.length),
+    )
+    .toBe(1);
 });
 
 test('notification hook stays quiet while the app is frontmost', async ({ page }) => {
   await page.addInitScript(() => {
     (window as unknown as Record<string, unknown>).__notifications = [];
     (window as unknown as Record<string, unknown>).__sasmitaNotify = (title: string) => {
-      ((window as unknown as Record<string, string[]>).__notifications).push(title);
+      (window as unknown as Record<string, string[]>).__notifications.push(title);
     };
     document.hasFocus = () => true;
   });
@@ -99,5 +131,9 @@ test('notification hook stays quiet while the app is frontmost', async ({ page }
   await page.getByTestId('send-button').click();
   await expect(page.getByTestId('approval-card')).toBeVisible();
   await page.waitForTimeout(300);
-  expect(await page.evaluate(() => (window as unknown as Record<string, string[]>).__notifications.length)).toBe(0);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as Record<string, string[]>).__notifications.length,
+    ),
+  ).toBe(0);
 });

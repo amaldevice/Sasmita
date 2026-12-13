@@ -8,8 +8,11 @@ function make(id: string): ModelInfo {
   return {
     id,
     capabilities: {
-      tools: 'unknown', vision: 'unknown', audioInput: 'unknown',
-      videoInput: 'unknown', contextWindow: null,
+      tools: 'unknown',
+      vision: 'unknown',
+      audioInput: 'unknown',
+      videoInput: 'unknown',
+      contextWindow: null,
     },
     limitedSupport: false,
   };
@@ -38,7 +41,9 @@ test('empty query keeps the provider order', () => {
 test('multi-token queries rank full matches first', () => {
   const ranked = ids(rankModels(CATALOG, 'claude opus 5'));
   expect(ranked.slice(0, 2)).toEqual(['orvix/claude-opus-5', 'orvix/claude-opus-5.5']);
-  expect(ranked.indexOf('orvix/claude-haiku-5.5')).toBeGreaterThan(ranked.indexOf('orvix/claude-opus-5.5'));
+  expect(ranked.indexOf('orvix/claude-haiku-5.5')).toBeGreaterThan(
+    ranked.indexOf('orvix/claude-opus-5.5'),
+  );
 });
 
 test('typos still find the intended model', () => {
@@ -67,25 +72,43 @@ async function seedSearchModels(page: Page): Promise<void> {
       const stamp = '2026-11-29T00:00:00.000Z';
       const model = (id: string) => ({
         id,
-        capabilities: { tools: 'unknown', vision: 'unknown', audioInput: 'unknown', videoInput: 'unknown', contextWindow: null },
+        capabilities: {
+          tools: 'unknown',
+          vision: 'unknown',
+          audioInput: 'unknown',
+          videoInput: 'unknown',
+          contextWindow: null,
+        },
         limitedSupport: false,
       });
-      localStorage.setItem('sasmita.connections.v1', JSON.stringify({
-        profiles: [{
-          id: 'profile-search', kind: 'openai-compatible', displayName: 'Orvix',
-          baseUrl: 'https://orvix.test/v1', auth: '', headers: null,
-          acpAdapter: '', acpCommand: '', acpModel: '',
-          createdAt: stamp, updatedAt: stamp,
-        }],
-        models: {
-          'profile-search': [
-            model('orvix/claude-haiku-5.5'),
-            model('orvix/claude-opus-5'),
-            model('orvix/claude-sonnet-5'),
-            model('orvix/deepseek-v4-flash'),
+      localStorage.setItem(
+        'sasmita.connections.v1',
+        JSON.stringify({
+          profiles: [
+            {
+              id: 'profile-search',
+              kind: 'openai-compatible',
+              displayName: 'Orvix',
+              baseUrl: 'https://orvix.test/v1',
+              auth: '',
+              headers: null,
+              acpAdapter: '',
+              acpCommand: '',
+              acpModel: '',
+              createdAt: stamp,
+              updatedAt: stamp,
+            },
           ],
-        },
-      }));
+          models: {
+            'profile-search': [
+              model('orvix/claude-haiku-5.5'),
+              model('orvix/claude-opus-5'),
+              model('orvix/claude-sonnet-5'),
+              model('orvix/deepseek-v4-flash'),
+            ],
+          },
+        }),
+      );
     } catch {
       // about:blank has no storage; the seed runs again on the app origin.
     }

@@ -47,13 +47,21 @@ test('a restored run lands in its own conversation', () => {
     snapshot: { runId: 'r1', status: 'running', answer: 'A snapshot', events: [] },
   });
 
-  expect(runStateFor(states, 'conv-a')).toMatchObject({ runId: 'r1', status: 'running', answer: 'A snapshot' });
+  expect(runStateFor(states, 'conv-a')).toMatchObject({
+    runId: 'r1',
+    status: 'running',
+    answer: 'A snapshot',
+  });
   expect(runStateFor(states, 'conv-b')).toEqual(initialRunState());
 });
 
 test('the send lifecycle is scoped per conversation', () => {
   let sends: SendStates = {};
-  sends = reduceScopedSend(sends, { type: 'submit', conversationId: 'conv-a', optimisticMessageId: 'local-1' });
+  sends = reduceScopedSend(sends, {
+    type: 'submit',
+    conversationId: 'conv-a',
+    optimisticMessageId: 'local-1',
+  });
   sends = reduceScopedSend(sends, { type: 'streamStarted', conversationId: 'conv-a', runId: 'r1' });
 
   expect(sendStateFor(sends, 'conv-a')).toMatchObject({ phase: 'streaming', runId: 'r1' });
@@ -71,9 +79,18 @@ test('a conversation is blank only before any run UI has been hydrated', () => {
   states = reduceScopedRun(states, 'conv-a', {
     type: 'hydrateApproval',
     approval: {
-      approvalId: 'ap-1', runId: 'r1', callId: 'c1', toolId: 'overwrite', status: 'pending',
-      action: 'Menimpa', resource: 'chart', impact: 'Isi lama akan diganti', message: 'Setuju?',
-      argsHash: 'h', policyHash: 'p', arguments: '{}',
+      approvalId: 'ap-1',
+      runId: 'r1',
+      callId: 'c1',
+      toolId: 'overwrite',
+      status: 'pending',
+      action: 'Menimpa',
+      resource: 'chart',
+      impact: 'Isi lama akan diganti',
+      message: 'Setuju?',
+      argsHash: 'h',
+      policyHash: 'p',
+      arguments: '{}',
     },
   });
   expect(isBlankRun(runStateFor(states, 'conv-a'))).toBe(false);
@@ -98,26 +115,53 @@ async function seedTwoChats(page: Page): Promise<void> {
     const older = '2026-12-01T10:00:00.000Z';
     const newer = '2026-12-01T11:00:00.000Z';
     const conversation = (id: string, title: string, stamp: string) => ({
-      id, projectId: 'p1', title, activeModeId: 'chat', createdAt: stamp, updatedAt: stamp,
+      id,
+      projectId: 'p1',
+      title,
+      activeModeId: 'chat',
+      createdAt: stamp,
+      updatedAt: stamp,
     });
     const card = {
-      approvalId: 'ap-a', runId: 'run-a', callId: 'call-a', toolId: 'overwrite',
-      status: 'pending', action: 'Menimpa artifact', resource: 'chart',
-      impact: 'Isi lama akan diganti', message: 'Setuju?', argsHash: 'h', policyHash: 'p',
+      approvalId: 'ap-a',
+      runId: 'run-a',
+      callId: 'call-a',
+      toolId: 'overwrite',
+      status: 'pending',
+      action: 'Menimpa artifact',
+      resource: 'chart',
+      impact: 'Isi lama akan diganti',
+      message: 'Setuju?',
+      argsHash: 'h',
+      policyHash: 'p',
       arguments: '{}',
     };
     const a = conversation('conv-a', 'Approval chat', older);
     const b = conversation('conv-b', 'Fresh chat', newer);
-    localStorage.setItem('sasmita.fake.v1', JSON.stringify({
-      conversations: [a, b],
-      details: { 'conv-a': { conversation: a, messages: [] }, 'conv-b': { conversation: b, messages: [] } },
-      snapshots: {
-        'run-a': { runId: 'run-a', conversationId: 'conv-a', status: 'awaiting_approval', answer: '', events: [] },
-      },
-      runs: [{ runId: 'run-a', conversationId: 'conv-a', status: 'awaiting_approval', answer: '' }],
-      approvals: { 'ap-a': { runId: 'run-a', conversationId: 'conv-a', decision: null, card } },
-      projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: older, updatedAt: older }],
-    }));
+    localStorage.setItem(
+      'sasmita.fake.v1',
+      JSON.stringify({
+        conversations: [a, b],
+        details: {
+          'conv-a': { conversation: a, messages: [] },
+          'conv-b': { conversation: b, messages: [] },
+        },
+        snapshots: {
+          'run-a': {
+            runId: 'run-a',
+            conversationId: 'conv-a',
+            status: 'awaiting_approval',
+            answer: '',
+            events: [],
+          },
+        },
+        runs: [
+          { runId: 'run-a', conversationId: 'conv-a', status: 'awaiting_approval', answer: '' },
+        ],
+        approvals: { 'ap-a': { runId: 'run-a', conversationId: 'conv-a', decision: null, card } },
+        projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: older, updatedAt: older }],
+      }),
+    );
   });
 }
 
@@ -129,7 +173,9 @@ test('switching chats never shows the other chat run, approval or error', async 
   await expect(page.getByTestId('streaming-answer')).toBeVisible();
 
   await page.getByTestId('nav-new-chat').click();
-  await expect(page.getByTestId('recent-conversation').filter({ hasText: 'First chat' })).toBeVisible();
+  await expect(
+    page.getByTestId('recent-conversation').filter({ hasText: 'First chat' }),
+  ).toBeVisible();
   // B is a fresh chat: none of A's run UI may follow the selection.
   await expect(page.getByTestId('streaming-answer')).toHaveCount(0);
   await expect(page.getByTestId('run-status')).toHaveCount(0);
@@ -186,14 +232,25 @@ function makeConversation(id: string, title: string, stamp: string, projectId = 
   return { id, projectId, title, activeModeId: 'chat', createdAt: stamp, updatedAt: stamp };
 }
 
-test('stored messages missing text do not block rendering a hydrated approval card', async ({ page }) => {
+test('stored messages missing text do not block rendering a hydrated approval card', async ({
+  page,
+}) => {
   const now = '2026-12-01T10:00:00.000Z';
   const conv = makeConversation('conv-notext', 'Legacy message', now, '');
   const card = {
-    approvalId: 'ap-notext', runId: 'run-notext', callId: 'c1', toolId: 'websearch',
-    status: 'pending', action: 'Mencari web', resource: 'sasmita',
-    impact: 'Query dikirim ke provider web search yang aktif; tidak ada berkas atau isi project yang dikirim.',
-    message: 'Allow?', argsHash: 'h', policyHash: 'p', arguments: '{"query":"sasmita"}',
+    approvalId: 'ap-notext',
+    runId: 'run-notext',
+    callId: 'c1',
+    toolId: 'websearch',
+    status: 'pending',
+    action: 'Mencari web',
+    resource: 'sasmita',
+    impact:
+      'Query dikirim ke provider web search yang aktif; tidak ada berkas atau isi project yang dikirim.',
+    message: 'Allow?',
+    argsHash: 'h',
+    policyHash: 'p',
+    arguments: '{"query":"sasmita"}',
   };
   await seedFakeStore(page, {
     conversations: [conv],
@@ -204,10 +261,25 @@ test('stored messages missing text do not block rendering a hydrated approval ca
       },
     },
     snapshots: {
-      'run-notext': { runId: 'run-notext', conversationId: 'conv-notext', status: 'awaiting_approval', answer: '', events: [] },
+      'run-notext': {
+        runId: 'run-notext',
+        conversationId: 'conv-notext',
+        status: 'awaiting_approval',
+        answer: '',
+        events: [],
+      },
     },
-    runs: [{ runId: 'run-notext', conversationId: 'conv-notext', status: 'awaiting_approval', answer: '' }],
-    approvals: { 'ap-notext': { runId: 'run-notext', conversationId: 'conv-notext', decision: null, card } },
+    runs: [
+      {
+        runId: 'run-notext',
+        conversationId: 'conv-notext',
+        status: 'awaiting_approval',
+        answer: '',
+      },
+    ],
+    approvals: {
+      'ap-notext': { runId: 'run-notext', conversationId: 'conv-notext', decision: null, card },
+    },
   });
   await page.goto('/?fake=1');
   await expect(page.getByTestId('conversation-title')).toHaveText('Legacy message');
@@ -217,7 +289,9 @@ test('stored messages missing text do not block rendering a hydrated approval ca
 test('restore-run hydrates the run conversation, not the selected chat', async ({ page }) => {
   await seedTwoChats(page);
   await page.goto('/?fake=1');
-  await expect(page.getByTestId('recent-conversation').filter({ hasText: 'Fresh chat' })).toBeVisible();
+  await expect(
+    page.getByTestId('recent-conversation').filter({ hasText: 'Fresh chat' }),
+  ).toBeVisible();
 
   // The shell asks to reconnect run-a, which belongs to Approval chat.
   await page.evaluate(() => {
@@ -242,12 +316,26 @@ async function seedInterruptedChat(page: Page): Promise<void> {
     details: {
       'conv-int': {
         conversation: interrupted,
-        messages: [{ id: 'm-user', conversationId: 'conv-int', role: 'user', text: 'What is a context note?', createdAt: newer }],
+        messages: [
+          {
+            id: 'm-user',
+            conversationId: 'conv-int',
+            role: 'user',
+            text: 'What is a context note?',
+            createdAt: newer,
+          },
+        ],
       },
       'conv-fresh': { conversation: fresh, messages: [] },
     },
     snapshots: {
-      'run-int': { runId: 'run-int', conversationId: 'conv-int', status: 'interrupted', answer: '', events: [] },
+      'run-int': {
+        runId: 'run-int',
+        conversationId: 'conv-int',
+        status: 'interrupted',
+        answer: '',
+        events: [],
+      },
     },
     runs: [{ runId: 'run-int', conversationId: 'conv-int', status: 'interrupted', answer: '' }],
     projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: older, updatedAt: older }],
@@ -267,12 +355,32 @@ test('native-new-chat resets conversation UI state from the previous chat', asyn
     },
     snapshots: {},
     runs: [],
-    generations: [{
-      id: 'gen-1', conversationId: 'conv-rep', title: 'Old report', modelRef: 'gpt-test',
-      status: 'awaiting_outline', outlineApproved: false, budgetTokens: 32000, usedTokens: 0,
-      outline: [{ id: 'o1', title: 'Intro', requirements: '' }],
-      sections: [{ id: 's1', taskId: 'gen-1', outlineId: 'o1', position: 1, title: 'Intro', requirements: '', state: 'queued', content: '', version: 1 }],
-    }],
+    generations: [
+      {
+        id: 'gen-1',
+        conversationId: 'conv-rep',
+        title: 'Old report',
+        modelRef: 'gpt-test',
+        status: 'awaiting_outline',
+        outlineApproved: false,
+        budgetTokens: 32000,
+        usedTokens: 0,
+        outline: [{ id: 'o1', title: 'Intro', requirements: '' }],
+        sections: [
+          {
+            id: 's1',
+            taskId: 'gen-1',
+            outlineId: 'o1',
+            position: 1,
+            title: 'Intro',
+            requirements: '',
+            state: 'queued',
+            content: '',
+            version: 1,
+          },
+        ],
+      },
+    ],
     projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: older, updatedAt: older }],
   });
   await page.goto('/?fake=1');

@@ -20,7 +20,9 @@ async function storedConversations(page: Page): Promise<string[]> {
   });
 }
 
-test('confirmation names the owned data; deleting updates sidebar and search (ID)', async ({ page }) => {
+test('confirmation names the owned data; deleting updates sidebar and search (ID)', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await page.getByTestId('nav-new-chat').click();
   await expect(page.getByTestId('recent-conversation')).toHaveCount(2);
@@ -53,7 +55,9 @@ test('confirmation names the owned data; deleting updates sidebar and search (ID
   await expect(page.getByTestId('recent-conversation')).toHaveCount(1);
   // The remaining row keeps its project badge next to the title (#178).
   await expect(page.getByTestId('recent-conversation').first()).toContainText('First chat');
-  await expect(page.getByTestId('recent-conversation').first().getByTestId('project-badge')).toHaveText('Work');
+  await expect(
+    page.getByTestId('recent-conversation').first().getByTestId('project-badge'),
+  ).toHaveText('Work');
   expect(await storedConversations(page)).toEqual(['conv-1']);
 
   await searchFor(page, 'baru');
@@ -72,7 +76,9 @@ test('the same deletion flow uses English copy (EN)', async ({ page }) => {
   await page.getByTestId('delete-button').click();
   const confirm = page.getByTestId('delete-confirm');
   await expect(confirm).toContainText('New chat');
-  await expect(confirm).toContainText('messages, runs, approvals, checkpoints, artifacts and media');
+  await expect(confirm).toContainText(
+    'messages, runs, approvals, checkpoints, artifacts and media',
+  );
   await expect(confirm).toContainText('cannot be undone');
 
   await page.getByTestId('delete-confirm-button').click();

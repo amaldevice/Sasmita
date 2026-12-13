@@ -86,7 +86,8 @@ const MAX_EDGES = 500;
 const MAX_SOURCE_CHARS = 32768;
 
 // Node reference: id plus optional shape. Circle must precede rounded/rect.
-const NODE = /^([A-Za-z0-9_-]+)(?:\(\(([^)]*)\)\)|\[\(([^)]*)\)\]|\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})?/;
+const NODE =
+  /^([A-Za-z0-9_-]+)(?:\(\(([^)]*)\)\)|\[\(([^)]*)\)\]|\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})?/;
 
 function cleanLabel(raw: string | undefined): string {
   if (!raw) return '';
@@ -100,7 +101,11 @@ function cleanLabel(raw: string | undefined): string {
   return label;
 }
 
-function parseSource(source: string): { direction: MermaidDirection; nodes: Map<string, ParsedNode>; edges: ParsedEdge[] } {
+function parseSource(source: string): {
+  direction: MermaidDirection;
+  nodes: Map<string, ParsedNode>;
+  edges: ParsedEdge[];
+} {
   let direction: MermaidDirection = 'TD';
   const nodes = new Map<string, ParsedNode>();
   const edges: ParsedEdge[] = [];
@@ -125,11 +130,22 @@ function parseSource(source: string): { direction: MermaidDirection; nodes: Map<
     const [, id, circle, stadium, rect, rounded, diamond] = m;
     let shape: MermaidShape = 'rect';
     let rawLabel: string | undefined;
-    if (circle !== undefined) { shape = 'circle'; rawLabel = circle; }
-    else if (stadium !== undefined) { shape = 'rounded'; rawLabel = stadium; }
-    else if (rect !== undefined) { shape = 'rect'; rawLabel = rect; }
-    else if (rounded !== undefined) { shape = 'rounded'; rawLabel = rounded; }
-    else if (diamond !== undefined) { shape = 'diamond'; rawLabel = diamond; }
+    if (circle !== undefined) {
+      shape = 'circle';
+      rawLabel = circle;
+    } else if (stadium !== undefined) {
+      shape = 'rounded';
+      rawLabel = stadium;
+    } else if (rect !== undefined) {
+      shape = 'rect';
+      rawLabel = rect;
+    } else if (rounded !== undefined) {
+      shape = 'rounded';
+      rawLabel = rounded;
+    } else if (diamond !== undefined) {
+      shape = 'diamond';
+      rawLabel = diamond;
+    }
     upsert(id, cleanLabel(rawLabel), shape, rawLabel !== undefined);
     return { id, end: pos + m[0].length };
   };
@@ -146,7 +162,9 @@ function parseSource(source: string): { direction: MermaidDirection; nodes: Map<
     if (IGNORED.test(stmt)) continue;
 
     let pos = 0;
-    const skipSpaces = () => { while (pos < stmt.length && /\s/.test(stmt[pos])) pos++; };
+    const skipSpaces = () => {
+      while (pos < stmt.length && /\s/.test(stmt[pos])) pos++;
+    };
     skipSpaces();
     let current = parseNodeAt(stmt, pos);
     if (!current) continue;
@@ -199,7 +217,10 @@ function wrapLabel(label: string, maxChars: number): string[] {
   return lines;
 }
 
-function nodeSize(label: string, shape: MermaidShape): { width: number; height: number; labelLines: string[] } {
+function nodeSize(
+  label: string,
+  shape: MermaidShape,
+): { width: number; height: number; labelLines: string[] } {
   const textW = Math.max(24, label.length * 7);
   const pad = shape === 'diamond' ? 56 : shape === 'circle' ? 36 : 28;
   const cap = shape === 'diamond' ? 220 : shape === 'circle' ? 180 : 200;
@@ -229,7 +250,9 @@ function assignLayers(nodes: ParsedNode[], edges: ParsedEdge[]): Map<string, num
   const visit = (root: string, rootDepth: number) => {
     if ((visitedDepth.get(root) ?? -1) >= rootDepth) return;
     const onStack = new Set<string>();
-    const stack: { id: string; depth: number; child: number }[] = [{ id: root, depth: rootDepth, child: 0 }];
+    const stack: { id: string; depth: number; child: number }[] = [
+      { id: root, depth: rootDepth, child: 0 },
+    ];
     while (stack.length > 0) {
       const frame = stack[stack.length - 1];
       if (frame.child === 0) {
@@ -271,10 +294,16 @@ function arrowHead(tipX: number, tipY: number, dirX: number, dirY: number): stri
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
 export function parseMermaid(source: string): MermaidDiagram {
-  const { direction, nodes: nodeMap, edges: rawEdges } = parseSource((source ?? '').slice(0, MAX_SOURCE_CHARS));
+  const {
+    direction,
+    nodes: nodeMap,
+    edges: rawEdges,
+  } = parseSource((source ?? '').slice(0, MAX_SOURCE_CHARS));
   const parsed = [...nodeMap.values()].slice(0, MAX_NODES);
   const kept = new Set(parsed.map((n) => n.id));
-  const parsedEdges = rawEdges.filter((e) => kept.has(e.from) && kept.has(e.to)).slice(0, MAX_EDGES);
+  const parsedEdges = rawEdges
+    .filter((e) => kept.has(e.from) && kept.has(e.to))
+    .slice(0, MAX_EDGES);
   const layers = assignLayers(parsed, parsedEdges);
   const horizontal = direction === 'LR' || direction === 'RL';
   const reversed = direction === 'RL' || direction === 'BT';
@@ -293,14 +322,19 @@ export function parseMermaid(source: string): MermaidDiagram {
   const layerPrimary: number[] = [];
   for (const id of layerIds) {
     const members = byLayer.get(id) ?? [];
-    const cross = members.reduce((sum, n) => {
-      const s = sizes.get(n.id)!;
-      return sum + (horizontal ? s.height : s.width);
-    }, 0) + CROSS_GAP * Math.max(0, members.length - 1);
-    const primary = Math.max(...members.map((n) => {
-      const s = sizes.get(n.id)!;
-      return horizontal ? s.width : s.height;
-    }), 0);
+    const cross =
+      members.reduce((sum, n) => {
+        const s = sizes.get(n.id)!;
+        return sum + (horizontal ? s.height : s.width);
+      }, 0) +
+      CROSS_GAP * Math.max(0, members.length - 1);
+    const primary = Math.max(
+      ...members.map((n) => {
+        const s = sizes.get(n.id)!;
+        return horizontal ? s.width : s.height;
+      }),
+      0,
+    );
     layerCross.push(cross);
     layerPrimary.push(primary);
     crossTotal = Math.max(crossTotal, cross);
@@ -365,9 +399,11 @@ export function parseMermaid(source: string): MermaidDiagram {
   const edges: MermaidEdge[] = parsedEdges.map((e) => {
     const a = byId.get(e.from)!;
     const b = byId.get(e.to)!;
-    const isBack = e.from === e.to || (direction === 'RL' || direction === 'BT'
-      ? (b.layer ?? 0) >= (a.layer ?? 0)
-      : (b.layer ?? 0) <= (a.layer ?? 0));
+    const isBack =
+      e.from === e.to ||
+      (direction === 'RL' || direction === 'BT'
+        ? (b.layer ?? 0) >= (a.layer ?? 0)
+        : (b.layer ?? 0) <= (a.layer ?? 0));
     let path = '';
     let arrowPoints = '';
     let labelX = (a.x + b.x) / 2;
@@ -376,61 +412,100 @@ export function parseMermaid(source: string): MermaidDiagram {
     if (e.from === e.to) {
       const off = BACK_OFFSET + BACK_STEP * backIndex++;
       if (horizontal) {
-        const sx = a.x + a.width / 2, sy = a.y;
-        const tx = b.x - b.width / 2, ty = b.y;
+        const sx = a.x + a.width / 2,
+          sy = a.y;
+        const tx = b.x - b.width / 2,
+          ty = b.y;
         const laneY = Math.max(a.y + a.height / 2, b.y + b.height / 2) + off;
         path = `M ${r1(sx)} ${r1(sy)} H ${r1(sx + off / 2)} V ${r1(laneY)} H ${r1(tx - off / 2)} V ${r1(ty)}`;
         if (e.arrow) arrowPoints = arrowHead(tx, ty, -1, 0);
-        labelX = (sx + tx) / 2; labelY = laneY;
+        labelX = (sx + tx) / 2;
+        labelY = laneY;
       } else {
-        const sx = a.x, sy = a.y + a.height / 2;
-        const tx = b.x, ty = b.y - b.height / 2;
+        const sx = a.x,
+          sy = a.y + a.height / 2;
+        const tx = b.x,
+          ty = b.y - b.height / 2;
         const laneX = Math.max(a.x + a.width / 2, b.x + b.width / 2) + off;
         path = `M ${r1(sx)} ${r1(sy)} H ${r1(laneX)} V ${r1(ty - off / 2)} H ${r1(tx)}`;
         if (e.arrow) arrowPoints = arrowHead(tx, ty, 0, 1);
-        labelX = laneX; labelY = (sy + ty) / 2;
+        labelX = laneX;
+        labelY = (sy + ty) / 2;
       }
-      return { from: e.from, to: e.to, label: e.label, arrow: e.arrow, path, arrowPoints, labelX: r1(labelX), labelY: r1(labelY) };
+      return {
+        from: e.from,
+        to: e.to,
+        label: e.label,
+        arrow: e.arrow,
+        path,
+        arrowPoints,
+        labelX: r1(labelX),
+        labelY: r1(labelY),
+      };
     }
 
     if (!isBack) {
       const dirPrimary = reversed ? -1 : 1;
       if (horizontal) {
-        const sx = a.x + (dirPrimary * a.width) / 2, sy = a.y;
-        const tx = b.x - (dirPrimary * b.width) / 2, ty = b.y;
+        const sx = a.x + (dirPrimary * a.width) / 2,
+          sy = a.y;
+        const tx = b.x - (dirPrimary * b.width) / 2,
+          ty = b.y;
         const midX = (sx + tx) / 2;
         path = `M ${r1(sx)} ${r1(sy)} H ${r1(midX)} V ${r1(ty)} H ${r1(tx)}`;
         if (e.arrow) arrowPoints = arrowHead(tx, ty, dirPrimary, 0);
-        labelX = midX; labelY = sy;
+        labelX = midX;
+        labelY = sy;
         // When the horizontal stub is degenerate, the vertical segment is the label anchor.
-        if (Math.abs(ty - sy) > 1 && Math.abs(tx - sx) < 2) { labelX = sx; labelY = (sy + ty) / 2; }
+        if (Math.abs(ty - sy) > 1 && Math.abs(tx - sx) < 2) {
+          labelX = sx;
+          labelY = (sy + ty) / 2;
+        }
       } else {
-        const sx = a.x, sy = a.y + (dirPrimary * a.height) / 2;
-        const tx = b.x, ty = b.y - (dirPrimary * b.height) / 2;
+        const sx = a.x,
+          sy = a.y + (dirPrimary * a.height) / 2;
+        const tx = b.x,
+          ty = b.y - (dirPrimary * b.height) / 2;
         const midY = (sy + ty) / 2;
         path = `M ${r1(sx)} ${r1(sy)} V ${r1(midY)} H ${r1(tx)} V ${r1(ty)}`;
         if (e.arrow) arrowPoints = arrowHead(tx, ty, 0, dirPrimary);
-        labelX = sx; labelY = midY;
+        labelX = sx;
+        labelY = midY;
       }
     } else {
       const off = BACK_OFFSET + BACK_STEP * backIndex++;
       if (horizontal) {
-        const sx = a.x, sy = a.y + a.height / 2;
-        const tx = b.x, ty = b.y + b.height / 2;
+        const sx = a.x,
+          sy = a.y + a.height / 2;
+        const tx = b.x,
+          ty = b.y + b.height / 2;
         const laneY = Math.max(a.y + a.height / 2, b.y + b.height / 2) + off;
         path = `M ${r1(sx)} ${r1(sy)} V ${r1(laneY)} H ${r1(tx)} V ${r1(ty)}`;
         if (e.arrow) arrowPoints = arrowHead(tx, ty, 0, -1);
-        labelX = tx; labelY = laneY;
+        labelX = tx;
+        labelY = laneY;
       } else {
-        const sx = a.x + a.width / 2, sy = a.y;
-        const tx = b.x + b.width / 2, ty = b.y;
+        const sx = a.x + a.width / 2,
+          sy = a.y;
+        const tx = b.x + b.width / 2,
+          ty = b.y;
         const laneX = Math.max(a.x + a.width / 2, b.x + b.width / 2) + off;
         path = `M ${r1(sx)} ${r1(sy)} H ${r1(laneX)} V ${r1(ty)} H ${r1(tx)}`;
         if (e.arrow) arrowPoints = arrowHead(tx, ty, -1, 0);
-        labelX = laneX; labelY = (sy + ty) / 2;
+        labelX = laneX;
+        labelY = (sy + ty) / 2;
       }
     }
-    return { from: e.from, to: e.to, label: e.label, arrow: e.arrow, path, arrowPoints, labelX: r1(labelX), labelY: r1(labelY) };
+    return {
+      from: e.from,
+      to: e.to,
+      label: e.label,
+      arrow: e.arrow,
+      path,
+      arrowPoints,
+      labelX: r1(labelX),
+      labelY: r1(labelY),
+    };
   });
 
   if (ordered.length === 0) return { direction, nodes: [], edges: [], width: 0, height: 0 };

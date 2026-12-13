@@ -1,10 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import {
-  initialSendState,
-  isSendBusy,
-  reduceSend,
-  rollbackOptimistic,
-} from '../src/lib/sendState';
+import { initialSendState, isSendBusy, reduceSend, rollbackOptimistic } from '../src/lib/sendState';
 
 /**
  * Ticket #145: the send-and-settle lifecycle is one explicit reducer, so the
@@ -18,7 +13,11 @@ test('a send walks idle -> submitting -> streaming -> reloading -> settled', () 
   let state = initialSendState(CONV);
   expect(state.phase).toBe('idle');
 
-  state = reduceSend(state, { type: 'submit', conversationId: CONV, optimisticMessageId: 'local-1' });
+  state = reduceSend(state, {
+    type: 'submit',
+    conversationId: CONV,
+    optimisticMessageId: 'local-1',
+  });
   expect(state).toMatchObject({
     conversationId: CONV,
     phase: 'submitting',
@@ -71,7 +70,11 @@ test('a stale reload cannot settle the attempt that replaced it', () => {
   });
   state = reduceSend(state, { type: 'terminal', conversationId: CONV });
   // A new send starts before the previous reload lands.
-  state = reduceSend(state, { type: 'submit', conversationId: CONV, optimisticMessageId: 'local-2' });
+  state = reduceSend(state, {
+    type: 'submit',
+    conversationId: CONV,
+    optimisticMessageId: 'local-2',
+  });
   expect(state.phase).toBe('submitting');
 
   state = reduceSend(state, { type: 'canonicalLoaded', conversationId: CONV });
@@ -87,11 +90,19 @@ test('a refused send rolls back only its own optimistic turn', () => {
   });
   state = reduceSend(state, { type: 'refused', conversationId: CONV, message: 'audio_too_large' });
 
-  expect(state).toMatchObject({ phase: 'idle', optimisticMessageId: '', runId: '', error: 'audio_too_large' });
+  expect(state).toMatchObject({
+    phase: 'idle',
+    optimisticMessageId: '',
+    runId: '',
+    error: 'audio_too_large',
+  });
   expect(isSendBusy(state)).toBe(false);
 
   const messages = [{ id: 'm1' }, { id: 'local-2' }, { id: 'm3' }];
-  expect(rollbackOptimistic(messages, 'local-2').map((message) => message.id)).toEqual(['m1', 'm3']);
+  expect(rollbackOptimistic(messages, 'local-2').map((message) => message.id)).toEqual([
+    'm1',
+    'm3',
+  ]);
 });
 
 test('actions from another conversation never move this lifecycle', () => {
@@ -101,9 +112,13 @@ test('actions from another conversation never move this lifecycle', () => {
     optimisticMessageId: 'local-1',
   });
 
-  expect(reduceSend(submitted, { type: 'streamStarted', conversationId: 'conv-b', runId: 'r9' })).toBe(submitted);
+  expect(
+    reduceSend(submitted, { type: 'streamStarted', conversationId: 'conv-b', runId: 'r9' }),
+  ).toBe(submitted);
   expect(reduceSend(submitted, { type: 'terminal', conversationId: 'conv-b' })).toBe(submitted);
-  expect(reduceSend(submitted, { type: 'refused', conversationId: 'conv-b', message: 'x' })).toBe(submitted);
+  expect(reduceSend(submitted, { type: 'refused', conversationId: 'conv-b', message: 'x' })).toBe(
+    submitted,
+  );
 });
 
 test('a restored snapshot resumes the lifecycle at the phase it really is in', () => {
@@ -147,42 +162,64 @@ async function watchAnswer(page: Page): Promise<void> {
   });
 }
 
-test('the streamed answer never blinks out between the terminal event and canonical history', async ({ page }) => {
+test('the streamed answer never blinks out between the terminal event and canonical history', async ({
+  page,
+}) => {
   // A slow canonical reload widens the post-terminal window that used to flash.
   await page.goto('/?fake=1&step=60&reload=400');
   await watchAnswer(page);
 
   await page.getByTestId('composer-input').fill('What is a context note?');
   await page.getByTestId('send-button').click();
-  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, { timeout: 15_000 });
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, {
+    timeout: 15_000,
+  });
 
   const watch = await page.evaluate(
-    () => (window as unknown as { __answerWatch: { seen: boolean; flickers: number } }).__answerWatch,
+    () =>
+      (window as unknown as { __answerWatch: { seen: boolean; flickers: number } }).__answerWatch,
   );
   expect(watch.seen).toBe(true);
   expect(watch.flickers).toBe(0);
 });
 
-test('a refused send keeps its attachments and leaves no optimistic turn behind', async ({ page }) => {
+test('a refused send keeps its attachments and leaves no optimistic turn behind', async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     const stamp = '2026-11-29T00:00:00.000Z';
-    localStorage.setItem('sasmita.connections.v1', JSON.stringify({
-      profiles: [{
-        id: 'profile-ok', kind: 'openai-compatible', displayName: 'Gate provider',
-        baseUrl: 'https://gate.test/v1', auth: '', headers: null,
-        createdAt: stamp, updatedAt: stamp,
-      }],
-      models: {
-        'profile-ok': [{
-          id: 'model-no-audio',
-          capabilities: {
-            tools: 'supported', vision: 'supported', audioInput: 'unsupported',
-            videoInput: 'unknown', contextWindow: null,
+    localStorage.setItem(
+      'sasmita.connections.v1',
+      JSON.stringify({
+        profiles: [
+          {
+            id: 'profile-ok',
+            kind: 'openai-compatible',
+            displayName: 'Gate provider',
+            baseUrl: 'https://gate.test/v1',
+            auth: '',
+            headers: null,
+            createdAt: stamp,
+            updatedAt: stamp,
           },
-          limitedSupport: false,
-        }],
-      },
-    }));
+        ],
+        models: {
+          'profile-ok': [
+            {
+              id: 'model-no-audio',
+              capabilities: {
+                tools: 'supported',
+                vision: 'supported',
+                audioInput: 'unsupported',
+                videoInput: 'unknown',
+                contextWindow: null,
+              },
+              limitedSupport: false,
+            },
+          ],
+        },
+      }),
+    );
   });
   await page.goto('/?fake=1&audio=1');
   await page.getByTestId('attach-button').click();
@@ -202,5 +239,7 @@ test('a refused send keeps its attachments and leaves no optimistic turn behind'
   await page.getByTestId('composer-input').fill('Ringkas ini');
   await page.getByTestId('send-button').click();
   await expect(page.getByTestId('user-message')).toHaveCount(1);
-  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, { timeout: 15_000 });
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, {
+    timeout: 15_000,
+  });
 });

@@ -29,20 +29,22 @@ export interface ArtifactIPC {
   openArtifactWindow(uri: string): Promise<void>;
 }
 
-const listArtifactsBinding = bind<[], ArtifactRecord[]>(
-  'shellService.ListArtifacts', () => [],
-);
+const listArtifactsBinding = bind<[], ArtifactRecord[]>('shellService.ListArtifacts', () => []);
 const openArtifactBinding = bind<[string], ArtifactRecord | null>(
-  'shellService.OpenArtifact', (id: string) => [id],
+  'shellService.OpenArtifact',
+  (id: string) => [id],
 );
 const recoverArtifactBinding = bind<[string], void>(
-  'shellService.RecoverArtifact', (id: string) => [id],
+  'shellService.RecoverArtifact',
+  (id: string) => [id],
 );
 const openArtifactWindowBinding = bind<[string], void>(
-  'shellService.OpenArtifactWindow', (uri: string) => [uri],
+  'shellService.OpenArtifactWindow',
+  (uri: string) => [uri],
 );
 const reportLiveArtifactsBinding = bind<[string[]], void>(
-  'shellService.ReportLiveArtifacts', (ids: string[]) => [ids],
+  'shellService.ReportLiveArtifacts',
+  (ids: string[]) => [ids],
 );
 
 export function reportLiveArtifacts(ids: string[]): void {
@@ -82,8 +84,20 @@ export const fixtureArtifacts: ArtifactRecord[] = [
     runtimeVersion: 'artifact-runtime/1',
     status: 'ok',
     versions: [
-      { version: 1, ref: 'artifact://abc123#v1', sha256: 'a1b2c3d4e5f6', sizeBytes: 2048, sourceKind: 'jsx' },
-      { version: 2, ref: 'artifact://abc123#v2', sha256: 'f6e5d4c3b2a1', sizeBytes: 2176, sourceKind: 'jsx' },
+      {
+        version: 1,
+        ref: 'artifact://abc123#v1',
+        sha256: 'a1b2c3d4e5f6',
+        sizeBytes: 2048,
+        sourceKind: 'jsx',
+      },
+      {
+        version: 2,
+        ref: 'artifact://abc123#v2',
+        sha256: 'f6e5d4c3b2a1',
+        sizeBytes: 2176,
+        sourceKind: 'jsx',
+      },
     ],
   },
   {
@@ -94,13 +108,24 @@ export const fixtureArtifacts: ArtifactRecord[] = [
     sourceKind: 'html',
     runtimeVersion: 'artifact-runtime/1',
     status: 'froze_view',
-    versions: [{ version: 1, ref: 'artifact://def456#v1', sha256: '0123456789ab', sizeBytes: 512, sourceKind: 'html' }],
+    versions: [
+      {
+        version: 1,
+        ref: 'artifact://def456#v1',
+        sha256: '0123456789ab',
+        sizeBytes: 512,
+        sourceKind: 'html',
+      },
+    ],
   },
 ];
 
 /** Declared data refs the host resolves for getData(ref) (Tier 2 manifest). */
 export const fixtureArtifactData: Record<string, unknown> = {
-  'artifact://data/points': [{ x: 1, y: 2 }, { x: 2, y: 3 }],
+  'artifact://data/points': [
+    { x: 1, y: 2 },
+    { x: 2, y: 3 },
+  ],
 };
 
 /** An artifact whose source is still streaming and has not been stored yet. */

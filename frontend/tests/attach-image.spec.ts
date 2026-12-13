@@ -19,14 +19,18 @@ async function attachSendAndRestart(page: Page, question: string): Promise<void>
   await expect(page.getByTestId('attachment-chip')).toHaveCount(0);
   await expect(page.getByTestId('bubble-image')).toHaveCount(1);
 
-  await expect.poll(() =>
-    page.evaluate(() => {
-      const state = JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}') as {
-        mediaIdsByRun?: Record<string, string[]>;
-      };
-      return Object.values(state.mediaIdsByRun ?? {}).flat().includes('media-image-1');
-    }),
-  ).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const state = JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}') as {
+          mediaIdsByRun?: Record<string, string[]>;
+        };
+        return Object.values(state.mediaIdsByRun ?? {})
+          .flat()
+          .includes('media-image-1');
+      }),
+    )
+    .toBe(true);
 
   // Restart: canonical history must still show what the model saw.
   await page.reload();
@@ -34,7 +38,9 @@ async function attachSendAndRestart(page: Page, question: string): Promise<void>
   await expect(page.getByTestId('user-message')).toContainText(question);
 }
 
-test('attach an image, see a chip, send it, and keep the bubble after restart (ID)', async ({ page }) => {
+test('attach an image, see a chip, send it, and keep the bubble after restart (ID)', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&image=1');
   await attachSendAndRestart(page, 'Apa isi papan ini?');
   await expect(page.getByTestId('bubble-image')).toHaveAttribute('alt', 'whiteboard.png');

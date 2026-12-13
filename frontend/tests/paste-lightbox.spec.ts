@@ -14,9 +14,11 @@ async function pasteImage(page: Page, name: string): Promise<void> {
       const file = new File([new Uint8Array(signature)], fileName, { type: 'image/png' });
       const data = new DataTransfer();
       data.items.add(file);
-      document.querySelector('[data-testid="composer-input"]')!.dispatchEvent(
-        new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }),
-      );
+      document
+        .querySelector('[data-testid="composer-input"]')!
+        .dispatchEvent(
+          new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }),
+        );
     },
     { fileName: name, signature: PNG_SIGNATURE },
   );
@@ -30,9 +32,11 @@ async function dropImages(page: Page, names: string[]): Promise<void> {
         for (const name of fileNames) {
           data.items.add(new File([new Uint8Array(signature)], name, { type: 'image/png' }));
         }
-        document.querySelector('[data-testid="composer"]')!.dispatchEvent(
-          new DragEvent(eventType, { bubbles: true, cancelable: true, dataTransfer: data }),
-        );
+        document
+          .querySelector('[data-testid="composer"]')!
+          .dispatchEvent(
+            new DragEvent(eventType, { bubbles: true, cancelable: true, dataTransfer: data }),
+          );
       },
       { fileNames: names, signature: PNG_SIGNATURE, eventType: type },
     );
@@ -51,7 +55,9 @@ async function mediaIdsByRun(page: Page): Promise<string[]> {
   });
 }
 
-test('pasting an image imports it through the typed attach path and sends only its ID', async ({ page }) => {
+test('pasting an image imports it through the typed attach path and sends only its ID', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await pasteImage(page, 'pasted.png');
   await expect(page.getByTestId('attachment-chip')).toContainText('pasted.png');
@@ -71,10 +77,14 @@ test('pasting an image imports it through the typed attach path and sends only i
   await page.getByTestId('composer-input').fill('jelaskan');
   await page.getByTestId('send-button').click();
   await expect(page.getByTestId('bubble-image')).toHaveCount(1);
-  await expect.poll(async () => (await mediaIdsByRun(page)).some((id) => id.startsWith('media-paste-'))).toBe(true);
+  await expect
+    .poll(async () => (await mediaIdsByRun(page)).some((id) => id.startsWith('media-paste-')))
+    .toBe(true);
 });
 
-test('dropping files shows a drop target and attaches several images as a grid', async ({ page }) => {
+test('dropping files shows a drop target and attaches several images as a grid', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await dropImages(page, ['alpha.png', 'beta.png']);
   await expect(page.getByTestId('attachment-chip')).toHaveCount(2);
@@ -82,7 +92,9 @@ test('dropping files shows a drop target and attaches several images as a grid',
   await page.getByTestId('composer-input').fill('dua gambar');
   await page.getByTestId('send-button').click();
   await expect(page.getByTestId('bubble-image')).toHaveCount(2);
-  expect(await page.getByTestId('bubble-media').evaluate((el) => getComputedStyle(el).display)).toBe('grid');
+  expect(
+    await page.getByTestId('bubble-media').evaluate((el) => getComputedStyle(el).display),
+  ).toBe('grid');
   await expect.poll(async () => (await mediaIdsByRun(page)).length).toBe(2);
 });
 
@@ -104,7 +116,9 @@ test('a sent image opens a keyboard-reachable lightbox that Esc closes', async (
   await expect(page.getByTestId('lightbox')).toHaveCount(0);
 });
 
-test('off-screen bubble media unloads like a parked artifact and reloads in view', async ({ page }) => {
+test('off-screen bubble media unloads like a parked artifact and reloads in view', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&image=1');
   await page.getByTestId('attach-button').click();
   await page.getByTestId('composer-input').fill('simpan');
@@ -116,7 +130,8 @@ test('off-screen bubble media unloads like a parked artifact and reloads in view
   expect(preview).toBeTruthy();
 
   await page.evaluate(() => {
-    (document.querySelector('[data-testid="thread"]') as HTMLElement).style.transform = 'translateY(-4000px)';
+    (document.querySelector('[data-testid="thread"]') as HTMLElement).style.transform =
+      'translateY(-4000px)';
   });
   await expect.poll(() => image.getAttribute('data-media-view')).toBe('parked');
   expect(await image.getAttribute('src')).not.toBe(preview);

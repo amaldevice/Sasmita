@@ -42,7 +42,11 @@ test('list, detail, docs and delete flow (ID)', async ({ page }) => {
   await expect(page.getByTestId('project-row')).toHaveCount(3);
 
   // Detail of the seeded project: its chat opens the conversation.
-  await page.getByTestId('project-row').filter({ hasText: 'Work' }).getByTestId('project-open').click();
+  await page
+    .getByTestId('project-row')
+    .filter({ hasText: 'Work' })
+    .getByTestId('project-open')
+    .click();
   await expect(page.getByTestId('project-detail-name')).toHaveText('Work');
   await expect(page.getByTestId('project-conversation')).toHaveCount(1);
   await expect(page.getByTestId('project-conversation').first()).toContainText('First chat');
@@ -51,19 +55,27 @@ test('list, detail, docs and delete flow (ID)', async ({ page }) => {
   await page.getByTestId('project-instructions').fill('Fokus Q4.');
   await page.getByTestId('project-instructions-save').click();
   await page.getByTestId('project-back').click();
-  await page.getByTestId('project-row').filter({ hasText: 'Work' }).getByTestId('project-open').click();
+  await page
+    .getByTestId('project-row')
+    .filter({ hasText: 'Work' })
+    .getByTestId('project-open')
+    .click();
   await expect(page.getByTestId('project-instructions')).toHaveValue('Fokus Q4.');
 
   // Docs: a markdown import is indexed; a scan PDF explains its status.
   await page
     .getByTestId('doc-import-input')
-    .setInputFiles([{ name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Halo\n\nIsi.\n') }]);
+    .setInputFiles([
+      { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Halo\n\nIsi.\n') },
+    ]);
   await expect(page.getByTestId('doc-row')).toHaveCount(1);
   await expect(page.getByTestId('doc-row').first()).toContainText('notes');
   await expect(page.getByTestId('doc-row').first()).toContainText('Indexed');
   await page
     .getByTestId('doc-import-input')
-    .setInputFiles([{ name: 'scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 scan\n') }]);
+    .setInputFiles([
+      { name: 'scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 scan\n') },
+    ]);
   await expect(page.getByTestId('doc-row')).toHaveCount(2);
   const scanRow = page.getByTestId('doc-row').filter({ hasText: 'scan' });
   await expect(scanRow).toContainText('Tanpa teks (scan)');
@@ -84,7 +96,9 @@ test('list, detail, docs and delete flow (ID)', async ({ page }) => {
   await expect(confirm).toContainText('Tanpa proyek');
   await page.getByTestId('delete-project-confirm-button').click();
   await expect(page.getByTestId('project-row')).toHaveCount(2);
-  await expect(page.getByTestId('project-row').filter({ hasText: 'Kerjaan Kantor' })).toHaveCount(0);
+  await expect(page.getByTestId('project-row').filter({ hasText: 'Kerjaan Kantor' })).toHaveCount(
+    0,
+  );
 });
 
 test('the same workspace uses English copy (EN)', async ({ page }) => {
@@ -106,7 +120,9 @@ test('the same workspace uses English copy (EN)', async ({ page }) => {
 
   await page
     .getByTestId('doc-import-input')
-    .setInputFiles([{ name: 'scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 scan\n') }]);
+    .setInputFiles([
+      { name: 'scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 scan\n') },
+    ]);
   await expect(page.getByTestId('doc-row').first()).toContainText('No text (scan)');
   await expect(page.getByTestId('doc-row').first()).toContainText('without a text layer');
 });

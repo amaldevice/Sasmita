@@ -36,7 +36,9 @@ test('theme switches dark/light tokens and persists across reload', async ({ pag
 
   await page.getByTestId('toggle-theme').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  const lightBackground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const lightBackground = await page.evaluate(
+    () => getComputedStyle(document.body).backgroundColor,
+  );
   expect(lightBackground).not.toBe(darkBackground);
   expect(lightBackground).toBe('rgb(248, 243, 236)'); // DESIGN.md --ground, light
 
@@ -77,12 +79,16 @@ test('settings view offers explicit theme and language choices', async ({ page }
 test('search finds conversations by title and by message text', async ({ page }) => {
   await page.getByTestId('composer-input').fill('why is a context note useful');
   await page.getByTestId('send-button').click();
-  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, { timeout: 15_000 });
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, {
+    timeout: 15_000,
+  });
 
   await page.getByTestId('nav-search').click();
   await page.getByTestId('search-input').fill('context');
   await page.getByTestId('search-submit').click();
-  await expect(page.getByTestId('search-result').first()).toContainText('why is a context note useful');
+  await expect(page.getByTestId('search-result').first()).toContainText(
+    'why is a context note useful',
+  );
 
   // Titles are indexed too: a rename must immediately change search hits.
   await page.getByTestId('search-result').first().click();
@@ -106,7 +112,9 @@ test('rename and move a conversation; no folder without a project', async ({ pag
   await page.getByTestId('rename-save').click();
   // The recent-chat row carries the project badge alongside the title (#178).
   await expect(page.getByTestId('recent-conversation').first()).toContainText('Renamed chat');
-  await expect(page.getByTestId('recent-conversation').first().getByTestId('project-badge')).toHaveText('Work');
+  await expect(
+    page.getByTestId('recent-conversation').first().getByTestId('project-badge'),
+  ).toHaveText('Work');
   await expect(page.getByRole('heading', { name: 'Renamed chat' })).toBeVisible();
 
   await page.getByTestId('conversation-menu').click();
@@ -120,6 +128,8 @@ test('rename and move a conversation; no folder without a project', async ({ pag
 
 test('reduced motion removes the rail transition', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const duration = await page.getByTestId('sidebar').evaluate((el) => getComputedStyle(el).transitionDuration);
+  const duration = await page
+    .getByTestId('sidebar')
+    .evaluate((el) => getComputedStyle(el).transitionDuration);
   expect(duration).toBe('0s');
 });

@@ -27,7 +27,9 @@ test('outline approval, section states, pause and resume', async ({ page }) => {
 
   await page.getByTestId('report-approve').click();
   await expect
-    .poll(() => page.getByTestId('report-section').nth(0).getAttribute('data-state'), { timeout: 10_000 })
+    .poll(() => page.getByTestId('report-section').nth(0).getAttribute('data-state'), {
+      timeout: 10_000,
+    })
     .toBe('done');
   await expect(page.getByTestId('report-section').nth(0)).toHaveAttribute('data-state', 'done');
   await expect(page.getByTestId('report-budget-used')).not.toHaveText('0');
@@ -61,7 +63,9 @@ test('report resumes at the next queued section after restart', async ({ page })
   await page.getByTestId('report-create').click();
   await page.getByTestId('report-approve').click();
   await expect
-    .poll(() => page.getByTestId('report-section').nth(0).getAttribute('data-state'), { timeout: 10_000 })
+    .poll(() => page.getByTestId('report-section').nth(0).getAttribute('data-state'), {
+      timeout: 10_000,
+    })
     .toBe('done');
 
   await page.reload();
@@ -141,7 +145,10 @@ test('report labels are translated', async ({ page }) => {
   await page.getByTestId('nav-report').click();
   await expect(page.getByTestId('report-new')).toHaveText('New report');
   await expect(page.getByTestId('report-add-outline')).toHaveText('Add section');
-  await expect(page.getByTestId('report-budget-input')).toHaveAttribute('aria-label', 'Token budget');
+  await expect(page.getByTestId('report-budget-input')).toHaveAttribute(
+    'aria-label',
+    'Token budget',
+  );
   await page.getByTestId('report-outline-title').nth(0).fill('Pendahuluan');
   await page.getByTestId('report-create').click();
   await expect(page.getByTestId('report-export')).toHaveText('Export report');
@@ -177,7 +184,9 @@ test('editing a section appends versions and preserves the approved version', as
   await page.getByTestId('report-continue').click();
   await expect(page.getByTestId('report-section-version')).toHaveText(/Versi 4/);
 
-  const state = await page.evaluate(() => JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}'));
+  const state = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}'),
+  );
   const versions = state.generations[0].sections[0].versions;
   expect(versions).toHaveLength(4);
   expect(versions[0].approved).toBe(true);
@@ -259,7 +268,9 @@ test('pause and cancel stay usable while a run streams', async ({ page }) => {
 });
 
 /** Each export appends a version to one artifact; earlier exports survive. */
-test('export produces a versioned artifact without overwriting earlier exports', async ({ page }) => {
+test('export produces a versioned artifact without overwriting earlier exports', async ({
+  page,
+}) => {
   skipHiddenReport();
   await createFinishedReport(page);
 
@@ -268,7 +279,9 @@ test('export produces a versioned artifact without overwriting earlier exports',
   await page.getByTestId('report-export').click();
   await expect(page.getByTestId('report-notice')).toContainText('Versi 2');
 
-  const state = await page.evaluate(() => JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}'));
+  const state = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}'),
+  );
   const exports = state.reportExports;
   expect(exports).toHaveLength(2);
   expect(exports[0].artifactId).toBe(exports[1].artifactId);

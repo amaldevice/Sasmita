@@ -22,7 +22,9 @@ test('acp approval card offers allow-once and deny only, then completes', async 
 
   await page.getByTestId('approve-once').click();
   await expect(card).toHaveCount(0);
-  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText('Selesai.', { timeout: 15_000 });
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText('Selesai.', {
+    timeout: 15_000,
+  });
 });
 
 test('acp approval card renders in English without always-allow', async ({ page }) => {

@@ -10,7 +10,10 @@ import type { ModelInfo } from './connections';
  */
 
 function tokensOf(value: string): string[] {
-  return value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
 }
 
 function isSubsequence(needle: string, haystack: string): boolean {

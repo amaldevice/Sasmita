@@ -120,7 +120,9 @@ test('ACP presets fill the form; a missing binary is disabled and localized', as
 
   await expect(page.getByTestId('acp-presets')).toBeVisible();
   await expect(page.getByTestId('acp-preset-codex-acp')).toBeEnabled();
-  await expect(page.getByTestId('acp-preset-codex-acp')).toContainText('/opt/homebrew/bin/codex-acp');
+  await expect(page.getByTestId('acp-preset-codex-acp')).toContainText(
+    '/opt/homebrew/bin/codex-acp',
+  );
   await expect(page.getByTestId('acp-preset-agy-acp')).toBeDisabled();
   await expect(page.getByTestId('acp-preset-agy-acp')).toContainText('Belum terinstall (agy)');
 
@@ -168,8 +170,12 @@ test('ACP presets fill the form; a missing binary is disabled and localized', as
   const provider = page.getByTestId('provider-select');
   await expect(provider).toBeVisible();
   await expect(provider.locator('option', { hasText: 'Antigravity Manual' })).toBeDisabled();
-  await expect(provider.locator('option', { hasText: 'Antigravity Manual' })).toContainText('Belum terinstall (agy)');
-  await expect(provider.locator('option', { hasText: 'Codex (ChatGPT subscription)' })).toBeEnabled();
+  await expect(provider.locator('option', { hasText: 'Antigravity Manual' })).toContainText(
+    'Belum terinstall (agy)',
+  );
+  await expect(
+    provider.locator('option', { hasText: 'Codex (ChatGPT subscription)' }),
+  ).toBeEnabled();
 });
 
 /** Every connection label follows the selected locale — no ID leakage in EN. */

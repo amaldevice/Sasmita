@@ -2,7 +2,14 @@ import type { UsageData } from './usage';
 
 export type Role = 'system' | 'user' | 'assistant';
 
-export type ShellView = 'chat' | 'baca' | 'search' | 'projects' | 'artifacts' | 'report' | 'settings';
+export type ShellView =
+  | 'chat'
+  | 'baca'
+  | 'search'
+  | 'projects'
+  | 'artifacts'
+  | 'report'
+  | 'settings';
 
 /** Long-form report vocabulary (TAD §12, ticket #86). */
 export type SectionState = 'queued' | 'drafting' | 'done' | 'approved';

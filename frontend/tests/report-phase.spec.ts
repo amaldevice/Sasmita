@@ -14,7 +14,13 @@ test('report controls follow task status and phase', () => {
   expect(canResume('awaiting_outline')).toBe(false);
 
   expect(canPause('drafting')).toBe(true);
-  for (const status of ['awaiting_outline', 'paused', 'completed', 'cancelled', 'failed'] as const) {
+  for (const status of [
+    'awaiting_outline',
+    'paused',
+    'completed',
+    'cancelled',
+    'failed',
+  ] as const) {
     expect(canPause(status)).toBe(false);
   }
 

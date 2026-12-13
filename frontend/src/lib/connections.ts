@@ -57,10 +57,14 @@ export type Modality = 'image' | 'audio' | 'video';
 export function capabilityOf(model: ModelInfo | undefined, modality: Modality): CapabilityState {
   if (!model) return 'unknown';
   switch (modality) {
-    case 'image': return model.capabilities.vision;
-    case 'audio': return model.capabilities.audioInput;
-    case 'video': return model.capabilities.videoInput;
-    default: return 'unknown';
+    case 'image':
+      return model.capabilities.vision;
+    case 'audio':
+      return model.capabilities.audioInput;
+    case 'video':
+      return model.capabilities.videoInput;
+    default:
+      return 'unknown';
   }
 }
 
@@ -159,10 +163,7 @@ const bindings = {
   ),
   deleteProfile: bind<[string], void>('shellService.DeleteProviderProfile', (id) => [id]),
   listModels: bind<[string], ModelInfo[]>('shellService.ListModels', (id) => [id]),
-  testConnection: bind<[string], ConnectionResult>(
-    'shellService.TestConnection',
-    (id) => [id],
-  ),
+  testConnection: bind<[string], ConnectionResult>('shellService.TestConnection', (id) => [id]),
   listACPAgentCatalog: bind<[], ACPAgent[]>('shellService.ListACPAgentCatalog', () => []),
   launchACPTerminal: bind<[string, string], void>(
     'shellService.LaunchACPTerminal',
@@ -233,16 +234,22 @@ function baseline(): StoredState {
         {
           id: 'model-a',
           capabilities: {
-            tools: 'unknown', vision: 'unknown', audioInput: 'unknown',
-            videoInput: 'unknown', contextWindow: null,
+            tools: 'unknown',
+            vision: 'unknown',
+            audioInput: 'unknown',
+            videoInput: 'unknown',
+            contextWindow: null,
           },
           limitedSupport: false,
         },
         {
           id: 'model-b',
           capabilities: {
-            tools: 'supported', vision: 'unsupported', audioInput: 'supported',
-            videoInput: 'unsupported', contextWindow: 200000,
+            tools: 'supported',
+            vision: 'unsupported',
+            audioInput: 'supported',
+            videoInput: 'unsupported',
+            contextWindow: 200000,
           },
           limitedSupport: true,
         },
@@ -253,11 +260,54 @@ function baseline(): StoredState {
 
 /** Mirrors the Go catalog subset the fake scenarios exercise. */
 export const FAKE_ACP_CATALOG: ACPAgent[] = [
-  { name: 'codex-acp', displayName: 'Codex (ChatGPT subscription)', binary: 'codex-acp', transport: 'acp-stdio', installed: true, path: '/opt/homebrew/bin/codex-acp', installCommand: 'npm install -g @agentclientprotocol/codex-acp', signInCommand: 'codex login' },
-  { name: 'claude', displayName: 'Claude Code', binary: 'claude', transport: 'cli', installed: true, path: '/usr/local/bin/claude', installCommand: 'curl -fsSL https://claude.ai/install.sh | bash', signInCommand: 'claude' },
-  { name: 'agy-acp', displayName: 'Antigravity (subscription)', binary: 'agy', transport: 'acp-stdio', installed: false, installCommand: 'curl -fsSL antigravity.google/cli/install.sh | bash', signInCommand: 'agy' },
-  { name: 'gemini', displayName: 'Gemini CLI (API key)', binary: 'gemini', transport: 'acp-stdio', installed: true, path: '/opt/homebrew/bin/gemini', installCommand: 'npm install -g @google/gemini-cli', signInCommand: 'gemini' },
-  { name: 'commandcode-acp', displayName: 'Command Code', binary: 'cmd', transport: 'acp-stdio', installed: false, installCommand: 'npm i -g command-code@latest', signInCommand: 'cmd login' },
+  {
+    name: 'codex-acp',
+    displayName: 'Codex (ChatGPT subscription)',
+    binary: 'codex-acp',
+    transport: 'acp-stdio',
+    installed: true,
+    path: '/opt/homebrew/bin/codex-acp',
+    installCommand: 'npm install -g @agentclientprotocol/codex-acp',
+    signInCommand: 'codex login',
+  },
+  {
+    name: 'claude',
+    displayName: 'Claude Code',
+    binary: 'claude',
+    transport: 'cli',
+    installed: true,
+    path: '/usr/local/bin/claude',
+    installCommand: 'curl -fsSL https://claude.ai/install.sh | bash',
+    signInCommand: 'claude',
+  },
+  {
+    name: 'agy-acp',
+    displayName: 'Antigravity (subscription)',
+    binary: 'agy',
+    transport: 'acp-stdio',
+    installed: false,
+    installCommand: 'curl -fsSL antigravity.google/cli/install.sh | bash',
+    signInCommand: 'agy',
+  },
+  {
+    name: 'gemini',
+    displayName: 'Gemini CLI (API key)',
+    binary: 'gemini',
+    transport: 'acp-stdio',
+    installed: true,
+    path: '/opt/homebrew/bin/gemini',
+    installCommand: 'npm install -g @google/gemini-cli',
+    signInCommand: 'gemini',
+  },
+  {
+    name: 'commandcode-acp',
+    displayName: 'Command Code',
+    binary: 'cmd',
+    transport: 'acp-stdio',
+    installed: false,
+    installCommand: 'npm i -g command-code@latest',
+    signInCommand: 'cmd login',
+  },
 ];
 
 /** Fake IPC for seam 2. Keys are never stored here or rendered by the UI. */
@@ -317,8 +367,11 @@ export class FakeConnectionIPC implements ConnectionIPC {
       {
         id: fallbackModel,
         capabilities: {
-          tools: 'unknown', vision: 'unknown', audioInput: 'unknown',
-          videoInput: 'unknown', contextWindow: null,
+          tools: 'unknown',
+          vision: 'unknown',
+          audioInput: 'unknown',
+          videoInput: 'unknown',
+          contextWindow: null,
         },
         limitedSupport: false,
       },
@@ -371,12 +424,22 @@ export class FakeConnectionIPC implements ConnectionIPC {
     }
     const profile = this.load().profiles.find((item) => item.id === profileId);
     if (profile?.kind === 'acp' && !(profile.acpCommand ?? '').trim()) {
-      const entry = FAKE_ACP_CATALOG.find((item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase());
+      const entry = FAKE_ACP_CATALOG.find(
+        (item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase(),
+      );
       if (!entry) {
-        return { ok: false, code: 'acp_unknown_adapter', message: `Unknown ACP adapter ${profile.acpAdapter}.` };
+        return {
+          ok: false,
+          code: 'acp_unknown_adapter',
+          message: `Unknown ACP adapter ${profile.acpAdapter}.`,
+        };
       }
       if (!entry.installed) {
-        return { ok: false, code: 'acp_binary_missing', message: `Binary ${entry.binary} not found.` };
+        return {
+          ok: false,
+          code: 'acp_binary_missing',
+          message: `Binary ${entry.binary} not found.`,
+        };
       }
     }
     return { ok: true, code: 'ok', message: 'Connected.' };

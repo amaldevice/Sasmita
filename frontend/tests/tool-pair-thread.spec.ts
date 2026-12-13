@@ -25,10 +25,28 @@ test('tool-pair records never render empty bubbles', async ({ page }) => {
           'conv-tools': {
             conversation,
             messages: [
-              { id: 'u1', conversationId: 'conv-tools', role: 'user', text: 'compute for me', createdAt: now },
-              { id: 'a1', conversationId: 'conv-tools', role: 'assistant', text: '', createdAt: now },
+              {
+                id: 'u1',
+                conversationId: 'conv-tools',
+                role: 'user',
+                text: 'compute for me',
+                createdAt: now,
+              },
+              {
+                id: 'a1',
+                conversationId: 'conv-tools',
+                role: 'assistant',
+                text: '',
+                createdAt: now,
+              },
               { id: 'u2', conversationId: 'conv-tools', role: 'user', text: '', createdAt: now },
-              { id: 'a2', conversationId: 'conv-tools', role: 'assistant', text: 'The answer is 2.', createdAt: now },
+              {
+                id: 'a2',
+                conversationId: 'conv-tools',
+                role: 'assistant',
+                text: 'The answer is 2.',
+                createdAt: now,
+              },
             ],
           },
         },

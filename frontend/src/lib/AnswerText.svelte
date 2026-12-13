@@ -19,10 +19,10 @@
   <Markdown {text} {sources} {onCite} {onArtifact} />
 </div>
 
-
 <style>
   .answer-body {
-    font-size: 16px; max-width: 68ch;
+    font-size: 16px;
+    max-width: 68ch;
     color: color-mix(in oklab, var(--text) 90%, var(--mute));
   }
 </style>

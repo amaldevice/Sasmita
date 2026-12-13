@@ -31,7 +31,7 @@ const actions: Record<string, string> = {
 };
 
 const impacts: Record<string, string> = {
-  "Ditolak: tool ini tidak ada dalam daftar tool Mode yang sedang dipakai.":
+  'Ditolak: tool ini tidak ada dalam daftar tool Mode yang sedang dipakai.':
     "Denied: this tool is not in the active Mode's tool list.",
   'Data akan dikirim ke server; berikan persetujuan hanya jika itu yang diinginkan.':
     'Data will be sent to the server; approve only if that is what you want.',

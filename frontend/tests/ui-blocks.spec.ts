@@ -26,7 +26,10 @@ test('commit state cancels the pending patch when the block id changes', () => {
 test('mermaid parser layers a linear chain in order', () => {
   const d = parseMermaid('A[Start] --> B[Round] --> C[End]');
   expect(d.nodes.map((n) => n.label)).toEqual(['Start', 'Round', 'End']);
-  expect(d.edges.map((e) => [e.from, e.to])).toEqual([['A', 'B'], ['B', 'C']]);
+  expect(d.edges.map((e) => [e.from, e.to])).toEqual([
+    ['A', 'B'],
+    ['B', 'C'],
+  ]);
   expect(d.nodes.map((n) => n.layer)).toEqual([0, 1, 2]);
   expect(d.nodes[0].y).toBeLessThan(d.nodes[1].y);
   expect(d.nodes[1].y).toBeLessThan(d.nodes[2].y);
@@ -39,7 +42,9 @@ test('mermaid parser layers a linear chain in order', () => {
 /** Pure parser: graph LR with diamond, labeled branches and a cycle. */
 test('mermaid parser handles graph LR diamonds, labels and cycle back-edges', () => {
   const d = parseMermaid(
-    ['graph LR', 'A[Start] --> B{Valid?}', 'B -->|Yes| C[End]', 'B -->|No| B', 'C --> A'].join('\n'),
+    ['graph LR', 'A[Start] --> B{Valid?}', 'B -->|Yes| C[End]', 'B -->|No| B', 'C --> A'].join(
+      '\n',
+    ),
   );
   expect(d.direction).toBe('LR');
   expect(d.nodes.map((n) => n.label)).toEqual(['Start', 'Valid?', 'End']);
@@ -196,7 +201,10 @@ test('sliders, tabs and toggles work without a model call', async ({ page }) => 
   const recorded = await page.evaluate(() => {
     const stored = JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}');
     const runId = stored.runs?.[0]?.runId as string;
-    const events = stored.snapshots?.[runId]?.events as { type: string; payload: { patch?: Record<string, unknown> } }[];
+    const events = stored.snapshots?.[runId]?.events as {
+      type: string;
+      payload: { patch?: Record<string, unknown> };
+    }[];
     return {
       states: events.filter((event) => event.type === 'ui.state'),
       deltas: events.filter((event) => event.type === 'model.text_delta'),
@@ -230,7 +238,10 @@ test('a superseded edit is never persisted', async ({ page }) => {
   const patches = await page.evaluate(() => {
     const stored = JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}');
     const runId = stored.runs?.[0]?.runId as string;
-    const events = stored.snapshots?.[runId]?.events as { type: string; payload: { patch?: Record<string, unknown> } }[];
+    const events = stored.snapshots?.[runId]?.events as {
+      type: string;
+      payload: { patch?: Record<string, unknown> };
+    }[];
     return events.filter((event) => event.type === 'ui.state').map((event) => event.payload.patch);
   });
   expect(patches).toHaveLength(1);
@@ -248,7 +259,9 @@ test('re-renders the block from stored spec after reload', async ({ page }) => {
   await expect(page.getByTestId('ui-block')).toBeVisible();
   await expect(page.getByTestId('ui-block')).toContainText('Rounding explorer');
   await expect(page.getByTestId('ui-block').getByTestId('ui-chart-point')).toHaveCount(3);
-  await expect(page.getByTestId('ui-block').getByTestId('ui-table').locator('tbody tr')).toHaveCount(5);
+  await expect(
+    page.getByTestId('ui-block').getByTestId('ui-table').locator('tbody tr'),
+  ).toHaveCount(5);
 });
 
 /** Invalid specs fail closed to text; the agent's textual answer is preserved. */

@@ -9,20 +9,38 @@ async function seedAudioModel(page: Page): Promise<void> {
   await page.addInitScript(() => {
     try {
       const stamp = '2026-11-29T00:00:00.000Z';
-      localStorage.setItem('sasmita.connections.v1', JSON.stringify({
-        profiles: [{
-          id: 'profile-audio', kind: 'openai-compatible', displayName: 'Audio provider',
-          baseUrl: 'https://audio.test/v1', auth: '', headers: null,
-          createdAt: stamp, updatedAt: stamp,
-        }],
-        models: {
-          'profile-audio': [{
-            id: 'model-audio',
-            capabilities: { tools: 'supported', vision: 'unknown', audioInput: 'supported', videoInput: 'unknown', contextWindow: null },
-            limitedSupport: false,
-          }],
-        },
-      }));
+      localStorage.setItem(
+        'sasmita.connections.v1',
+        JSON.stringify({
+          profiles: [
+            {
+              id: 'profile-audio',
+              kind: 'openai-compatible',
+              displayName: 'Audio provider',
+              baseUrl: 'https://audio.test/v1',
+              auth: '',
+              headers: null,
+              createdAt: stamp,
+              updatedAt: stamp,
+            },
+          ],
+          models: {
+            'profile-audio': [
+              {
+                id: 'model-audio',
+                capabilities: {
+                  tools: 'supported',
+                  vision: 'unknown',
+                  audioInput: 'supported',
+                  videoInput: 'unknown',
+                  contextWindow: null,
+                },
+                limitedSupport: false,
+              },
+            ],
+          },
+        }),
+      );
     } catch {
       // about:blank has no storage; the seed runs again on the app origin.
     }
@@ -49,7 +67,10 @@ test('voice memo chip and audio player survive a restart (ID)', async ({ page })
 
   await page.reload();
   await expect(page.getByTestId('bubble-audio')).toHaveAttribute('src', 'media://media-audio-1');
-  await expect(page.getByTestId('bubble-audio')).toHaveAttribute('aria-label', 'Putar rekaman audio: voice-note.mp3');
+  await expect(page.getByTestId('bubble-audio')).toHaveAttribute(
+    'aria-label',
+    'Putar rekaman audio: voice-note.mp3',
+  );
 });
 
 test('chip, player and refusals use English copy when the locale is English', async ({ page }) => {
@@ -64,25 +85,36 @@ test('chip, player and refusals use English copy when the locale is English', as
 
   await page.getByTestId('composer-input').fill('Summarise this clip');
   await page.getByTestId('send-button').click();
-  await expect(page.getByTestId('bubble-audio')).toHaveAttribute('aria-label', 'Play audio recording: voice-note.mp3');
+  await expect(page.getByTestId('bubble-audio')).toHaveAttribute(
+    'aria-label',
+    'Play audio recording: voice-note.mp3',
+  );
 
   await page.goto('/?fake=1&audio=large');
   await page.getByTestId('attach-button').click();
-  await expect(page.getByTestId('send-notice')).toContainText('The audio file is too large. The limit is 25 MB.');
+  await expect(page.getByTestId('send-notice')).toContainText(
+    'The audio file is too large. The limit is 25 MB.',
+  );
 
   await page.goto('/?fake=1&audio=bad');
   await page.getByTestId('attach-button').click();
-  await expect(page.getByTestId('send-notice')).toContainText('This audio format is not supported. Use WAV or MP3.');
+  await expect(page.getByTestId('send-notice')).toContainText(
+    'This audio format is not supported. Use WAV or MP3.',
+  );
 });
 
 test('oversized and unsupported audio are refused in plain Indonesian', async ({ page }) => {
   await seedAudioModel(page);
   await page.goto('/?fake=1&audio=large');
   await page.getByTestId('attach-button').click();
-  await expect(page.getByTestId('send-notice')).toContainText('Audio terlalu besar. Maksimal 25 MB.');
+  await expect(page.getByTestId('send-notice')).toContainText(
+    'Audio terlalu besar. Maksimal 25 MB.',
+  );
   await expect(page.getByTestId('attachment-chip')).toHaveCount(0);
 
   await page.goto('/?fake=1&audio=bad');
   await page.getByTestId('attach-button').click();
-  await expect(page.getByTestId('send-notice')).toContainText('Format audio tidak didukung. Gunakan WAV atau MP3.');
+  await expect(page.getByTestId('send-notice')).toContainText(
+    'Format audio tidak didukung. Gunakan WAV atau MP3.',
+  );
 });

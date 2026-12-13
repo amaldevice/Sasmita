@@ -14,9 +14,19 @@ test('switch reducer discards stale estimates and applies a confirmation once', 
   const second = reduceSwitch(first, { type: 'CHOOSE', kind: 'mode', value: 'penulisan' });
   expect(second.requestId).toBeGreaterThan(first.requestId);
 
-  const stale = reduceSwitch(second, { type: 'ESTIMATED', requestId: first.requestId, warn: true, tokens: 5000 });
+  const stale = reduceSwitch(second, {
+    type: 'ESTIMATED',
+    requestId: first.requestId,
+    warn: true,
+    tokens: 5000,
+  });
   expect(stale).toBe(second);
-  const fresh = reduceSwitch(second, { type: 'ESTIMATED', requestId: second.requestId, warn: true, tokens: 5000 });
+  const fresh = reduceSwitch(second, {
+    type: 'ESTIMATED',
+    requestId: second.requestId,
+    warn: true,
+    tokens: 5000,
+  });
   expect(fresh.phase).toBe('awaiting-confirm');
   expect(fresh.tokens).toBe(5000);
 
@@ -42,7 +52,9 @@ test('switch reducer cancels busy estimates and surfaces estimate failures', () 
 
   // Toggling a chip while estimating invalidates the in-flight request.
   const toggled = reduceSwitch(s, { type: 'TOGGLE', kind: 'model' });
-  expect(reduceSwitch(toggled, { type: 'ESTIMATED', requestId: id, warn: false, tokens: 0 })).toBe(toggled);
+  expect(reduceSwitch(toggled, { type: 'ESTIMATED', requestId: id, warn: false, tokens: 0 })).toBe(
+    toggled,
+  );
 });
 
 /**

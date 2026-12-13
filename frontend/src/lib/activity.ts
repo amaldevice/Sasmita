@@ -54,4 +54,3 @@ export function querySQL(step: ToolStep): string {
 export function latestSeq(events: RunEvent[]): number {
   return events.reduce((max, event) => Math.max(max, event.seq), 0);
 }
-

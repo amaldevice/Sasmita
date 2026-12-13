@@ -115,9 +115,8 @@ export function reduceShell(state: ShellState, action: ShellAction): ShellState 
     case 'NAVIGATE': {
       // Navigating away closes the panel once. A manual rail survives only
       // when a panel was open; Baca always uses the rail, Chat expands again.
-      const restored = state.panel.status === 'closed'
-        ? false
-        : closePanel(state.panel, state.sidebar).collapsed;
+      const restored =
+        state.panel.status === 'closed' ? false : closePanel(state.panel, state.sidebar).collapsed;
       return {
         ...state,
         view: action.view,
@@ -138,9 +137,10 @@ export function reduceShell(state: ShellState, action: ShellAction): ShellState 
         ...state,
         sidebar: { collapsed },
         // While the panel is open the manual choice is the value to restore.
-        panel: state.panel.status === 'closed'
-          ? state.panel
-          : { ...state.panel, collapsedBeforePanel: collapsed },
+        panel:
+          state.panel.status === 'closed'
+            ? state.panel
+            : { ...state.panel, collapsedBeforePanel: collapsed },
       };
     }
     case 'TOGGLE_MENU':
@@ -153,9 +153,10 @@ export function reduceShell(state: ShellState, action: ShellAction): ShellState 
         panel: {
           status: 'side',
           artifact: action.artifact,
-          collapsedBeforePanel: state.panel.status === 'closed'
-            ? state.sidebar.collapsed
-            : state.panel.collapsedBeforePanel,
+          collapsedBeforePanel:
+            state.panel.status === 'closed'
+              ? state.sidebar.collapsed
+              : state.panel.collapsedBeforePanel,
         },
         sidebar: { collapsed: true },
       };
@@ -208,7 +209,10 @@ export function reduceShell(state: ShellState, action: ShellAction): ShellState 
       };
     case 'DRAFT_MOVE':
       if (state.conversationEdit.kind !== 'moving') return state;
-      return { ...state, conversationEdit: { ...state.conversationEdit, projectId: action.projectId } };
+      return {
+        ...state,
+        conversationEdit: { ...state.conversationEdit, projectId: action.projectId },
+      };
     case 'CANCEL_EDIT':
       return { ...state, conversationEdit: blankEdit() };
     case 'EDIT_SUCCEEDED':
@@ -228,7 +232,8 @@ export function reduceShell(state: ShellState, action: ShellAction): ShellState 
       // Escape closes one layer at a time, in the same order the user sees it.
       if (state.lightbox) return { ...state, lightbox: null };
       if (state.menu !== 'none') return { ...state, menu: 'none' };
-      if (state.conversationEdit.kind !== 'none') return { ...state, conversationEdit: blankEdit() };
+      if (state.conversationEdit.kind !== 'none')
+        return { ...state, conversationEdit: blankEdit() };
       if (state.panel.status === 'fullscreen') {
         return { ...state, panel: { ...state.panel, status: 'side' } };
       }

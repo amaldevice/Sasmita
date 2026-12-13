@@ -240,11 +240,7 @@ export function parseMarkdown(src: string): Block[] {
     }
 
     const paragraph: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() !== '' &&
-      !startsBlock(lines[i], lines[i + 1])
-    ) {
+    while (i < lines.length && lines[i].trim() !== '' && !startsBlock(lines[i], lines[i + 1])) {
       paragraph.push(lines[i]);
       i++;
     }

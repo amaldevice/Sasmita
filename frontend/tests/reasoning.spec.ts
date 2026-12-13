@@ -5,7 +5,9 @@ import { expect, test } from '@playwright/test';
  * collapsible panel, the trace is persisted with the turn, and a reload shows
  * it again without polluting the answer prose.
  */
-test('live reasoning streams into a collapsible panel, separate from the answer', async ({ page }) => {
+test('live reasoning streams into a collapsible panel, separate from the answer', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&reasoning=1&step=120');
   await page.getByTestId('composer-input').fill('hitung anggaran');
   await page.getByTestId('send-button').click();
@@ -30,7 +32,9 @@ test('live reasoning streams into a collapsible panel, separate from the answer'
   await expect(persisted).toHaveAttribute('open', '');
 });
 
-test('reloading a conversation restores the persisted Reasoning Trace per turn', async ({ page }) => {
+test('reloading a conversation restores the persisted Reasoning Trace per turn', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&reasoning=1&step=30');
   await page.getByTestId('composer-input').fill('hitung anggaran');
   await page.getByTestId('send-button').click();

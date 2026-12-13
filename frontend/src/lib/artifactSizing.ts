@@ -12,5 +12,8 @@ export const INLINE_ARTIFACT_DEFAULT_HEIGHT = 320;
 /** Clamped CSS pixel height for a reported content height (or the default). */
 export function clampInlineHeight(reported: number | null | undefined): number {
   if (reported == null || !Number.isFinite(reported)) return INLINE_ARTIFACT_DEFAULT_HEIGHT;
-  return Math.min(INLINE_ARTIFACT_MAX_HEIGHT, Math.max(INLINE_ARTIFACT_MIN_HEIGHT, Math.round(reported)));
+  return Math.min(
+    INLINE_ARTIFACT_MAX_HEIGHT,
+    Math.max(INLINE_ARTIFACT_MIN_HEIGHT, Math.round(reported)),
+  );
 }

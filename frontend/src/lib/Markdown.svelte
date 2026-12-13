@@ -32,15 +32,17 @@
       {:else if node.type === 'strong'}<strong>{@render inline(node.children)}</strong>
       {:else if node.type === 'em'}<em>{@render inline(node.children)}</em>
       {:else if node.type === 'code'}<code>{node.value}</code>
-      {:else if node.type === 'link'}<a href={node.href} target="_blank" rel="noopener noreferrer">{@render inline(node.children)}</a>
+      {:else if node.type === 'link'}<a href={node.href} target="_blank" rel="noopener noreferrer"
+          >{@render inline(node.children)}</a
+        >
       {:else if node.type === 'cite' && hasSource(node.n)}
         <button
           type="button"
           class="cite"
           data-testid={`cite-${node.n}`}
           aria-label={`${i18n.t('sourceLabel')} ${node.n}`}
-          onclick={() => onCite?.(node.n)}
-        >{node.n}</button>
+          onclick={() => onCite?.(node.n)}>{node.n}</button
+        >
       {:else if node.type === 'cite'}[{node.n}]
       {:else if node.type === 'artifact'}
         <button
@@ -48,21 +50,28 @@
           class="art-chip"
           data-testid={`artifact-chip-${node.id}`}
           onclick={() => onArtifact?.(node.id)}
-        ><span class="chip-dot" aria-hidden="true"></span>{node.label}</button>{/if}
+          ><span class="chip-dot" aria-hidden="true"></span>{node.label}</button
+        >{/if}
     {/each}
   {/snippet}
 
   {#snippet blocks(list: Block[])}
     {#each list as block}
       {#if block.type === 'heading'}
-        <svelte:element this={`h${block.level}`} class="md-heading" data-level={block.level}>{@render inline(block.inline)}</svelte:element>
+        <svelte:element this={`h${block.level}`} class="md-heading" data-level={block.level}
+          >{@render inline(block.inline)}</svelte:element
+        >
       {:else if block.type === 'paragraph'}
         <p>{@render inline(block.inline)}</p>
       {:else if block.type === 'list'}
         {#if block.ordered}
-          <ol start={block.start}>{#each block.items as item}<li>{@render inline(item)}</li>{/each}</ol>
+          <ol start={block.start}>
+            {#each block.items as item}<li>{@render inline(item)}</li>{/each}
+          </ol>
         {:else}
-          <ul>{#each block.items as item}<li>{@render inline(item)}</li>{/each}</ul>
+          <ul>
+            {#each block.items as item}<li>{@render inline(item)}</li>{/each}
+          </ul>
         {/if}
       {:else if block.type === 'code'}
         <pre><code data-lang={block.lang}>{block.code}</code></pre>
@@ -70,11 +79,15 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr>{#each block.header as cell}<th>{@render inline(cell)}</th>{/each}</tr>
+              <tr
+                >{#each block.header as cell}<th>{@render inline(cell)}</th>{/each}</tr
+              >
             </thead>
             <tbody>
               {#each block.rows as row}
-                <tr>{#each row as cell}<td>{@render inline(cell)}</td>{/each}</tr>
+                <tr
+                  >{#each row as cell}<td>{@render inline(cell)}</td>{/each}</tr
+                >
               {/each}
             </tbody>
           </table>
@@ -91,54 +104,149 @@
 </div>
 
 <style>
-  .markdown { line-height: 1.7; overflow-wrap: anywhere; }
-  .markdown > :first-child { margin-top: 0; }
-  .markdown > :last-child { margin-bottom: 0; }
-  .markdown p { margin: 0 0 0.85em; white-space: pre-wrap; }
-  .md-heading { margin: 1.3em 0 0.5em; font-family: var(--serif); font-weight: 400; line-height: 1.2; }
-  .md-heading[data-level='1'] { font-size: 1.75em; }
-  .md-heading[data-level='2'] { font-size: 1.45em; }
-  .md-heading[data-level='3'] { font-size: 1.2em; }
+  .markdown {
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+  }
+  .markdown > :first-child {
+    margin-top: 0;
+  }
+  .markdown > :last-child {
+    margin-bottom: 0;
+  }
+  .markdown p {
+    margin: 0 0 0.85em;
+    white-space: pre-wrap;
+  }
+  .md-heading {
+    margin: 1.3em 0 0.5em;
+    font-family: var(--serif);
+    font-weight: 400;
+    line-height: 1.2;
+  }
+  .md-heading[data-level='1'] {
+    font-size: 1.75em;
+  }
+  .md-heading[data-level='2'] {
+    font-size: 1.45em;
+  }
+  .md-heading[data-level='3'] {
+    font-size: 1.2em;
+  }
   .md-heading[data-level='4'],
   .md-heading[data-level='5'],
-  .md-heading[data-level='6'] { font-size: 1.05em; }
-  .markdown ul, .markdown ol { margin: 0 0 0.9em; padding-left: 1.5em; }
-  .markdown li { margin: 0.2em 0; white-space: pre-wrap; }
+  .md-heading[data-level='6'] {
+    font-size: 1.05em;
+  }
+  .markdown ul,
+  .markdown ol {
+    margin: 0 0 0.9em;
+    padding-left: 1.5em;
+  }
+  .markdown li {
+    margin: 0.2em 0;
+    white-space: pre-wrap;
+  }
   .markdown pre {
-    margin: 0 0 1em; padding: 12px 14px; overflow-x: auto;
-    border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface);
+    margin: 0 0 1em;
+    padding: 12px 14px;
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--surface);
   }
-  .markdown code { font: 0.88em var(--mono); }
-  .markdown p code, .markdown li code {
-    padding: 1px 5px; border-radius: 5px; background: var(--raise);
+  .markdown code {
+    font: 0.88em var(--mono);
   }
-  .markdown pre code { padding: 0; background: none; }
-  .markdown a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-  .table-wrap { margin: 0 0 1em; overflow-x: auto; }
-  .markdown table { width: 100%; border-collapse: collapse; font-size: 0.94em; }
-  .markdown th, .markdown td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
-  .markdown th { background: var(--surface); font-weight: 600; }
-  .markdown blockquote { margin: 0 0 1em; padding-left: 14px; border-left: 3px solid var(--line-strong); color: var(--mute); }
-  .markdown hr { margin: 1.4em 0; border: 0; border-top: 1px solid var(--line); }
+  .markdown p code,
+  .markdown li code {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--raise);
+  }
+  .markdown pre code {
+    padding: 0;
+    background: none;
+  }
+  .markdown a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .table-wrap {
+    margin: 0 0 1em;
+    overflow-x: auto;
+  }
+  .markdown table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.94em;
+  }
+  .markdown th,
+  .markdown td {
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+  }
+  .markdown th {
+    background: var(--surface);
+    font-weight: 600;
+  }
+  .markdown blockquote {
+    margin: 0 0 1em;
+    padding-left: 14px;
+    border-left: 3px solid var(--line-strong);
+    color: var(--mute);
+  }
+  .markdown hr {
+    margin: 1.4em 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
   .cite {
-    display: inline-grid; place-items: center; min-width: 19px; height: 19px;
-    padding: 0 5px; margin: 0 1px; border-radius: 6px;
-    border: 1px solid rgba(179, 155, 255, .5);
-    background: rgba(179, 155, 255, .1); color: var(--accent);
-    font: 11px var(--mono); vertical-align: super; line-height: 1;
+    display: inline-grid;
+    place-items: center;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    margin: 0 1px;
+    border-radius: 6px;
+    border: 1px solid rgba(179, 155, 255, 0.5);
+    background: rgba(179, 155, 255, 0.1);
+    color: var(--accent);
+    font: 11px var(--mono);
+    vertical-align: super;
+    line-height: 1;
   }
   @media (hover: hover) and (pointer: fine) {
-  .cite:hover { background: var(--accent); color: var(--ground); }
+    .cite:hover {
+      background: var(--accent);
+      color: var(--ground);
+    }
   }
   .art-chip {
-    display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px 1px 6px;
-    border-radius: 7px; border: 1px solid rgba(179, 155, 255, .45);
-    background: rgba(179, 155, 255, .1); color: var(--accent);
-    font: 0.86em var(--mono); vertical-align: baseline;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 8px 1px 6px;
+    border-radius: 7px;
+    border: 1px solid rgba(179, 155, 255, 0.45);
+    background: rgba(179, 155, 255, 0.1);
+    color: var(--accent);
+    font: 0.86em var(--mono);
+    vertical-align: baseline;
     transition: background-color 120ms var(--ease-out);
   }
   @media (hover: hover) and (pointer: fine) {
-  .art-chip:hover { background: rgba(179, 155, 255, .22); }
+    .art-chip:hover {
+      background: rgba(179, 155, 255, 0.22);
+    }
   }
-  .chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .chip-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+  }
 </style>
