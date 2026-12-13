@@ -1,0 +1,50 @@
+#!/bin/sh
+# Sasmita Local Pre-Push Verification Hook
+# Catches compiler errors and unit test regressions before code is pushed.
+# Mirrors the test job in .github/workflows/ci.yml (minus Playwright e2e,
+# which needs a browser install and stays in CI).
+
+ROOT="$(git rev-parse --show-toplevel)"
+
+# Frontend gate: type check, CSS-motion lint, production build. A checkout
+# without npm or without installed deps is skipped with a notice, the same
+# way a missing 'go' skips the Go gate below.
+if command -v npm >/dev/null 2>&1 && [ -d "$ROOT/node_modules" ]; then
+    echo "==> [Pre-Push Hook] Verifying frontend (types, CSS-motion lint, build)..."
+    if ! ( cd "$ROOT" && ./scripts/ci/frontend-check.sh ); then
+        echo ""
+        echo "❌ [Pre-Push Error] Frontend check failed!"
+        echo "👉 Fix the errors above, or run './scripts/ci/frontend-check.sh' for the full log."
+        exit 1
+    fi
+else
+    echo "==> [Pre-Push Hook] 'npm' or node_modules missing. Skipping frontend check."
+fi
+
+if ! command -v go >/dev/null 2>&1; then
+    echo "==> [Pre-Push Hook] 'go' not found in PATH. Skipping local Go verification."
+    exit 0
+fi
+
+cd "$ROOT" || exit 1
+
+echo "==> [Pre-Push Hook] Verifying Go tests..."
+if ! go test -count=1 ./...; then
+    echo ""
+    echo "❌ [Pre-Push Error] Go tests failed!"
+    echo "👉 Please fix test failures locally before pushing to remote."
+    echo "💡 Run 'go test -count=1 ./...' to view the full log."
+    exit 1
+fi
+
+echo "==> [Pre-Push Hook] Cross-compiling for macOS arm64..."
+if ! GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...; then
+    echo ""
+    echo "❌ [Pre-Push Error] Build failed!"
+    echo "👉 Please fix compilation errors locally before pushing to remote."
+    echo "💡 Run 'GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...' to view the full compiler log."
+    exit 1
+fi
+
+echo "✅ [Pre-Push Hook] Verification passed. Proceeding with push."
+exit 0

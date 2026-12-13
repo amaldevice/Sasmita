@@ -96,6 +96,14 @@ Want to contribute? Read these first:
 | Review design and locked decisions | [DESIGN.md](DESIGN.md), [Architecture](docs/architecture.md), [TAD v0.3 (historical baseline)](docs/SASMITA_TAD_v0.3.0.md), and [ADRs](docs/adr/) |
 | See what is still open | [Development gaps](docs/development.md) |
 
+Local git hooks live in `.githooks/`. Activate them once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+`pre-commit` runs the fast staged-file guard in `scripts/ci/verify-local.sh` (conflict markers, oversized files, protected `.github/workflows/`, `gofmt`, frontend types/CSS lint, and the TLA+ formal checks when their areas change). `pre-push` runs the frontend check plus `go test -count=1 ./...` and the macOS arm64 cross-compile — the same gates as CI, minus Playwright e2e. Bypass a hook in an emergency with `git commit --no-verify` / `git push --no-verify`.
+
 ## Privacy and data
 
 - App home: `~/.sasmita/` (`%USERPROFILE%\.sasmita\` on Windows), holding `sasmita.db`, `artifacts/`, `media/`, and `config.json`. Set `SASMITA_HOME` (absolute) to move it; `SASMITA_DB_PATH` and `SASMITA_CONFIG` still work.
