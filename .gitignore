@@ -7,3 +7,9 @@ playwright-report/
 .DS_Store
 
 shell/mygo/mygo
+
+# Per-machine tool state and throwaway prototypes
+.claude/
+.commandcode/
+.kiro/
+prototypes/
