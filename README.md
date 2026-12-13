@@ -102,7 +102,7 @@ Local git hooks live in `.githooks/`. Activate them once per clone:
 git config core.hooksPath .githooks
 ```
 
-`pre-commit` runs the fast staged-file guard in `scripts/ci/verify-local.sh` (conflict markers, oversized files, protected `.github/workflows/`, `gofmt`, frontend types/CSS lint, and the TLA+ formal checks when their areas change). `pre-push` runs the frontend check plus `go test -count=1 ./...` and the macOS arm64 cross-compile — the same gates as CI, minus Playwright e2e. Bypass a hook in an emergency with `git commit --no-verify` / `git push --no-verify`.
+`pre-commit` runs the fast staged-file guard in `scripts/ci/verify-local.sh` (conflict markers, oversized files, protected `.github/workflows/`, `gofmt`, frontend types/CSS lint/oxfmt format check, and the TLA+ formal checks when their areas change). Frontend formatting is oxfmt (`.oxfmtrc.json`); run `npm run fmt` to apply it. `pre-push` runs the frontend check plus `go test -count=1 ./...` and the macOS arm64 cross-compile — the same gates as CI, minus Playwright e2e. Bypass a hook in an emergency with `git commit --no-verify` / `git push --no-verify`.
 
 ## Privacy and data
 
