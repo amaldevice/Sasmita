@@ -25,7 +25,9 @@ test('assistant answer renders markdown elements instead of raw syntax', async (
   await expect(answer.locator('pre > code')).toContainText('evaluate("high-risk")');
   await expect(answer.locator('table th')).toHaveCount(2);
   await expect(answer.locator('table td')).toHaveCount(4);
-  await expect(answer.locator('a[href="https://commission.europa.eu/ai"]')).toHaveText('panduan resmi');
+  await expect(answer.locator('a[href="https://commission.europa.eu/ai"]')).toHaveText(
+    'panduan resmi',
+  );
 
   // The parser consumed the syntax instead of printing it.
   await expect(answer).not.toContainText('**berkembang cepat**');
@@ -78,12 +80,15 @@ test('streaming keeps the newest lines clear of the composer dock', async ({ pag
   // While the answer streams, the thread follows the tail: the bottom of the
   // streamed content sits above the composer.
   await expect
-    .poll(async () => {
-      const box = await page.getByTestId('streaming-answer').boundingBox();
-      const dockBox = await dock.boundingBox();
-      if (!box || !dockBox) return false;
-      return box.y + box.height <= dockBox.y + 1;
-    }, { timeout: 10_000 })
+    .poll(
+      async () => {
+        const box = await page.getByTestId('streaming-answer').boundingBox();
+        const dockBox = await dock.boundingBox();
+        if (!box || !dockBox) return false;
+        return box.y + box.height <= dockBox.y + 1;
+      },
+      { timeout: 10_000 },
+    )
     .toBe(true);
 
   await expect(page.getByTestId('streaming-answer')).toHaveCount(0, { timeout: 15_000 });

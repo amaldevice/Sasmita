@@ -54,7 +54,14 @@ test('exactly one overlay is open and onboarding blocks settings panels', () => 
 });
 
 test('NAVIGATE blanks the settings overlay for every panel', () => {
-  for (const panel of ['diagnostics', 'connections', 'websearch', 'mcp', 'modes', 'data'] as const) {
+  for (const panel of [
+    'diagnostics',
+    'connections',
+    'websearch',
+    'mcp',
+    'modes',
+    'data',
+  ] as const) {
     for (const view of ['chat', 'search', 'baca'] as const) {
       let s = reduceShell(initialShellState(), { type: 'NAVIGATE', view: 'settings' });
       s = reduceShell(s, { type: 'TOGGLE_SETTINGS', panel });
@@ -154,7 +161,9 @@ async function openArtifactPanel(page: Page): Promise<void> {
 }
 
 /** Seam 2: navigation, panel and settings overlays stay consistent in the DOM. */
-test('navigation keeps data-view and data-format consistent with the active view', async ({ page }) => {
+test('navigation keeps data-view and data-format consistent with the active view', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   const column = page.getByTestId('reading-column');
   await expect(column).toHaveAttribute('data-view', 'chat');

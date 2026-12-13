@@ -1,6 +1,13 @@
 import type { Approval, RunEvent, RunSnapshot, SearchSource, ToolStep, UIBlock } from './types';
 import type { UsageData } from './usage';
-import { isCancelling, isStreaming, initialRunState, reduceRun, type ChatRunState, type RunUIAction } from './runState';
+import {
+  isCancelling,
+  isStreaming,
+  initialRunState,
+  reduceRun,
+  type ChatRunState,
+  type RunUIAction,
+} from './runState';
 import { runStateFor, type RunStates } from './conversationScope';
 
 /**
@@ -17,38 +24,84 @@ export class ChatRun {
     private readonly write: (next: ChatRunState) => void,
   ) {}
 
-  get state(): ChatRunState { return this.read(); }
+  get state(): ChatRunState {
+    return this.read();
+  }
 
-  get runId(): string { return this.read().runId; }
-  get answer(): string { return this.read().answer; }
+  get runId(): string {
+    return this.read().runId;
+  }
+  get answer(): string {
+    return this.read().answer;
+  }
   /** Live Reasoning Trace for this run, shown while streaming. */
-  get reasoning(): string { return this.read().reasoning; }
-  get streaming(): boolean { return isStreaming(this.read()); }
-  get status(): string { return this.read().status; }
-  get cancelling(): boolean { return isCancelling(this.read()); }
-  get seq(): number { return this.read().seq; }
-  get error(): string { return this.read().error; }
-  get deltaCount(): number { return this.read().deltaCount; }
-  get usage(): UsageData | null { return this.read().usage; }
-  get steps(): ToolStep[] { return this.read().steps; }
-  get sources(): SearchSource[] { return this.read().sources; }
-  get webSearchUnavailable(): boolean { return this.read().webSearchUnavailable; }
-  get providerFromSearch(): string { return this.read().providerFromSearch; }
-  get resultCountFromSearch(): number { return this.read().resultCountFromSearch; }
-  get approval(): Approval | null { return this.read().approval; }
-  get blocks(): UIBlock[] { return this.read().blocks; }
+  get reasoning(): string {
+    return this.read().reasoning;
+  }
+  get streaming(): boolean {
+    return isStreaming(this.read());
+  }
+  get status(): string {
+    return this.read().status;
+  }
+  get cancelling(): boolean {
+    return isCancelling(this.read());
+  }
+  get seq(): number {
+    return this.read().seq;
+  }
+  get error(): string {
+    return this.read().error;
+  }
+  get deltaCount(): number {
+    return this.read().deltaCount;
+  }
+  get usage(): UsageData | null {
+    return this.read().usage;
+  }
+  get steps(): ToolStep[] {
+    return this.read().steps;
+  }
+  get sources(): SearchSource[] {
+    return this.read().sources;
+  }
+  get webSearchUnavailable(): boolean {
+    return this.read().webSearchUnavailable;
+  }
+  get providerFromSearch(): string {
+    return this.read().providerFromSearch;
+  }
+  get resultCountFromSearch(): number {
+    return this.read().resultCountFromSearch;
+  }
+  get approval(): Approval | null {
+    return this.read().approval;
+  }
+  get blocks(): UIBlock[] {
+    return this.read().blocks;
+  }
   /** A visual tool was proposed but its visual has not arrived yet. */
-  get visualPending(): boolean { return this.read().visualPending; }
+  get visualPending(): boolean {
+    return this.read().visualPending;
+  }
   /** Most recent sandboxed artifact produced by this run. */
-  get artifactRef(): string { return this.read().artifactRef; }
+  get artifactRef(): string {
+    return this.read().artifactRef;
+  }
   /** Final validation reason when the bounded revision loop gave up (#84). */
   get artifactRejection(): { ref: string; reason: string; attempts: number } | null {
     return this.read().artifactRejection;
   }
   /** Mode Turn budget reached on this run (#231/#233); 0 when not reached. */
-  get turnBudgetMaxTurns(): number { return this.read().turnBudgetMaxTurns; }
-  get startedAt(): string { return this.read().startedAt; }
-  get lastEventAt(): string { return this.read().lastEventAt; }
+  get turnBudgetMaxTurns(): number {
+    return this.read().turnBudgetMaxTurns;
+  }
+  get startedAt(): string {
+    return this.read().startedAt;
+  }
+  get lastEventAt(): string {
+    return this.read().lastEventAt;
+  }
 
   /** Elapsed seconds between the first and most recent recorded event. */
   get elapsedSeconds(): number {
@@ -115,7 +168,9 @@ export class ChatRuns {
       // The write names the conversation, so a view can never write another's.
       view = new ChatRun(
         () => this.stateOf(conversationId),
-        (next) => { this.states = { ...this.states, [conversationId]: next }; },
+        (next) => {
+          this.states = { ...this.states, [conversationId]: next };
+        },
       );
       this.views.set(conversationId, view);
     }

@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
 
 /** Seam 2: inline citations and the collapsed source panel come only from tool results. */
-test('inline markers open a source panel; model-mentioned URLs stay plain text', async ({ page }) => {
+test('inline markers open a source panel; model-mentioned URLs stay plain text', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&websearch=1');
   await page.getByTestId('composer-input').fill('perkembangan regulasi AI 2026');
   await page.getByTestId('send-button').click();
@@ -18,7 +20,10 @@ test('inline markers open a source panel; model-mentioned URLs stay plain text',
   await expect(page.getByTestId('sources-toggle')).toContainText('2 sumber');
   await page.getByTestId('sources-toggle').click();
   await expect(page.getByTestId('source-1')).toContainText('EU AI Act guidance');
-  await expect(page.getByTestId('source-1').locator('a')).toHaveAttribute('href', 'https://commission.europa.eu/ai');
+  await expect(page.getByTestId('source-1').locator('a')).toHaveAttribute(
+    'href',
+    'https://commission.europa.eu/ai',
+  );
   await expect(page.getByTestId('source-2')).toContainText('Evaluation checklist');
 
   await page.getByTestId('sources-toggle').click();

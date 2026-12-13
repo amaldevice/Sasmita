@@ -83,7 +83,9 @@ test('interrupted run offers continue after restart', async ({ page }) => {
   await expect(page.getByTestId('continue-run')).toBeVisible();
   await page.getByTestId('continue-run').click();
 
-  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, { timeout: 15_000 });
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, {
+    timeout: 15_000,
+  });
   await expect(page.getByTestId('interrupted-run')).toHaveCount(0);
   await expect(page.getByTestId('user-message').locator('p')).toHaveText(QUESTION);
 });

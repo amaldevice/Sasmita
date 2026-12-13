@@ -23,7 +23,14 @@
     /** Explicit user Run for a frozen artifact; no other path clears froze_view. */
     onRecover?: (id: string) => void;
   }
-  let { artifact, source = '', data = {}, dynamicHeight = false, onSuggestPrompt, onRecover }: Props = $props();
+  let {
+    artifact,
+    source = '',
+    data = {},
+    dynamicHeight = false,
+    onSuggestPrompt,
+    onRecover,
+  }: Props = $props();
 
   let frameEl = $state<HTMLIFrameElement | null>(null);
   let width = $state(0);
@@ -32,7 +39,9 @@
   let savedBytes = $state(0);
   // Reload/reset remounts the single iframe and drops its reported size.
   let reloadCount = $state(0);
-  let displayHeight = $derived(dynamicHeight ? clampInlineHeight(height > 0 ? height : null) : null);
+  let displayHeight = $derived(
+    dynamicHeight ? clampInlineHeight(height > 0 ? height : null) : null,
+  );
 
   function reload() {
     // Clear the reported size and the persisted view state for this artifact
@@ -50,7 +59,6 @@
     savedBytes = 0;
     reloadCount += 1;
   }
-
 
   // A froze_view artifact is never auto-run; an unstored artifact has no src.
   let storedOverride = $state('');
@@ -96,25 +104,39 @@
       data: declared,
       storage: localStorage,
       stateKey: `artifact.state.${id}`,
-      onResize: (w, h) => { width = w; height = h; },
-      onError: (message) => { error = message; },
-      onSaveState: (bytes) => { savedBytes = bytes; },
+      onResize: (w, h) => {
+        width = w;
+        height = h;
+      },
+      onError: (message) => {
+        error = message;
+      },
+      onSaveState: (bytes) => {
+        savedBytes = bytes;
+      },
       onSuggestPrompt: (prompt) => suggest?.(prompt),
     };
     const bridge = new ArtifactBridge(options);
     bridge.start();
     // Seam-2 replay only: the fake shell exposes the decisions for assertions.
-    (window as unknown as { __artifactBridgeLog: typeof bridgeLog }).__artifactBridgeLog = bridgeLog;
+    (window as unknown as { __artifactBridgeLog: typeof bridgeLog }).__artifactBridgeLog =
+      bridgeLog;
     return () => bridge.stop();
   });
 </script>
 
 <section class="artifact" data-testid="artifact-frame" data-status={artifact.status}>
   <header class="artifact-bar">
-    <span data-testid="artifact-status">{artifact.status === 'ok' ? i18n.t('artifactRunning') : i18n.t('artifactFrozen')}</span>
+    <span data-testid="artifact-status"
+      >{artifact.status === 'ok' ? i18n.t('artifactRunning') : i18n.t('artifactFrozen')}</span
+    >
     <span class="num" data-testid="artifact-version">v{versionCount}</span>
     {#if artifact.status === 'froze_view'}
-      <button class="recover" data-testid="artifact-recover" onclick={() => onRecover?.(artifact.id)}>
+      <button
+        class="recover"
+        data-testid="artifact-recover"
+        onclick={() => onRecover?.(artifact.id)}
+      >
         {i18n.t('runArtifact')}
       </button>
     {/if}
@@ -142,7 +164,11 @@
     <pre class="code" data-testid="artifact-code">{source}</pre>
     <p class="note" data-testid="artifact-pending">{i18n.t('artifactPending')}</p>
     {#if artifact.status !== 'froze_view'}
-      <button class="store" data-testid="artifact-store" onclick={() => (storedOverride = 'artifact://' + artifact.id)}>
+      <button
+        class="store"
+        data-testid="artifact-store"
+        onclick={() => (storedOverride = 'artifact://' + artifact.id)}
+      >
         {i18n.t('storeAndRun')}
       </button>
     {/if}
@@ -167,18 +193,85 @@
 </section>
 
 <style>
-  .artifact { display: flex; flex-direction: column; gap: 8px; min-height: 220px; }
-  .artifact-bar { display: flex; align-items: center; gap: 12px; color: var(--mute); font-size: 12px; }
-  .artifact-bar span:first-child { color: var(--ok); }
-  .num { font-family: var(--mono); }
-  iframe { flex: 1; width: 100%; min-height: 180px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  .artifact {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 220px;
+  }
+  .artifact-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--mute);
+    font-size: 12px;
+  }
+  .artifact-bar span:first-child {
+    color: var(--ok);
+  }
+  .num {
+    font-family: var(--mono);
+  }
+  iframe {
+    flex: 1;
+    width: 100%;
+    min-height: 180px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+  }
   /* Inline dynamic height: explicit bounded height wins over flex sizing;
      a short height transition keeps resize() reports from jumping. */
-  iframe.dynamic { flex: none; transition: height 200ms var(--ease-out); }
-  .reload { display: grid; place-items: center; width: 26px; height: 26px; margin-left: auto; border: 1px solid var(--line); border-radius: 6px; color: var(--mute); }
-  .code { margin: 0; padding: 12px; max-height: 160px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
-  .note { margin: 0; color: var(--mute); font-size: 12px; }
-  .store { align-self: flex-start; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-size: 12px; }
-  .recover { padding: 6px 10px; border: 1px solid var(--flow); border-radius: 6px; color: var(--text); font-size: 12px; }
-  .error { margin: 0; color: var(--danger); font-size: 12px; }
+  iframe.dynamic {
+    flex: none;
+    transition: height 200ms var(--ease-out);
+  }
+  .reload {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    margin-left: auto;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--mute);
+  }
+  .code {
+    margin: 0;
+    padding: 12px;
+    max-height: 160px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
+  .note {
+    margin: 0;
+    color: var(--mute);
+    font-size: 12px;
+  }
+  .store {
+    align-self: flex-start;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--text);
+    font-size: 12px;
+  }
+  .recover {
+    padding: 6px 10px;
+    border: 1px solid var(--flow);
+    border-radius: 6px;
+    color: var(--text);
+    font-size: 12px;
+  }
+  .error {
+    margin: 0;
+    color: var(--danger);
+    font-size: 12px;
+  }
 </style>

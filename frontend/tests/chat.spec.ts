@@ -21,10 +21,14 @@ test('streamed answer renders and survives a restart', async ({ page }) => {
   // the final answer, proving deltas are coalesced into the same message node.
   const streamingText = page.getByTestId('streaming-answer').locator('p');
   await expect(streamingText).toBeVisible();
-  await expect.poll(async () => (await streamingText.textContent())?.length ?? 0).toBeGreaterThan(0);
+  await expect
+    .poll(async () => (await streamingText.textContent())?.length ?? 0)
+    .toBeGreaterThan(0);
   const partial = (await streamingText.textContent()) ?? '';
 
-  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, { timeout: 15_000 });
+  await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER, {
+    timeout: 15_000,
+  });
   expect(ANSWER.startsWith(partial)).toBe(true);
 
   // Usage is hidden by default (#18): hover the answer to reveal its figures.
@@ -37,7 +41,9 @@ test('streamed answer renders and survives a restart', async ({ page }) => {
   await expect(page.getByTestId('assistant-answer').locator('p')).toHaveText(ANSWER);
 });
 
-test('the first turn replaces the placeholder title in the header and sidebar', async ({ page }) => {
+test('the first turn replaces the placeholder title in the header and sidebar', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await page.getByTestId('nav-new-chat').click();
 
@@ -48,7 +54,9 @@ test('the first turn replaces the placeholder title in the header and sidebar', 
   await expect(page.getByTestId('recent-conversation').first()).toContainText(QUESTION);
 });
 
-test('the first turn replaces an earlier-locale placeholder title after switching language', async ({ page }) => {
+test('the first turn replaces an earlier-locale placeholder title after switching language', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await page.getByTestId('nav-new-chat').click();
   await expect(page.getByTestId('conversation-title')).toHaveText('Percakapan baru');

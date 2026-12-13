@@ -8,12 +8,17 @@
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "lint:css": "node scripts/lint-css-motion.mjs",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
     "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@playwright/test": "^1.56.0",
     "@sveltejs/vite-plugin-svelte": "^6.0.0",
     "@types/node": "^26.6.11",
+    "oxfmt": "0.82.0",
+    "prettier": "^3.10.2",
+    "prettier-plugin-svelte": "^4.2.0",
     "svelte": "^5.40.0",
     "svelte-check": "^4.0.0",
     "typescript": "^5.6.0",

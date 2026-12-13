@@ -67,12 +67,7 @@
   import { createIPC, type IPC } from './lib/ipc';
   import { readingMode } from './lib/layouts';
   import { isActiveStatus } from './lib/runStatus';
-  import {
-    isSendBusy,
-    rollbackOptimistic,
-    type SendAction,
-    type SendState,
-  } from './lib/sendState';
+  import { isSendBusy, rollbackOptimistic, type SendAction, type SendState } from './lib/sendState';
   import {
     isBlankRun,
     reduceScopedSend,
@@ -81,7 +76,12 @@
     type SendStates,
     type SourcePanels,
   } from './lib/conversationScope';
-  import { initialShellState, reduceShell, type ShellAction, type ShellState } from './lib/shellState';
+  import {
+    initialShellState,
+    reduceShell,
+    type ShellAction,
+    type ShellState,
+  } from './lib/shellState';
   import {
     completeOnboarding,
     createOnboardingIPC,
@@ -246,12 +246,16 @@
     // An explicit empty selection opens the "new report" form (T3 R-09).
     if (selected === '') return null;
     if (selected) {
-      return generationTasks.find((task) => task.id === selected) ?? generationTasks[generationTasks.length - 1];
+      return (
+        generationTasks.find((task) => task.id === selected) ??
+        generationTasks[generationTasks.length - 1]
+      );
     }
     return generationTasks[generationTasks.length - 1];
   });
   let reportBudgetExhausted = $derived(
-    activeReport?.status === 'paused' && (activeReport?.usedTokens ?? 0) >= (activeReport?.budgetTokens ?? 0),
+    activeReport?.status === 'paused' &&
+      (activeReport?.usedTokens ?? 0) >= (activeReport?.budgetTokens ?? 0),
   );
   // The visible report owns the projection: a chat-linked task reads its
   // conversation's scope, a standalone task its per-task scope, and the
@@ -312,12 +316,22 @@
   let renameDraft = $derived(shell.conversationEdit.draft);
   let moving = $derived(shell.conversationEdit.kind === 'moving');
   let moveProject = $derived(shell.conversationEdit.projectId);
-  let deleteTarget = $derived(shell.conversationEdit.kind === 'deleting' ? shell.conversationEdit.target : null);
+  let deleteTarget = $derived(
+    shell.conversationEdit.kind === 'deleting' ? shell.conversationEdit.target : null,
+  );
   let deleteError = $derived(shell.conversationEdit.error);
   let showOnboarding = $derived(shell.overlay.kind === 'onboarding');
   // One data-driven map drives the settings cascade (#12): panel id -> modal
   // title i18n key. The named showX deriveds stay (template/testid seam).
-  const SETTINGS_TITLES: Record<string, 'diagnostics' | 'providerConnections' | 'webSearch' | 'mcpServers' | 'customModes' | 'dataSection'> = {
+  const SETTINGS_TITLES: Record<
+    string,
+    | 'diagnostics'
+    | 'providerConnections'
+    | 'webSearch'
+    | 'mcpServers'
+    | 'customModes'
+    | 'dataSection'
+  > = {
     diagnostics: 'diagnostics',
     connections: 'providerConnections',
     websearch: 'webSearch',
@@ -390,7 +404,9 @@
   // Custom commands and unknown catalogs stay selectable: we cannot tell.
   function acpMissingEntry(profile: ProviderProfile): ACPAgent | undefined {
     if (profile.kind !== 'acp' || (profile.acpCommand ?? '').trim()) return undefined;
-    const entry = acpCatalog.find((item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase());
+    const entry = acpCatalog.find(
+      (item) => item.name === (profile.acpAdapter ?? '').trim().toLowerCase(),
+    );
     return entry && !entry.installed ? entry : undefined;
   }
   // Before sending, name the remote provider beside attached media (TAD §15).
@@ -460,7 +476,7 @@
   function artifactsForMessage(message: Message): ArtifactRecord[] {
     if (message.role !== 'assistant') return [];
     const ids = [
-      ...(message.runId ? artifactsByRun[message.runId] ?? [] : []),
+      ...(message.runId ? (artifactsByRun[message.runId] ?? []) : []),
       ...extractArtifactIdsFromText(message.text),
     ];
     const seen = new Set<string>();
@@ -508,7 +524,12 @@
         }
       }
     }
-    if (spotArtifact && spotArtifact.status === 'ok' && spotArtifact.id !== panelArtifact?.id && !ordered.includes(spotArtifact.id)) {
+    if (
+      spotArtifact &&
+      spotArtifact.status === 'ok' &&
+      spotArtifact.id !== panelArtifact?.id &&
+      !ordered.includes(spotArtifact.id)
+    ) {
       ordered.push(spotArtifact.id);
     }
     const winners = new Set<string>();
@@ -601,14 +622,15 @@
     const onboarding = createOnboardingIPC();
     const connections = createConnectionIPC();
     connectionIPC = connections;
-    const [recent, projectList, prompts, modeList, profilesFromOnboarding, catalogFromOnboarding] = await Promise.all([
-      safe(() => shell.listRecentConversations('', 50), { items: [], nextCursor: '' }),
-      safe(() => shell.listProjects(), []),
-      onboarding.listExamplePrompts(),
-      safe(() => modeIPC!.listModes(), []),
-      safe(() => connections.listProfiles(), []),
-      safe(() => connections.listACPAgentCatalog(), []),
-    ]);
+    const [recent, projectList, prompts, modeList, profilesFromOnboarding, catalogFromOnboarding] =
+      await Promise.all([
+        safe(() => shell.listRecentConversations('', 50), { items: [], nextCursor: '' }),
+        safe(() => shell.listProjects(), []),
+        onboarding.listExamplePrompts(),
+        safe(() => modeIPC!.listModes(), []),
+        safe(() => connections.listProfiles(), []),
+        safe(() => connections.listACPAgentCatalog(), []),
+      ]);
     examplePrompts = prompts;
     modes = modeList;
     profiles = profilesFromOnboarding;
@@ -617,13 +639,17 @@
     if (providerId) {
       models = await safe(() => connections.listModels(providerId), []);
       const wanted = (profiles.find((item) => item.id === providerId)?.acpModel ?? '').trim();
-      modelId = wanted && models.some((item) => item.id === wanted) ? wanted : models[0]?.id ?? '';
+      modelId =
+        wanted && models.some((item) => item.id === wanted) ? wanted : (models[0]?.id ?? '');
     }
     if (shouldShowOnboarding()) dispatch({ type: 'SHOW_ONBOARDING' });
     conversations = recent.items;
     projects = projectList;
     if (conversations.length === 0) {
-      const created = await safe(() => shell.createConversation('p1', i18n.t('newTitle'), 'chat'), null);
+      const created = await safe(
+        () => shell.createConversation('p1', i18n.t('newTitle'), 'chat'),
+        null,
+      );
       if (created) conversations = [created];
     }
     const first = conversations[0];
@@ -665,7 +691,11 @@
         : await client.listAllGenerationTasks();
     } catch (cause) {
       if (reportUIFor(reportUIs, scope).seq !== seq) return;
-      reportUIs = setReportError(reportUIs, scope, cause instanceof Error ? cause.message : String(cause));
+      reportUIs = setReportError(
+        reportUIs,
+        scope,
+        cause instanceof Error ? cause.message : String(cause),
+      );
       return;
     }
     if (reportUIFor(reportUIs, scope).seq !== seq) return;
@@ -710,7 +740,12 @@
     const pending = await safe(() => ipc!.listPendingApprovals(conversationId), []);
     if (pending.length > 0) {
       runStore.for(conversationId).hydrateApproval(pending[0]);
-      dispatchLifecycle({ type: 'restored', conversationId, runId: pending[0].runId, active: true });
+      dispatchLifecycle({
+        type: 'restored',
+        conversationId,
+        runId: pending[0].runId,
+        active: true,
+      });
     }
   }
 
@@ -832,7 +867,10 @@
     projectError = '';
     try {
       const updated = await ipc.updateProject(
-        project.id, renameProjectDraft.trim(), project.rootUri ?? '', project.instructions ?? '',
+        project.id,
+        renameProjectDraft.trim(),
+        project.rootUri ?? '',
+        project.instructions ?? '',
       );
       projects = projects.map((p) => (p.id === updated.id ? updated : p));
       if (projectDetail?.id === updated.id) {
@@ -863,7 +901,8 @@
     deleteProjectTarget = null;
     // Deleting a project moves its chats to Tanpa proyek; reload both models.
     const recent = await safe(() => client.listRecentConversations('', 50), {
-      items: [] as Conversation[], nextCursor: '',
+      items: [] as Conversation[],
+      nextCursor: '',
     });
     conversations = recent.items;
     await refreshProjects();
@@ -880,7 +919,10 @@
     projectError = '';
     try {
       const updated = await ipc.updateProject(
-        current.id, current.name, current.rootUri ?? '', instructionsDraft,
+        current.id,
+        current.name,
+        current.rootUri ?? '',
+        instructionsDraft,
       );
       projects = projects.map((p) => (p.id === updated.id ? updated : p));
       projectDetail = updated;
@@ -892,7 +934,8 @@
   async function newChatInProject(): Promise<void> {
     if (!ipc || !selectedProjectId) return;
     const created = await safe(
-      () => ipc!.createConversation(selectedProjectId ?? '', i18n.t('newTitle'), 'chat'), null,
+      () => ipc!.createConversation(selectedProjectId ?? '', i18n.t('newTitle'), 'chat'),
+      null,
     );
     if (!created) return;
     conversations = [created, ...conversations];
@@ -900,7 +943,10 @@
     activateNewConversation(await ipc.getConversation(created.id));
   }
 
-  async function moveConversationToProject(conversationId: string, projectId: string): Promise<void> {
+  async function moveConversationToProject(
+    conversationId: string,
+    projectId: string,
+  ): Promise<void> {
     if (!ipc) return;
     projectError = '';
     try {
@@ -974,7 +1020,12 @@
       dispatchLifecycle({ type: 'submit', conversationId, optimisticMessageId: '' });
     }
     try {
-      const handle = await client.resolveApproval(approval.approvalId, decision, approval.arguments ?? '', listenerFor(conversationId));
+      const handle = await client.resolveApproval(
+        approval.approvalId,
+        decision,
+        approval.arguments ?? '',
+        listenerFor(conversationId),
+      );
       if (handle?.runId) {
         // The new attempt's stream replaced the old one; follow it.
         if (!owner.runId) owner.setRunId(handle.runId);
@@ -1005,7 +1056,12 @@
       runStore.for(conversationId).restore(snapshot, null);
       // The decision ended the run: reload its canonical history once.
       if (sendFor(conversationId).phase !== 'reloading') {
-        dispatchLifecycle({ type: 'restored', conversationId, runId: approval.runId, active: false });
+        dispatchLifecycle({
+          type: 'restored',
+          conversationId,
+          runId: approval.runId,
+          active: false,
+        });
         void reloadCanonical(conversationId, approval.runId);
       }
     }
@@ -1075,9 +1131,11 @@
   function trapSettingsTab(event: KeyboardEvent) {
     if (event.key !== 'Tab') return;
     const shell = event.currentTarget as HTMLElement;
-    const focusable = [...shell.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    )].filter((el) => el.getClientRects().length > 0 && el.tabIndex >= 0);
+    const focusable = [
+      ...shell.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((el) => el.getClientRects().length > 0 && el.tabIndex >= 0);
     if (focusable.length === 0) {
       event.preventDefault();
       return;
@@ -1146,7 +1204,6 @@
     }
   }
 
-
   function recordArtifactOutput(runId: string, payload: unknown): void {
     const step = payload as { name?: string; artifactRef?: string };
     if (!step?.artifactRef) return;
@@ -1197,7 +1254,8 @@
       reportUIs = setReportNotice(reportUIs, scope, i18n.t('reportBudgetExhausted'));
     }
     if (event.type === 'run.failed') {
-      const message = typeof payload.message === 'string' && payload.message ? payload.message : 'run failed';
+      const message =
+        typeof payload.message === 'string' && payload.message ? payload.message : 'run failed';
       reportUIs = setReportError(reportUIs, scope, message);
       reportUIs = setReportRunActive(reportUIs, scope, false);
     } else if (event.type === 'run.cancelled' || event.type === 'run.completed') {
@@ -1235,7 +1293,11 @@
       void refreshBadges();
     }
     if (event.type.startsWith('generation.')) void refreshReports(conversationId);
-    if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
+    if (
+      event.type === 'run.completed' ||
+      event.type === 'run.failed' ||
+      event.type === 'run.cancelled'
+    ) {
       void refreshBadges();
       void refreshReports(conversationId);
       settleTurn(conversationId, event.runId);
@@ -1369,7 +1431,8 @@
 
   async function attachDroppedFiles(files: File[]) {
     const media = files.filter(
-      (file) => file.type.startsWith('image/') || file.type === 'video/mp4' || file.type === 'video/webm',
+      (file) =>
+        file.type.startsWith('image/') || file.type === 'video/mp4' || file.type === 'video/webm',
     );
     if (media.length === 0) {
       dispatch({ type: 'SET_NOTICE', notice: i18n.t('imageUnsupported') });
@@ -1400,13 +1463,18 @@
       const profile = profiles.find((item) => item.id === id);
       const binary =
         (profile?.acpCommand ?? '').trim().split(/\s+/)[0] ||
-        acpCatalog.find((entry) => entry.name === (profile?.acpAdapter ?? '').trim().toLowerCase())?.binary ||
+        acpCatalog.find((entry) => entry.name === (profile?.acpAdapter ?? '').trim().toLowerCase())
+          ?.binary ||
         (profile?.acpAdapter ?? '').trim() ||
         '';
       dispatch({
         type: 'SET_NOTICE',
         notice: connectionResultMessage(
-          { ok: false, code: /not found/i.test(message) ? 'acp_binary_missing' : undefined, message },
+          {
+            ok: false,
+            code: /not found/i.test(message) ? 'acp_binary_missing' : undefined,
+            message,
+          },
           (key) => i18n.t(key),
           binary,
         ),
@@ -1415,7 +1483,7 @@
     }
     // A profile's configured ACP model wins over the first listed model.
     const wanted = (profiles.find((item) => item.id === id)?.acpModel ?? '').trim();
-    modelId = wanted && models.some((item) => item.id === wanted) ? wanted : models[0]?.id ?? '';
+    modelId = wanted && models.some((item) => item.id === wanted) ? wanted : (models[0]?.id ?? '');
   }
 
   // Onboarding and Settings › Connections mutate profiles behind the shell's
@@ -1451,7 +1519,9 @@
       (item): item is Attachment & { kind: Modality } => item.kind !== 'document',
     );
     const mediaIds = media.map((item) => item.id);
-    const paths = attachments.filter((item) => item.kind === 'document').map((item) => item.path ?? item.id);
+    const paths = attachments
+      .filter((item) => item.kind === 'document')
+      .map((item) => item.path ?? item.id);
     // Unknown support is not a refusal: the run proceeds with a gentle notice.
     if (media.some((item) => capabilityOf(model, item.kind) === 'unknown')) {
       dispatch({ type: 'SET_NOTICE', notice: i18n.t('mediaUnknownNotice') });
@@ -1485,8 +1555,14 @@
     try {
       const handle = await ipc.startRun(
         {
-          conversationId, text, modelRef: refs, modeId, providerId,
-          attachments: paths, mediaIds, skillIds: pendingSkills,
+          conversationId,
+          text,
+          modelRef: refs,
+          modeId,
+          providerId,
+          attachments: paths,
+          mediaIds,
+          skillIds: pendingSkills,
         },
         listenerFor(conversationId),
       );
@@ -1656,7 +1732,11 @@
       await refreshReports(selectedId);
       return true;
     } catch (cause) {
-      reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
+      reportUIs = setReportError(
+        reportUIs,
+        owner,
+        cause instanceof Error ? cause.message : String(cause),
+      );
       return false;
     } finally {
       reportUIs = setReportCreating(reportUIs, owner, false);
@@ -1671,15 +1751,20 @@
     const owner = reportScopeKey(selectedId, task);
     reportUIs = setReportRunActive(reportUIs, owner, true);
     reportUIs = setReportError(reportUIs, owner, '');
-    const pending = action === 'approve'
-      ? ipc.approveOutline(task.id, listenerFor(task.conversationId))
-      : ipc.resumeGeneration(task.id, listenerFor(task.conversationId));
+    const pending =
+      action === 'approve'
+        ? ipc.approveOutline(task.id, listenerFor(task.conversationId))
+        : ipc.resumeGeneration(task.id, listenerFor(task.conversationId));
     void Promise.resolve(pending)
       .then((handle) => {
         if (handle?.runId) knownReportRunIds.add(handle.runId);
       })
       .catch((cause) => {
-        reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
+        reportUIs = setReportError(
+          reportUIs,
+          owner,
+          cause instanceof Error ? cause.message : String(cause),
+        );
       })
       .finally(() => {
         reportUIs = setReportRunActive(reportUIs, owner, false);
@@ -1702,7 +1787,11 @@
       else await ipc.cancelGeneration(task.id);
       await refreshReports(owner);
     } catch (cause) {
-      reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
+      reportUIs = setReportError(
+        reportUIs,
+        owner,
+        cause instanceof Error ? cause.message : String(cause),
+      );
     } finally {
       reportUIs = setReportActing(reportUIs, owner, false);
     }
@@ -1726,7 +1815,11 @@
       await action();
       await refreshReports(owner);
     } catch (cause) {
-      reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
+      reportUIs = setReportError(
+        reportUIs,
+        owner,
+        cause instanceof Error ? cause.message : String(cause),
+      );
     } finally {
       reportUIs = setReportEditBusy(reportUIs, owner, false);
     }
@@ -1736,14 +1829,20 @@
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
-    void reportEdit(() => client.approveSection(task.id, sectionId), reportScopeKey(selectedId, task));
+    void reportEdit(
+      () => client.approveSection(task.id, sectionId),
+      reportScopeKey(selectedId, task),
+    );
   }
 
   function regenerateReportSection(sectionId: string) {
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
-    void reportEdit(() => client.regenerateSection(task.id, sectionId), reportScopeKey(selectedId, task));
+    void reportEdit(
+      () => client.regenerateSection(task.id, sectionId),
+      reportScopeKey(selectedId, task),
+    );
   }
 
   function rewriteReportSection(req: { sectionId: string; old: string; next: string }) {
@@ -1771,18 +1870,15 @@
     const client = ipc;
     if (!client || !task) return;
     const owner = reportScopeKey(selectedId, task);
-    void reportEdit(
-      async () => {
-        const result = await client.exportReport(task.id);
-        reportUIs = setReportNotice(
-          reportUIs,
-          owner,
-          `${result.ref} — ${i18n.t('reportVersion')} ${result.version}`,
-          result.artifactId,
-        );
-      },
-      owner,
-    );
+    void reportEdit(async () => {
+      const result = await client.exportReport(task.id);
+      reportUIs = setReportNotice(
+        reportUIs,
+        owner,
+        `${result.ref} — ${i18n.t('reportVersion')} ${result.version}`,
+        result.artifactId,
+      );
+    }, owner);
   }
 
   function openReportExport() {
@@ -1803,7 +1899,11 @@
       await client.deleteGenerationTask(taskId);
       await refreshReports(owner);
     } catch (cause) {
-      reportUIs = setReportError(reportUIs, owner, cause instanceof Error ? cause.message : String(cause));
+      reportUIs = setReportError(
+        reportUIs,
+        owner,
+        cause instanceof Error ? cause.message : String(cause),
+      );
     }
   }
 
@@ -1859,7 +1959,10 @@
 
   async function saveMove() {
     if (!ipc || !detail) return;
-    const updated = await ipc.moveConversation(detail.conversation.id, shell.conversationEdit.projectId);
+    const updated = await ipc.moveConversation(
+      detail.conversation.id,
+      shell.conversationEdit.projectId,
+    );
     detail = { ...detail, conversation: updated };
     conversations = conversations.map((c) => (c.id === updated.id ? updated : c));
     dispatch({ type: 'EDIT_SUCCEEDED' });
@@ -1898,7 +2001,9 @@
     }
     dispatch({ type: 'DELETE_SUCCEEDED' });
     // Drop every read model owned by the conversation before the next paint.
-    const removedRuns = runs.filter((record) => record.conversationId === target.id).map((record) => record.runId);
+    const removedRuns = runs
+      .filter((record) => record.conversationId === target.id)
+      .map((record) => record.runId);
     for (const runId of removedRuns) seenRuns.delete(runId);
     runs = runs.filter((record) => record.conversationId !== target.id);
     generationTasks = generationTasks.filter((task) => task.conversationId !== target.id);
@@ -1916,7 +2021,8 @@
       lifecycles = rest;
     }
     const recent = await safe(() => client.listRecentConversations('', 50), {
-      items: [] as Conversation[], nextCursor: '',
+      items: [] as Conversation[],
+      nextCursor: '',
     });
     conversations = recent.items;
     if (target.id === selectedId) {
@@ -1963,8 +2069,15 @@
     {#if view === 'chat' || view === 'baca'}
       <header class="top">
         <div class="title-block">
-          <h1 data-testid="conversation-title">{detail?.conversation.title ?? i18n.t('newChat')}</h1>
-          <span class="mode">{modeLabel(modes.find((m) => m.id === modeId), i18n.locale)}</span>
+          <h1 data-testid="conversation-title">
+            {detail?.conversation.title ?? i18n.t('newChat')}
+          </h1>
+          <span class="mode"
+            >{modeLabel(
+              modes.find((m) => m.id === modeId),
+              i18n.locale,
+            )}</span
+          >
         </div>
         <div class="actions">
           <div class="segmented view-switch" role="group" aria-label={i18n.t('readingView')}>
@@ -1972,17 +2085,40 @@
               data-testid="view-chat"
               aria-pressed={readingView === 'chat'}
               onclick={() => setReadingView('chat')}
-            ><Icon name="chat" size={15} />{i18n.t('chatView')}</button>
+              ><Icon name="chat" size={15} />{i18n.t('chatView')}</button
+            >
             <button
               data-testid="view-baca"
               aria-pressed={readingView === 'baca'}
               onclick={() => setReadingView('baca')}
-            ><Icon name="book" size={15} />{i18n.t('bacaView')}</button>
+              ><Icon name="book" size={15} />{i18n.t('bacaView')}</button
+            >
           </div>
           <div class="segmented icons format-bar" role="group" aria-label={i18n.t('readingFormat')}>
-            <button data-testid="format-one" aria-pressed={format === 'one'} aria-label={i18n.t('formatOne')} title={i18n.t('formatOne')} onclick={() => dispatch({ type: 'SET_FORMAT', format: 'one' })}><Icon name="layoutOne" size={16} /></button>
-            <button data-testid="format-two-below" aria-pressed={format === 'twoBelow'} aria-label={i18n.t('formatTwoBelow')} title={i18n.t('formatTwoBelow')} onclick={() => dispatch({ type: 'SET_FORMAT', format: 'twoBelow' })}><Icon name="layoutTwo" size={16} /></button>
-            <button data-testid="format-side-by-side" aria-pressed={format === 'sideBySide'} aria-label={i18n.t('formatSideBySide')} title={i18n.t('formatSideBySide')} onclick={() => dispatch({ type: 'SET_FORMAT', format: 'sideBySide' })}><Icon name="layoutSide" size={16} /></button>
+            <button
+              data-testid="format-one"
+              aria-pressed={format === 'one'}
+              aria-label={i18n.t('formatOne')}
+              title={i18n.t('formatOne')}
+              onclick={() => dispatch({ type: 'SET_FORMAT', format: 'one' })}
+              ><Icon name="layoutOne" size={16} /></button
+            >
+            <button
+              data-testid="format-two-below"
+              aria-pressed={format === 'twoBelow'}
+              aria-label={i18n.t('formatTwoBelow')}
+              title={i18n.t('formatTwoBelow')}
+              onclick={() => dispatch({ type: 'SET_FORMAT', format: 'twoBelow' })}
+              ><Icon name="layoutTwo" size={16} /></button
+            >
+            <button
+              data-testid="format-side-by-side"
+              aria-pressed={format === 'sideBySide'}
+              aria-label={i18n.t('formatSideBySide')}
+              title={i18n.t('formatSideBySide')}
+              onclick={() => dispatch({ type: 'SET_FORMAT', format: 'sideBySide' })}
+              ><Icon name="layoutSide" size={16} /></button
+            >
           </div>
           <select
             class="provider-select"
@@ -1995,7 +2131,9 @@
             {#each profiles as profile (profile.id)}
               {@const missing = acpMissingEntry(profile)}
               <option value={profile.id} disabled={missing !== undefined}>
-                {profile.displayName}{missing ? ` — ${i18n.t('acpNotInstalled').replace('{binary}', missing.binary)}` : ''}
+                {profile.displayName}{missing
+                  ? ` — ${i18n.t('acpNotInstalled').replace('{binary}', missing.binary)}`
+                  : ''}
               </option>
             {/each}
           </select>
@@ -2008,7 +2146,13 @@
           >
             <Icon name={theme.theme === 'dark' ? 'sun' : 'moon'} size={17} />
           </button>
-          <button class="icon-button lang" data-testid="toggle-language" aria-label={`${i18n.t('language')}: ${i18n.locale === 'id' ? i18n.t('indonesian') : i18n.t('english')}`} title={i18n.t('language')} onclick={() => i18n.toggle()}>
+          <button
+            class="icon-button lang"
+            data-testid="toggle-language"
+            aria-label={`${i18n.t('language')}: ${i18n.locale === 'id' ? i18n.t('indonesian') : i18n.t('english')}`}
+            title={i18n.t('language')}
+            onclick={() => i18n.toggle()}
+          >
             {i18n.locale === 'id' ? 'ID' : 'EN'}
           </button>
           <div class="menu-wrap">
@@ -2019,23 +2163,49 @@
               title={i18n.t('conversationActions')}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              onclick={(event) => { event.stopPropagation(); dispatch({ type: 'TOGGLE_MENU' }); }}
-            ><Icon name="dots" size={18} /></button>
+              onclick={(event) => {
+                event.stopPropagation();
+                dispatch({ type: 'TOGGLE_MENU' });
+              }}><Icon name="dots" size={18} /></button
+            >
             {#if menuOpen}
               <div class="menu" role="menu">
-                <button role="menuitem" data-testid="rename-button" onclick={startRename}><Icon name="pencil" size={16} />{i18n.t('rename')}</button>
-                <button role="menuitem" data-testid="move-button" onclick={() => dispatch({ type: 'TOGGLE_MOVE', projectId: detail?.conversation.projectId ?? '' })}>
+                <button role="menuitem" data-testid="rename-button" onclick={startRename}
+                  ><Icon name="pencil" size={16} />{i18n.t('rename')}</button
+                >
+                <button
+                  role="menuitem"
+                  data-testid="move-button"
+                  onclick={() =>
+                    dispatch({
+                      type: 'TOGGLE_MOVE',
+                      projectId: detail?.conversation.projectId ?? '',
+                    })}
+                >
                   <Icon name="folder" size={16} />{i18n.t('move')}
                 </button>
                 {#if hasFolder}
-                  <button role="menuitem" data-testid="open-folder" onclick={() => dispatch({ type: 'CLOSE_MENU' })}>
+                  <button
+                    role="menuitem"
+                    data-testid="open-folder"
+                    onclick={() => dispatch({ type: 'CLOSE_MENU' })}
+                  >
                     <Icon name="expand" size={16} />{i18n.t('openFolder')}
                   </button>
                 {/if}
-                <button role="menuitem" data-testid="export-conversation" onclick={() => void exportConversation()}>
+                <button
+                  role="menuitem"
+                  data-testid="export-conversation"
+                  onclick={() => void exportConversation()}
+                >
                   <Icon name="file" size={16} />{i18n.t('exportConversation')}
                 </button>
-                <button role="menuitem" class="danger" data-testid="delete-button" onclick={() => askDelete()}>
+                <button
+                  role="menuitem"
+                  class="danger"
+                  data-testid="delete-button"
+                  onclick={() => askDelete()}
+                >
                   <Icon name="trash" size={16} />{i18n.t('deleteConversation')}
                 </button>
               </div>
@@ -2049,11 +2219,16 @@
           <input
             data-testid="rename-input"
             value={renameDraft}
-            oninput={(event) => dispatch({ type: 'DRAFT_RENAME', draft: event.currentTarget.value })}
+            oninput={(event) =>
+              dispatch({ type: 'DRAFT_RENAME', draft: event.currentTarget.value })}
             aria-label={i18n.t('rename')}
           />
           <button type="submit" class="primary" data-testid="rename-save">{i18n.t('save')}</button>
-          <button type="button" data-testid="rename-cancel" onclick={() => dispatch({ type: 'CANCEL_EDIT' })}>{i18n.t('cancel')}</button>
+          <button
+            type="button"
+            data-testid="rename-cancel"
+            onclick={() => dispatch({ type: 'CANCEL_EDIT' })}>{i18n.t('cancel')}</button
+          >
         </form>
       {/if}
       {#if moving}
@@ -2061,7 +2236,8 @@
           <select
             data-testid="move-select"
             value={moveProject}
-            onchange={(event) => dispatch({ type: 'DRAFT_MOVE', projectId: event.currentTarget.value })}
+            onchange={(event) =>
+              dispatch({ type: 'DRAFT_MOVE', projectId: event.currentTarget.value })}
             aria-label={i18n.t('project')}
           >
             <option value="">{i18n.t('noProject')}</option>
@@ -2069,8 +2245,12 @@
               <option value={project.id}>{project.name}</option>
             {/each}
           </select>
-          <button class="primary" data-testid="move-save" onclick={() => void saveMove()}>{i18n.t('save')}</button>
-          <button data-testid="move-cancel" onclick={() => dispatch({ type: 'CANCEL_EDIT' })}>{i18n.t('cancel')}</button>
+          <button class="primary" data-testid="move-save" onclick={() => void saveMove()}
+            >{i18n.t('save')}</button
+          >
+          <button data-testid="move-cancel" onclick={() => dispatch({ type: 'CANCEL_EDIT' })}
+            >{i18n.t('cancel')}</button
+          >
         </div>
       {/if}
       <div class="thread" data-testid="thread" bind:this={threadEl} onscroll={trackThreadScroll}>
@@ -2078,7 +2258,12 @@
           <InterruptedRun run={interrupted} onContinue={() => void continueRun()} />
         {/if}
 
-        <div class="reading-column" data-testid="reading-column" data-view={readingView} data-format={format}>
+        <div
+          class="reading-column"
+          data-testid="reading-column"
+          data-view={readingView}
+          data-format={format}
+        >
           {#if isEmpty}
             <EmptyState prompts={examplePrompts} onsuggest={(text) => void send(text)} />
           {/if}
@@ -2112,7 +2297,9 @@
                   <InlineArtifact
                     artifact={item}
                     inPanel={panelArtifact?.id === item.id}
-                    slotsFull={item.status === 'ok' && panelArtifact?.id !== item.id && !liveInlineIds.has(item.id)}
+                    slotsFull={item.status === 'ok' &&
+                      panelArtifact?.id !== item.id &&
+                      !liveInlineIds.has(item.id)}
                     onOpenPanel={openPanel}
                     onClosePanel={closePanel}
                     onActivate={(id) => (activatedArtifactId = id)}
@@ -2155,7 +2342,12 @@
                 </article>
               </div>
             {:else}
-              <article class="message user" data-testid="user-message" role="group" aria-label={i18n.t('you')}>
+              <article
+                class="message user"
+                data-testid="user-message"
+                role="group"
+                aria-label={i18n.t('you')}
+              >
                 {#if message.media && message.media.length > 0}
                   <div class="bubble-media" data-testid="bubble-media">
                     {#each message.media.filter((item) => item.kind === 'image') as image (image.id)}
@@ -2199,7 +2391,9 @@
             <InlineArtifact
               artifact={spotArtifact}
               inPanel={panelArtifact?.id === spotArtifact.id}
-              slotsFull={spotArtifact.status === 'ok' && panelArtifact?.id !== spotArtifact.id && !liveInlineIds.has(spotArtifact.id)}
+              slotsFull={spotArtifact.status === 'ok' &&
+                panelArtifact?.id !== spotArtifact.id &&
+                !liveInlineIds.has(spotArtifact.id)}
               onOpenPanel={openPanel}
               onClosePanel={closePanel}
               onActivate={(id) => (activatedArtifactId = id)}
@@ -2213,20 +2407,35 @@
           {#if run.artifactRejection}
             {@const rejection = run.artifactRejection}
             <div class="artifact-rejection" data-testid="artifact-rejection" role="status">
-              <span class="rejection-title">{i18n.t('artifactRevisionFailed')} ({rejection.attempts}×)</span>
-              <span class="rejection-reason" data-testid="artifact-rejection-reason">{rejection.reason}</span>
+              <span class="rejection-title"
+                >{i18n.t('artifactRevisionFailed')} ({rejection.attempts}×)</span
+              >
+              <span class="rejection-reason" data-testid="artifact-rejection-reason"
+                >{rejection.reason}</span
+              >
             </div>
           {/if}
 
           {#if run.streaming}
-            <Activity status={run.status} cancelling={run.cancelling} steps={run.steps} elapsedSeconds={run.elapsedSeconds} onCancel={() => void cancel()} />
+            <Activity
+              status={run.status}
+              cancelling={run.cancelling}
+              steps={run.steps}
+              elapsedSeconds={run.elapsedSeconds}
+              onCancel={() => void cancel()}
+            />
           {/if}
           {#if streamedVisible}
             {@const livePanelKey = `live:${selectedId}`}
             {@const livePanel = sourcePanels[livePanelKey] ?? { open: false, highlight: 0 }}
             <div class="answer-group" data-testid="answer-group" data-format={format}>
               {#if run.visualPending}
-                <div class="visual-skeleton" data-testid="visual-skeleton" role="status" aria-label={i18n.t('buildingVisual')}>
+                <div
+                  class="visual-skeleton"
+                  data-testid="visual-skeleton"
+                  role="status"
+                  aria-label={i18n.t('buildingVisual')}
+                >
                   <span class="sk-status"><Spark size={13} live />{i18n.t('buildingVisual')}</span>
                   <span class="sk vis"></span>
                   <span class="sk" style:width="70%"></span>
@@ -2270,23 +2479,29 @@
           {#if run.turnBudgetMaxTurns > 0}
             <div class="turn-budget" data-testid="turn-budget" role="status">
               <strong>{i18n.t('turnBudgetReached')}</strong>
-              <span>{i18n.t('turnBudgetBody').replace('{max}', String(run.turnBudgetMaxTurns))}</span>
+              <span
+                >{i18n.t('turnBudgetBody').replace('{max}', String(run.turnBudgetMaxTurns))}</span
+              >
             </div>
           {/if}
 
           {#if run.approval}
             {@const approval = run.approval}
-            <ApprovalCard {approval} onresolve={(decision) => void resolveApproval(approval, decision)} />
+            <ApprovalCard
+              {approval}
+              onresolve={(decision) => void resolveApproval(approval, decision)}
+            />
           {/if}
 
           {#if run.error}
-            <p class="error" data-testid="run-error">{run.error}
+            <p class="error" data-testid="run-error">
+              {run.error}
               <button
                 type="button"
                 class="link-button"
                 data-testid="report-bug-from-run-error"
-                onclick={() => void openBugReport()}
-              >{i18n.t('reportBug')}</button>
+                onclick={() => void openBugReport()}>{i18n.t('reportBug')}</button
+              >
             </p>
           {/if}
         </div>
@@ -2297,7 +2512,9 @@
           <p class="notice" data-testid="send-notice" role="status">{sendNotice}</p>
         {/if}
         {#if exportPath}
-          <p class="notice" data-testid="export-status" role="status">{i18n.t('exportDone')} <code>{exportPath}</code></p>
+          <p class="notice" data-testid="export-status" role="status">
+            {i18n.t('exportDone')} <code>{exportPath}</code>
+          </p>
         {/if}
         {#if sendRefusal}
           <div class="send-refusal" data-testid="send-refusal" role="alert">
@@ -2309,7 +2526,8 @@
                     type="button"
                     data-testid={`switch-model-${candidate}`}
                     onclick={() => switchModelTo(candidate)}
-                  >{i18n.t('switchModelAction')} · {candidate}</button>
+                    >{i18n.t('switchModelAction')} · {candidate}</button
+                  >
                 {/each}
               </div>
             {:else}
@@ -2323,7 +2541,8 @@
             class="skills-button"
             data-testid="skills-manage"
             onclick={() => (skillsOpen = true)}
-          ><Icon name="blocks" size={15} />{i18n.t('skillsManage')}</button>
+            ><Icon name="blocks" size={15} />{i18n.t('skillsManage')}</button
+          >
         </div>
         <Composer
           bind:value={draft}
@@ -2351,14 +2570,30 @@
     {:else if view === 'search'}
       <section class="view" data-testid="search-view">
         <h1>{i18n.t('searchConversations')}</h1>
-        <form class="search-form" onsubmit={(e) => { e.preventDefault(); void search(); }}>
+        <form
+          class="search-form"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
+        >
           <span class="search-icon"><Icon name="search" size={17} /></span>
-          <input data-testid="search-input" bind:value={searchQuery} aria-label={i18n.t('searchConversations')} />
-          <button type="submit" class="primary" data-testid="search-submit">{i18n.t('search')}</button>
+          <input
+            data-testid="search-input"
+            bind:value={searchQuery}
+            aria-label={i18n.t('searchConversations')}
+          />
+          <button type="submit" class="primary" data-testid="search-submit"
+            >{i18n.t('search')}</button
+          >
         </form>
         <div class="results" data-testid="search-results">
           {#each searchResults as result (result.conversationId + result.snippet)}
-            <button class="result" data-testid="search-result" onclick={() => void openResult(result)}>
+            <button
+              class="result"
+              data-testid="search-result"
+              onclick={() => void openResult(result)}
+            >
               <span class="result-title">{result.title}</span>
               <span class="result-snippet">{result.snippet}</span>
             </button>
@@ -2380,7 +2615,12 @@
               placeholder={i18n.t('projectNamePlaceholder')}
               aria-label={i18n.t('projectName')}
             />
-            <button type="submit" class="primary" data-testid="project-create" disabled={creatingProject || !createName.trim()}>
+            <button
+              type="submit"
+              class="primary"
+              data-testid="project-create"
+              disabled={creatingProject || !createName.trim()}
+            >
               {i18n.t('createProject')}
             </button>
           </form>
@@ -2399,7 +2639,10 @@
                   <span class="project-name"><Icon name="folder" size={17} />{project.name}</span>
                 </button>
                 <p class="project-meta">
-                  <span>{i18n.formatNumber(project.conversationCount)} {i18n.t('conversationsLabel')}</span>
+                  <span
+                    >{i18n.formatNumber(project.conversationCount)}
+                    {i18n.t('conversationsLabel')}</span
+                  >
                   <span aria-hidden="true">·</span>
                   <span>{i18n.formatNumber(project.documentCount)} {i18n.t('documentsLabel')}</span>
                 </p>
@@ -2407,19 +2650,37 @@
                   <p class="project-instructions">{project.instructions}</p>
                 {/if}
                 {#if renamingProjectId === project.id}
-                  <form class="inline-edit" onsubmit={(e) => { e.preventDefault(); void saveRenameProject(project); }}>
+                  <form
+                    class="inline-edit"
+                    onsubmit={(e) => {
+                      e.preventDefault();
+                      void saveRenameProject(project);
+                    }}
+                  >
                     <input
                       data-testid="project-rename-input"
                       bind:value={renameProjectDraft}
                       aria-label={i18n.t('projectName')}
                     />
-                    <button type="submit" class="primary" data-testid="project-rename-save">{i18n.t('save')}</button>
-                    <button type="button" data-testid="project-rename-cancel" onclick={() => (renamingProjectId = null)}>{i18n.t('cancel')}</button>
+                    <button type="submit" class="primary" data-testid="project-rename-save"
+                      >{i18n.t('save')}</button
+                    >
+                    <button
+                      type="button"
+                      data-testid="project-rename-cancel"
+                      onclick={() => (renamingProjectId = null)}>{i18n.t('cancel')}</button
+                    >
                   </form>
                 {:else}
                   <div class="project-actions">
-                    <button data-testid="project-rename" onclick={() => startRenameProject(project)}>{i18n.t('renameProject')}</button>
-                    <button class="danger-text" data-testid="project-delete" onclick={() => askDeleteProject(project)}>{i18n.t('deleteProject')}</button>
+                    <button data-testid="project-rename" onclick={() => startRenameProject(project)}
+                      >{i18n.t('renameProject')}</button
+                    >
+                    <button
+                      class="danger-text"
+                      data-testid="project-delete"
+                      onclick={() => askDeleteProject(project)}>{i18n.t('deleteProject')}</button
+                    >
                   </div>
                 {/if}
               </article>
@@ -2430,38 +2691,87 @@
           {/if}
           {#if deleteProjectTarget && !selectedProjectId}
             <div class="confirm-backdrop">
-              <div class="confirm" role="dialog" aria-modal="true" aria-label={i18n.t('deleteProject')} data-testid="delete-project-confirm">
+              <div
+                class="confirm"
+                role="dialog"
+                aria-modal="true"
+                aria-label={i18n.t('deleteProject')}
+                data-testid="delete-project-confirm"
+              >
                 <h2>{i18n.t('deleteProject')}</h2>
-                <p>{i18n.t('deleteProjectBody').replace('{name}', deleteProjectTarget.name).replace('{count}', i18n.formatNumber(deleteProjectTarget.conversationCount))}</p>
+                <p>
+                  {i18n
+                    .t('deleteProjectBody')
+                    .replace('{name}', deleteProjectTarget.name)
+                    .replace('{count}', i18n.formatNumber(deleteProjectTarget.conversationCount))}
+                </p>
                 <div class="confirm-actions">
-                  <button data-testid="delete-project-cancel" onclick={() => (deleteProjectTarget = null)}>{i18n.t('cancel')}</button>
-                  <button class="danger" data-testid="delete-project-confirm-button" onclick={() => void confirmDeleteProject()}>{i18n.t('deleteProject')}</button>
+                  <button
+                    data-testid="delete-project-cancel"
+                    onclick={() => (deleteProjectTarget = null)}>{i18n.t('cancel')}</button
+                  >
+                  <button
+                    class="danger"
+                    data-testid="delete-project-confirm-button"
+                    onclick={() => void confirmDeleteProject()}>{i18n.t('deleteProject')}</button
+                  >
                 </div>
               </div>
             </div>
           {/if}
         {:else}
           <div data-testid="project-detail">
-            <button data-testid="project-back" onclick={backToProjects}>← {i18n.t('backToProjects')}</button>
+            <button data-testid="project-back" onclick={backToProjects}
+              >← {i18n.t('backToProjects')}</button
+            >
             <h1 data-testid="project-detail-name">{selectedProject.name}</h1>
             {#if projectError}
               <p class="notice" role="alert">{projectError}</p>
             {/if}
             {#if renamingProjectId === selectedProject.id}
-              <form class="inline-edit" onsubmit={(e) => { e.preventDefault(); void saveRenameProject(selectedProject); }}>
-                <input data-testid="project-rename-input" bind:value={renameProjectDraft} aria-label={i18n.t('projectName')} />
-                <button type="submit" class="primary" data-testid="project-rename-save">{i18n.t('save')}</button>
-                <button type="button" data-testid="project-rename-cancel" onclick={() => (renamingProjectId = null)}>{i18n.t('cancel')}</button>
+              <form
+                class="inline-edit"
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  void saveRenameProject(selectedProject);
+                }}
+              >
+                <input
+                  data-testid="project-rename-input"
+                  bind:value={renameProjectDraft}
+                  aria-label={i18n.t('projectName')}
+                />
+                <button type="submit" class="primary" data-testid="project-rename-save"
+                  >{i18n.t('save')}</button
+                >
+                <button
+                  type="button"
+                  data-testid="project-rename-cancel"
+                  onclick={() => (renamingProjectId = null)}>{i18n.t('cancel')}</button
+                >
               </form>
             {:else}
               <div class="project-actions">
-                <button data-testid="project-rename" onclick={() => startRenameProject(selectedProject)}>{i18n.t('renameProject')}</button>
-                <button class="danger-text" data-testid="project-delete" onclick={() => askDeleteProject(selectedProject)}>{i18n.t('deleteProject')}</button>
+                <button
+                  data-testid="project-rename"
+                  onclick={() => startRenameProject(selectedProject)}
+                  >{i18n.t('renameProject')}</button
+                >
+                <button
+                  class="danger-text"
+                  data-testid="project-delete"
+                  onclick={() => askDeleteProject(selectedProject)}
+                  >{i18n.t('deleteProject')}</button
+                >
               </div>
             {/if}
 
             <h2>{i18n.t('projectConversations')}</h2>
-            <button class="primary" data-testid="new-chat-in-project" onclick={() => void newChatInProject()}>
+            <button
+              class="primary"
+              data-testid="new-chat-in-project"
+              onclick={() => void newChatInProject()}
+            >
               {i18n.t('newChatInProject')}
             </button>
             <div class="project-chat-list">
@@ -2469,7 +2779,10 @@
                 <button
                   class="result"
                   data-testid="project-conversation"
-                  onclick={() => { setReadingView('chat'); void select(conversation.id); }}
+                  onclick={() => {
+                    setReadingView('chat');
+                    void select(conversation.id);
+                  }}
                 >
                   <span class="result-title">{conversation.title}</span>
                 </button>
@@ -2484,7 +2797,11 @@
                 {#each conversations.filter((c) => c.projectId !== selectedProjectId) as conversation (conversation.id)}
                   <div class="move-row">
                     <span class="move-title">{conversation.title}</span>
-                    <button data-testid="move-to-project" onclick={() => void moveConversationToProject(conversation.id, selectedProjectId ?? '')}>
+                    <button
+                      data-testid="move-to-project"
+                      onclick={() =>
+                        void moveConversationToProject(conversation.id, selectedProjectId ?? '')}
+                    >
                       {i18n.t('moveToProject')}
                     </button>
                   </div>
@@ -2499,9 +2816,16 @@
               role="region"
               aria-label={i18n.t('projectDocuments')}
               data-active={dragOverDocs ? 'true' : undefined}
-              ondragover={(e) => { e.preventDefault(); dragOverDocs = true; }}
+              ondragover={(e) => {
+                e.preventDefault();
+                dragOverDocs = true;
+              }}
               ondragleave={() => (dragOverDocs = false)}
-              ondrop={(e) => { e.preventDefault(); dragOverDocs = false; if (e.dataTransfer?.files) void importDocFiles(e.dataTransfer.files); }}
+              ondrop={(e) => {
+                e.preventDefault();
+                dragOverDocs = false;
+                if (e.dataTransfer?.files) void importDocFiles(e.dataTransfer.files);
+              }}
             >
               <p>{i18n.t('dragDropHint')}</p>
               <label class="primary file-label" data-testid="doc-choose">
@@ -2512,7 +2836,10 @@
                   accept=".pdf,.docx,.pptx,.md,.markdown,.txt"
                   multiple
                   hidden
-                  onchange={(e) => { if (e.currentTarget.files) void importDocFiles(e.currentTarget.files); e.currentTarget.value = ''; }}
+                  onchange={(e) => {
+                    if (e.currentTarget.files) void importDocFiles(e.currentTarget.files);
+                    e.currentTarget.value = '';
+                  }}
                 />
               </label>
             </div>
@@ -2524,7 +2851,9 @@
                 <article class="doc-card" data-testid="doc-row">
                   <span class="doc-title">{doc.title}</span>
                   <span class="doc-meta" data-testid="doc-meta">
-                    {doc.format.toUpperCase()} · {formatBytes(doc.sizeBytes)} · {i18n.formatNumber(doc.partCount)} · {docStatusLabel(doc.status)}
+                    {doc.format.toUpperCase()} · {formatBytes(doc.sizeBytes)} · {i18n.formatNumber(
+                      doc.partCount,
+                    )} · {docStatusLabel(doc.status)}
                   </span>
                   {#if doc.status === 'no_text_layer'}
                     <p class="empty-note">{i18n.t('noTextTip')}</p>
@@ -2533,8 +2862,14 @@
                     <p class="notice" role="alert">{doc.errorMessage}</p>
                   {/if}
                   <div class="project-actions">
-                    <button data-testid="doc-reindex" onclick={() => void reindexDoc(doc.id)}>{i18n.t('reindex')}</button>
-                    <button class="danger-text" data-testid="doc-delete" onclick={() => void deleteDoc(doc.id)}>{i18n.t('deleteDocument')}</button>
+                    <button data-testid="doc-reindex" onclick={() => void reindexDoc(doc.id)}
+                      >{i18n.t('reindex')}</button
+                    >
+                    <button
+                      class="danger-text"
+                      data-testid="doc-delete"
+                      onclick={() => void deleteDoc(doc.id)}>{i18n.t('deleteDocument')}</button
+                    >
                   </div>
                 </article>
               {/each}
@@ -2549,20 +2884,41 @@
               bind:value={instructionsDraft}
               placeholder={i18n.t('instructionsPlaceholder')}
               rows={4}
-              aria-label={i18n.t('projectInstructions')}
-            ></textarea>
-            <button class="primary" data-testid="project-instructions-save" onclick={() => void saveInstructions()}>
+              aria-label={i18n.t('projectInstructions')}></textarea>
+            <button
+              class="primary"
+              data-testid="project-instructions-save"
+              onclick={() => void saveInstructions()}
+            >
               {i18n.t('save')}
             </button>
 
             {#if deleteProjectTarget}
               <div class="confirm-backdrop">
-                <div class="confirm" role="dialog" aria-modal="true" aria-label={i18n.t('deleteProject')} data-testid="delete-project-confirm">
+                <div
+                  class="confirm"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={i18n.t('deleteProject')}
+                  data-testid="delete-project-confirm"
+                >
                   <h2>{i18n.t('deleteProject')}</h2>
-                  <p>{i18n.t('deleteProjectBody').replace('{name}', deleteProjectTarget.name).replace('{count}', i18n.formatNumber(deleteProjectTarget.conversationCount))}</p>
+                  <p>
+                    {i18n
+                      .t('deleteProjectBody')
+                      .replace('{name}', deleteProjectTarget.name)
+                      .replace('{count}', i18n.formatNumber(deleteProjectTarget.conversationCount))}
+                  </p>
                   <div class="confirm-actions">
-                    <button data-testid="delete-project-cancel" onclick={() => (deleteProjectTarget = null)}>{i18n.t('cancel')}</button>
-                    <button class="danger" data-testid="delete-project-confirm-button" onclick={() => void confirmDeleteProject()}>{i18n.t('deleteProject')}</button>
+                    <button
+                      data-testid="delete-project-cancel"
+                      onclick={() => (deleteProjectTarget = null)}>{i18n.t('cancel')}</button
+                    >
+                    <button
+                      class="danger"
+                      data-testid="delete-project-confirm-button"
+                      onclick={() => void confirmDeleteProject()}>{i18n.t('deleteProject')}</button
+                    >
                   </div>
                 </div>
               </div>
@@ -2627,92 +2983,143 @@
         <div class="setting-row">
           <span>{i18n.t('theme')}</span>
           <div class="segmented">
-            <button data-testid="theme-dark" class={{ active: theme.theme === 'dark' }} aria-pressed={theme.theme === 'dark'} onclick={() => theme.set('dark')}><Icon name="moon" size={15} />{i18n.t('dark')}</button>
-            <button data-testid="theme-light" class={{ active: theme.theme === 'light' }} aria-pressed={theme.theme === 'light'} onclick={() => theme.set('light')}><Icon name="sun" size={15} />{i18n.t('light')}</button>
+            <button
+              data-testid="theme-dark"
+              class={{ active: theme.theme === 'dark' }}
+              aria-pressed={theme.theme === 'dark'}
+              onclick={() => theme.set('dark')}
+              ><Icon name="moon" size={15} />{i18n.t('dark')}</button
+            >
+            <button
+              data-testid="theme-light"
+              class={{ active: theme.theme === 'light' }}
+              aria-pressed={theme.theme === 'light'}
+              onclick={() => theme.set('light')}
+              ><Icon name="sun" size={15} />{i18n.t('light')}</button
+            >
           </div>
         </div>
         <div class="setting-row">
-          <span class="setting-label"><Icon name="language" size={17} /><span>{i18n.t('language')}</span></span>
+          <span class="setting-label"
+            ><Icon name="language" size={17} /><span>{i18n.t('language')}</span></span
+          >
           <div class="segmented">
-            <button data-testid="lang-id" class={{ active: i18n.locale === 'id' }} aria-pressed={i18n.locale === 'id'} onclick={() => i18n.set('id')}>{i18n.t('indonesian')}</button>
-            <button data-testid="lang-en" class={{ active: i18n.locale === 'en' }} aria-pressed={i18n.locale === 'en'} onclick={() => i18n.set('en')}>{i18n.t('english')}</button>
+            <button
+              data-testid="lang-id"
+              class={{ active: i18n.locale === 'id' }}
+              aria-pressed={i18n.locale === 'id'}
+              onclick={() => i18n.set('id')}>{i18n.t('indonesian')}</button
+            >
+            <button
+              data-testid="lang-en"
+              class={{ active: i18n.locale === 'en' }}
+              aria-pressed={i18n.locale === 'en'}
+              onclick={() => i18n.set('en')}>{i18n.t('english')}</button
+            >
           </div>
         </div>
         <div class="setting-row">
-          <span class="setting-label"><Icon name="chart" size={17} /><span>{i18n.t('alwaysShowUsage')}</span></span>
+          <span class="setting-label"
+            ><Icon name="chart" size={17} /><span>{i18n.t('alwaysShowUsage')}</span></span
+          >
           <button
             class="switch"
             data-testid="toggle-always-usage"
             aria-pressed={usageSettings.alwaysShow}
             onclick={() => usageSettings.toggle()}
-          ><span class="knob" aria-hidden="true"></span><span class="switch-text">{usageSettings.alwaysShow ? i18n.t('enabled') : i18n.t('disabled')}</span></button>
+            ><span class="knob" aria-hidden="true"></span><span class="switch-text"
+              >{usageSettings.alwaysShow ? i18n.t('enabled') : i18n.t('disabled')}</span
+            ></button
+          >
         </div>
         <div class="setting-row">
-          <span class="setting-label"><Icon name="shrink" size={17} /><span>{i18n.t('compact')}</span></span>
+          <span class="setting-label"
+            ><Icon name="shrink" size={17} /><span>{i18n.t('compact')}</span></span
+          >
           <button
             class="setting-button"
             data-testid="compact-button"
-            onclick={() => void compactNow()}
-          >{i18n.t('compactNow')}</button>
+            onclick={() => void compactNow()}>{i18n.t('compactNow')}</button
+          >
         </div>
         {#if compactionSummary}
           <p class="compaction-note" data-testid="compaction-status">{compactionSummary}</p>
         {/if}
         <div class="setting-row">
-          <span class="setting-label"><Icon name="activity" size={17} /><span>{i18n.t('diagnostics')}</span></span>
+          <span class="setting-label"
+            ><Icon name="activity" size={17} /><span>{i18n.t('diagnostics')}</span></span
+          >
           <button
             class="setting-button"
             data-testid="open-diagnostics"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'diagnostics' })}
-          >{showDiagnostics ? i18n.t('close') : i18n.t('open')}</button>
+            >{showDiagnostics ? i18n.t('close') : i18n.t('open')}</button
+          >
         </div>
         <div class="setting-row">
-          <span class="setting-label"><Icon name="bug" size={17} /><span>{i18n.t('bugReport')}</span></span>
+          <span class="setting-label"
+            ><Icon name="bug" size={17} /><span>{i18n.t('bugReport')}</span></span
+          >
           <button
             class="setting-button"
             data-testid="open-bug-report"
-            onclick={() => void openBugReport()}
-          >{i18n.t('reportBug')}</button>
+            onclick={() => void openBugReport()}>{i18n.t('reportBug')}</button
+          >
         </div>
         <div class="setting-row">
-          <span class="setting-label"><Icon name="link" size={17} /><span>{i18n.t('providerConnections')}</span></span>
+          <span class="setting-label"
+            ><Icon name="link" size={17} /><span>{i18n.t('providerConnections')}</span></span
+          >
           <button
             class="setting-button"
             data-testid="open-connections"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'connections' })}
-          >{showConnections ? i18n.t('close') : i18n.t('manage')}</button>
+            >{showConnections ? i18n.t('close') : i18n.t('manage')}</button
+          >
         </div>
         <div class="setting-row">
-          <span class="setting-label"><Icon name="globe" size={17} /><span>{i18n.t('webSearch')}</span></span>
+          <span class="setting-label"
+            ><Icon name="globe" size={17} /><span>{i18n.t('webSearch')}</span></span
+          >
           <button
             class="setting-button"
             data-testid="open-websearch"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'websearch' })}
-          >{showWebSearch ? i18n.t('close') : i18n.t('manage')}</button>
+            >{showWebSearch ? i18n.t('close') : i18n.t('manage')}</button
+          >
         </div>
         <div class="setting-row">
-          <span class="setting-label"><Icon name="server" size={17} /><span>{i18n.t('mcpServers')}</span></span>
+          <span class="setting-label"
+            ><Icon name="server" size={17} /><span>{i18n.t('mcpServers')}</span></span
+          >
           <button
             class="setting-button"
             data-testid="open-mcp"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'mcp' })}
-          >{showMCP ? i18n.t('close') : i18n.t('manage')}</button>
+            >{showMCP ? i18n.t('close') : i18n.t('manage')}</button
+          >
         </div>
         <div class="setting-row">
-          <span class="setting-label"><Icon name="layers" size={17} /><span>{i18n.t('customModes')}</span></span>
+          <span class="setting-label"
+            ><Icon name="layers" size={17} /><span>{i18n.t('customModes')}</span></span
+          >
           <button
             class="setting-button"
             data-testid="open-modes"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'modes' })}
-          >{showModes ? i18n.t('close') : i18n.t('manage')}</button>
+            >{showModes ? i18n.t('close') : i18n.t('manage')}</button
+          >
         </div>
         <div class="setting-row">
-          <span class="setting-label"><Icon name="database" size={17} /><span>{i18n.t('dataSection')}</span></span>
+          <span class="setting-label"
+            ><Icon name="database" size={17} /><span>{i18n.t('dataSection')}</span></span
+          >
           <button
             class="setting-button"
             data-testid="open-data"
             onclick={() => dispatch({ type: 'TOGGLE_SETTINGS', panel: 'data' })}
-          >{showData ? i18n.t('close') : i18n.t('manage')}</button>
+            >{showData ? i18n.t('close') : i18n.t('manage')}</button
+          >
         </div>
       </section>
     {/if}
@@ -2747,13 +3154,18 @@
             aria-label={i18n.t('closeSettingsPanel')}
             title={i18n.t('closeSettingsPanel')}
             onclick={() => dispatch({ type: 'CLOSE_OVERLAY' })}
-            {@attach focusOnMount}
-          ><Icon name="close" size={17} /></button>
+            {@attach focusOnMount}><Icon name="close" size={17} /></button
+          >
         </div>
         <div class="settings-modal-body" data-testid="settings-modal-body">
           {#if showDiagnostics}<Diagnostics />{/if}
-          {#if showConnections}<Connections onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} onChanged={() => void refreshConnections()} />{/if}
-          {#if showWebSearch}<WebSearchSettings onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+          {#if showConnections}<Connections
+              onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })}
+              onChanged={() => void refreshConnections()}
+            />{/if}
+          {#if showWebSearch}<WebSearchSettings
+              onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })}
+            />{/if}
           {#if showMCP}<MCPServers onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
           {#if showModes && modeIPC}
             <ModeEditor
@@ -2763,7 +3175,10 @@
               onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })}
             />
           {/if}
-          {#if showData && ipc}<DataSettings {ipc} onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })} />{/if}
+          {#if showData && ipc}<DataSettings
+              {ipc}
+              onClose={() => dispatch({ type: 'CLOSE_OVERLAY' })}
+            />{/if}
         </div>
       </div>
     </div>
@@ -2785,16 +3200,19 @@
           data-testid="artifact-fullscreen"
           aria-pressed={panelState === 'fullscreen'}
           aria-label={panelState === 'fullscreen' ? i18n.t('exitFullScreen') : i18n.t('fullScreen')}
-          title={panelState === 'fullscreen' ? `${i18n.t('exitFullScreen')} (Esc)` : i18n.t('fullScreen')}
+          title={panelState === 'fullscreen'
+            ? `${i18n.t('exitFullScreen')} (Esc)`
+            : i18n.t('fullScreen')}
           onclick={() => dispatch({ type: 'TOGGLE_FULLSCREEN' })}
-        ><Icon name={panelState === 'fullscreen' ? 'shrink' : 'expand'} size={16} /></button>
+          ><Icon name={panelState === 'fullscreen' ? 'shrink' : 'expand'} size={16} /></button
+        >
         <button
           class="icon-button"
           data-testid="artifact-close"
           aria-label={i18n.t('close')}
           title={i18n.t('close')}
-          onclick={closePanel}
-        ><Icon name="close" size={17} /></button>
+          onclick={closePanel}><Icon name="close" size={17} /></button
+        >
       </div>
       <div class="panel-body">
         <ArtifactFrame artifact={panelArtifact} onRecover={(id) => void recoverArtifact(id)} />
@@ -2818,13 +3236,19 @@
         aria-label={i18n.t('closeLightbox')}
         title={`${i18n.t('closeLightbox')} (Esc)`}
         onclick={() => dispatch({ type: 'CLOSE_LIGHTBOX' })}
-        {@attach focusOnMount}
-      ><Icon name="close" size={20} /></button>
+        {@attach focusOnMount}><Icon name="close" size={20} /></button
+      >
     </div>
   {/if}
 
   {#if showOnboarding}
-    <Onboarding onDone={() => { completeOnboarding(); dispatch({ type: 'COMPLETE_ONBOARDING' }); void refreshConnections(); }} />
+    <Onboarding
+      onDone={() => {
+        completeOnboarding();
+        dispatch({ type: 'COMPLETE_ONBOARDING' });
+        void refreshConnections();
+      }}
+    />
   {/if}
   {#if bugReportOpen && bugReportData}
     <BugReportDialog
@@ -2850,7 +3274,11 @@
         {/if}
         <div class="confirm-actions">
           <button data-testid="delete-cancel" onclick={cancelDelete}>{i18n.t('cancel')}</button>
-          <button class="danger" data-testid="delete-confirm-button" onclick={() => void confirmDelete()}>
+          <button
+            class="danger"
+            data-testid="delete-confirm-button"
+            onclick={() => void confirmDelete()}
+          >
             {i18n.t('deleteConversationConfirm')}
           </button>
         </div>
@@ -2858,7 +3286,9 @@
     </div>
   {/if}
   {#if exportPath && view !== 'chat' && view !== 'baca'}
-    <p class="notice export-notice" data-testid="export-status" role="status">{i18n.t('exportDone')} <code>{exportPath}</code></p>
+    <p class="notice export-notice" data-testid="export-status" role="status">
+      {i18n.t('exportDone')} <code>{exportPath}</code>
+    </p>
   {/if}
   {#if skillsOpen}
     <SkillsDrawer
@@ -2881,96 +3311,348 @@
 </div>
 
 <style>
-  .shell { display: flex; height: 100vh; background: var(--ground); }
-  .panel { position: relative; isolation: isolate; display: flex; flex: 1; min-width: 0; flex-direction: column; overflow: clip; }
-  .panel.hidden { visibility: hidden; }
+  .shell {
+    display: flex;
+    height: 100vh;
+    background: var(--ground);
+  }
+  .panel {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    overflow: clip;
+  }
+  .panel.hidden {
+    visibility: hidden;
+  }
 
-  .top { height: 56px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px 0 22px; }
-  .title-block { display: flex; align-items: baseline; gap: 10px; flex: 1 1 120px; min-width: 0; }
-  h1 { margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mode { color: var(--faint); font-size: 13px; white-space: nowrap; }
-  .actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; }
+  .top {
+    height: 56px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 12px 0 22px;
+  }
+  .title-block {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex: 1 1 120px;
+    min-width: 0;
+  }
+  h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mode {
+    color: var(--faint);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex: none;
+  }
   .icon-button {
-    width: 34px; height: 34px; display: grid; place-items: center; flex: none;
-    border-radius: var(--r-control); color: var(--mute);
-    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), transform 150ms var(--ease-out);
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    border-radius: var(--r-control);
+    color: var(--mute);
+    transition:
+      background-color 120ms var(--ease-out),
+      color 120ms var(--ease-out),
+      transform 150ms var(--ease-out);
   }
   @media (hover: hover) and (pointer: fine) {
-  .icon-button:hover:not(:disabled) { color: var(--text); }
+    .icon-button:hover:not(:disabled) {
+      color: var(--text);
+    }
   }
-  .icon-button.lang { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.04em; }
+  .icon-button.lang {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+  }
   .provider-select {
-    max-width: 150px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px;
-    background: transparent; color: var(--mute); font-size: 13px;
+    max-width: 150px;
+    height: 32px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--mute);
+    font-size: 13px;
   }
   @media (hover: hover) and (pointer: fine) {
-  .provider-select:hover { border-color: var(--line-strong); color: var(--text); }
+    .provider-select:hover {
+      border-color: var(--line-strong);
+      color: var(--text);
+    }
   }
 
-  .segmented { display: inline-flex; flex: none; padding: 3px; gap: 2px; border-radius: 12px; background: color-mix(in oklab, var(--surface) 70%, transparent); border: 1px solid var(--line); }
-  .segmented button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 9px; color: var(--mute); font-size: 13px; white-space: nowrap; transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 150ms var(--ease-out); }
-  .segmented.icons button { width: 30px; padding: 0; justify-content: center; }
-  .segmented button[aria-pressed='true'], .segmented button.active { background: var(--raise); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.18); }
+  .segmented {
+    display: inline-flex;
+    flex: none;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 12px;
+    background: color-mix(in oklab, var(--surface) 70%, transparent);
+    border: 1px solid var(--line);
+  }
+  .segmented button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 9px;
+    color: var(--mute);
+    font-size: 13px;
+    white-space: nowrap;
+    transition:
+      background-color 140ms var(--ease-out),
+      color 140ms var(--ease-out),
+      transform 150ms var(--ease-out);
+  }
+  .segmented.icons button {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .segmented button[aria-pressed='true'],
+  .segmented button.active {
+    background: var(--raise);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+  }
 
-  .menu-wrap { position: relative; }
+  .menu-wrap {
+    position: relative;
+  }
   .menu {
-    position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 220px; padding: 6px;
-    background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card);
-    box-shadow: var(--shadow); transform-origin: top right;
-    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 30;
+    min-width: 220px;
+    padding: 6px;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow);
+    transform-origin: top right;
+    transition:
+      opacity 160ms var(--ease-out),
+      transform 160ms var(--ease-out);
   }
   @starting-style {
-    .menu { opacity: 0; transform: scale(0.96) translateY(-4px); }
+    .menu {
+      opacity: 0;
+      transform: scale(0.96) translateY(-4px);
+    }
   }
-  .menu button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 14px; text-align: left; }
-  .menu button :global(svg) { color: var(--mute); }
+  .menu button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 14px;
+    text-align: left;
+  }
+  .menu button :global(svg) {
+    color: var(--mute);
+  }
 
-  .confirm-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 35%); transition: opacity 200ms var(--ease-out); }
-  .export-notice { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 45; }
-  .confirm { width: min(460px, 100%); padding: 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow); transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+  .confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: rgb(0 0 0 / 35%);
+    transition: opacity 200ms var(--ease-out);
+  }
+  .export-notice {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 45;
+  }
+  .confirm {
+    width: min(460px, 100%);
+    padding: 22px;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow);
+    transition:
+      opacity 200ms var(--ease-out),
+      transform 200ms var(--ease-out);
+  }
   /* Centered confirm: scale about its own center, never a trigger origin. */
   @starting-style {
-    .confirm-backdrop { opacity: 0; }
-    .confirm { opacity: 0; transform: scale(0.97); }
+    .confirm-backdrop {
+      opacity: 0;
+    }
+    .confirm {
+      opacity: 0;
+      transform: scale(0.97);
+    }
   }
-  .confirm h2 { margin: 0 0 10px; font-family: var(--serif); font-size: 22px; }
-  .confirm p { margin: 0 0 16px; font-size: 14px; line-height: 1.6; }
-  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
-  button.danger { border-color: transparent; background: var(--attn); color: var(--surface); }
-  .menu button.danger { color: var(--attn); background: transparent; }
-
-  .inline-edit { display: flex; gap: 8px; width: min(720px, 100% - 48px); margin: 0 auto 8px; }
-  .inline-edit input, .inline-edit select, .search-form input {
-    flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-control);
-    background: var(--surface); color: var(--text); font: inherit;
+  .confirm h2 {
+    margin: 0 0 10px;
+    font-family: var(--serif);
+    font-size: 22px;
   }
-  .inline-edit button, .search-form button { height: 38px; padding: 0 14px; border-radius: var(--r-control); border-color: var(--line-strong); color: var(--text); }
+  .confirm p {
+    margin: 0 0 16px;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  button.danger {
+    border-color: transparent;
+    background: var(--attn);
+    color: var(--surface);
+  }
+  .menu button.danger {
+    color: var(--attn);
+    background: transparent;
+  }
 
-  .thread { flex: 1; overflow-y: auto; padding: 8px 24px 40px; }
-  .reading-column { width: 100%; max-width: 720px; margin: 0 auto; }
-  .reading-column[data-view='baca'] { max-width: 1040px; }
+  .inline-edit {
+    display: flex;
+    gap: 8px;
+    width: min(720px, 100% - 48px);
+    margin: 0 auto 8px;
+  }
+  .inline-edit input,
+  .inline-edit select,
+  .search-form input {
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+  }
+  .inline-edit button,
+  .search-form button {
+    height: 38px;
+    padding: 0 14px;
+    border-radius: var(--r-control);
+    border-color: var(--line-strong);
+    color: var(--text);
+  }
 
-  .message { position: relative; margin: 0 0 22px; animation: rise 260ms var(--ease-out) both; }
-  .message p { margin: 0; white-space: pre-wrap; line-height: 1.7; font-size: 16px; }
-  .message.user { display: flex; flex-direction: column; align-items: flex-end; }
-  .message.user p { max-width: 78%; padding: 10px 16px; border-radius: 18px; background: var(--raise); font-size: 15.5px; line-height: 1.55; }
+  .thread {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 24px 40px;
+  }
+  .reading-column {
+    width: 100%;
+    max-width: 720px;
+    margin: 0 auto;
+  }
+  .reading-column[data-view='baca'] {
+    max-width: 1040px;
+  }
+
+  .message {
+    position: relative;
+    margin: 0 0 22px;
+    animation: rise 260ms var(--ease-out) both;
+  }
+  .message p {
+    margin: 0;
+    white-space: pre-wrap;
+    line-height: 1.7;
+    font-size: 16px;
+  }
+  .message.user {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .message.user p {
+    max-width: 78%;
+    padding: 10px 16px;
+    border-radius: 18px;
+    background: var(--raise);
+    font-size: 15.5px;
+    line-height: 1.55;
+  }
   .bubble-media {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
-    gap: 8px; max-width: 420px; margin-bottom: 8px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 8px;
+    max-width: 420px;
+    margin-bottom: 8px;
   }
   .bubble-image-open {
-    display: block; padding: 0; overflow: hidden; aspect-ratio: 4 / 3;
-    border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+    display: block;
+    padding: 0;
+    overflow: hidden;
+    aspect-ratio: 4 / 3;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
   }
   @media (hover: hover) and (pointer: fine) {
-  .bubble-image-open:hover:not(:disabled) { border-color: var(--accent); }
+    .bubble-image-open:hover:not(:disabled) {
+      border-color: var(--accent);
+    }
   }
-  .bubble-image-open :global(img) { width: 100%; height: 100%; object-fit: cover; }
-  .bubble-audio { grid-column: 1 / -1; width: 100%; max-width: 360px; height: 38px; }
-  .answer-title { margin: 4px 0 10px; font: 400 30px/1.15 var(--serif); letter-spacing: -0.01em; }
-  .reading-column[data-view='baca'] .answer-title { font-size: 42px; }
+  .bubble-image-open :global(img) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .bubble-audio {
+    grid-column: 1 / -1;
+    width: 100%;
+    max-width: 360px;
+    height: 38px;
+  }
+  .answer-title {
+    margin: 4px 0 10px;
+    font: 400 30px/1.15 var(--serif);
+    letter-spacing: -0.01em;
+  }
+  .reading-column[data-view='baca'] .answer-title {
+    font-size: 42px;
+  }
 
-  .error { color: var(--danger); }
+  .error {
+    color: var(--danger);
+  }
   .error .link-button {
     margin-left: 8px;
     padding: 0;
@@ -2981,169 +3663,594 @@
     text-decoration: underline;
     cursor: pointer;
   }
-  .dock { flex: none; width: min(720px, 100% - 48px); margin: 0 auto; padding-bottom: 18px; }
-  .dock[data-view='baca'] { width: min(1040px, 100% - 48px); }
-  .composer-toolbar { display: flex; justify-content: flex-end; padding: 0 4px 8px; }
+  .dock {
+    flex: none;
+    width: min(720px, 100% - 48px);
+    margin: 0 auto;
+    padding-bottom: 18px;
+  }
+  .dock[data-view='baca'] {
+    width: min(1040px, 100% - 48px);
+  }
+  .composer-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0 4px 8px;
+  }
   .skills-button {
-    display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
-    font-size: 13px; color: var(--mute); border: 1px solid var(--line);
-    border-radius: 999px; padding: 4px 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--mute);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 4px 12px;
   }
   @media (hover: hover) and (pointer: fine) {
-  .skills-button:hover:not(:disabled) { color: var(--text); background: var(--raise); }
+    .skills-button:hover:not(:disabled) {
+      color: var(--text);
+      background: var(--raise);
+    }
   }
-  .notice { margin: 0 0 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
-  .send-refusal { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--r-card); background: var(--surface); font-size: 13.5px; }
-  .send-refusal p { margin: 0 0 8px; }
-  .send-refusal p:last-child { margin-bottom: 0; }
-  .switch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .switch-actions button { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--text); font-size: 13px; }
+  .notice {
+    margin: 0 0 8px;
+    padding: 8px 12px;
+    border-radius: var(--r-control);
+    background: var(--gold-wash);
+    color: var(--attn);
+    font-size: 13.5px;
+  }
+  .send-refusal {
+    margin: 0 0 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--danger);
+    border-radius: var(--r-card);
+    background: var(--surface);
+    font-size: 13.5px;
+  }
+  .send-refusal p {
+    margin: 0 0 8px;
+  }
+  .send-refusal p:last-child {
+    margin-bottom: 0;
+  }
+  .switch-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .switch-actions button {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-control);
+    color: var(--text);
+    font-size: 13px;
+  }
   @media (hover: hover) and (pointer: fine) {
-  .switch-actions button:hover { background: var(--raise); }
+    .switch-actions button:hover {
+      background: var(--raise);
+    }
   }
 
-  .answer-group { display: grid; grid-template-columns: 1fr; gap: 16px; margin-bottom: 8px; }
-  .answer-group[data-format='sideBySide'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .visual-grid { display: grid; grid-template-columns: 1fr; gap: 12px; animation: rise 280ms var(--ease-out) both; }
-  .visual-grid[data-format='twoBelow'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .visual-skeleton { display: flex; flex-direction: column; gap: 10px; }
-  .sk-status { display: inline-flex; align-items: center; gap: 8px; color: var(--mute); font-size: 13.5px; }
+  .answer-group {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+  .answer-group[data-format='sideBySide'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .visual-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+    animation: rise 280ms var(--ease-out) both;
+  }
+  .visual-grid[data-format='twoBelow'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .visual-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sk-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--mute);
+    font-size: 13.5px;
+  }
   .sk {
-    display: block; height: 13px; border-radius: 8px;
-    background: linear-gradient(90deg, var(--surface) 0%, var(--raise) 50%, var(--surface) 100%) 0 0 / 200% 100%;
+    display: block;
+    height: 13px;
+    border-radius: 8px;
+    background: linear-gradient(90deg, var(--surface) 0%, var(--raise) 50%, var(--surface) 100%) 0
+      0 / 200% 100%;
     animation: shimmer 1.6s linear infinite;
   }
-  .sk.vis { height: 132px; border-radius: var(--r-card); }
+  .sk.vis {
+    height: 132px;
+    border-radius: var(--r-card);
+  }
 
   .artifact-rejection {
-    display: flex; flex-direction: column; gap: 4px; margin-bottom: 18px; padding: 12px 14px;
-    border: 1px solid var(--line-strong); border-left: 3px solid var(--danger);
-    border-radius: var(--r-control); background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 18px;
+    padding: 12px 14px;
+    border: 1px solid var(--line-strong);
+    border-left: 3px solid var(--danger);
+    border-radius: var(--r-control);
+    background: var(--surface);
   }
   .turn-budget {
-    display: flex; flex-direction: column; gap: 4px; margin-bottom: 18px; padding: 12px 14px;
-    border: 1px solid var(--line-strong); border-left: 3px solid var(--gold);
-    border-radius: var(--r-control); background: var(--surface); font-size: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 18px;
+    padding: 12px 14px;
+    border: 1px solid var(--line-strong);
+    border-left: 3px solid var(--gold);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    font-size: 14px;
   }
-  .turn-budget span { color: var(--mute); }
-  .turn-group { margin-bottom: 18px; }
+  .turn-budget span {
+    color: var(--mute);
+  }
+  .turn-group {
+    margin-bottom: 18px;
+  }
 
-  .rejection-title { font-weight: 600; color: var(--danger); }
-  .rejection-reason { font-size: 13.5px; color: var(--mute); overflow-wrap: anywhere; }
+  .rejection-title {
+    font-weight: 600;
+    color: var(--danger);
+  }
+  .rejection-reason {
+    font-size: 13.5px;
+    color: var(--mute);
+    overflow-wrap: anywhere;
+  }
 
-  .search-form { position: relative; display: flex; gap: 8px; margin-bottom: 16px; }
-  .subhead { margin: 12px 0 4px; font-size: 14px; font-weight: 600; }
-  .search-form input { padding-left: 38px; }
-  .search-icon { position: absolute; left: 12px; top: 10px; color: var(--faint); pointer-events: none; }
-  .results { display: flex; flex-direction: column; gap: 2px; }
-  .result { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: var(--r-control); text-align: left; }
-  .result-title { color: var(--text); font-weight: 500; }
-  .result-snippet { color: var(--mute); font-size: 13.5px; }
-  .empty-note { color: var(--mute); }
-  .compaction-note { margin: 8px 0 16px; color: var(--mute); font-size: 13.5px; }
-  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 60px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-  .setting-label { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
-  .setting-label > span { min-width: 0; }
-  .setting-label :global(svg) { color: var(--mute); flex: none; }
+  .search-form {
+    position: relative;
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .subhead {
+    margin: 12px 0 4px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .search-form input {
+    padding-left: 38px;
+  }
+  .search-icon {
+    position: absolute;
+    left: 12px;
+    top: 10px;
+    color: var(--faint);
+    pointer-events: none;
+  }
+  .results {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .result {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 12px 14px;
+    border-radius: var(--r-control);
+    text-align: left;
+  }
+  .result-title {
+    color: var(--text);
+    font-weight: 500;
+  }
+  .result-snippet {
+    color: var(--mute);
+    font-size: 13.5px;
+  }
+  .empty-note {
+    color: var(--mute);
+  }
+  .compaction-note {
+    margin: 8px 0 16px;
+    color: var(--mute);
+    font-size: 13.5px;
+  }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    min-height: 60px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .setting-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .setting-label > span {
+    min-width: 0;
+  }
+  .setting-label :global(svg) {
+    color: var(--mute);
+    flex: none;
+  }
   .settings-modal-backdrop {
-    position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    place-items: center;
+    padding: 24px;
     background: rgb(0 0 0 / 45%);
     transition: opacity 200ms var(--ease-out);
   }
-  .settings-modal-backdrop-hit { position: absolute; inset: 0; border: 0; padding: 0; background: transparent; cursor: default; }
+  .settings-modal-backdrop-hit {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    cursor: default;
+  }
   /* The full-screen backdrop is a button only so it is clickable; the global
      press scale must never shrink it (same fix as Sidebar .move-backdrop). */
-  .settings-modal-backdrop-hit:active:not(:disabled) { transform: none; }
+  .settings-modal-backdrop-hit:active:not(:disabled) {
+    transform: none;
+  }
   .settings-modal-card {
     position: relative;
-    width: min(920px, 100%); max-height: calc(100dvh - 48px); display: flex; flex-direction: column;
-    background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card);
-    box-shadow: var(--shadow); overflow: hidden;
-    transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+    width: min(920px, 100%);
+    max-height: calc(100dvh - 48px);
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    transition:
+      opacity 200ms var(--ease-out),
+      transform 200ms var(--ease-out);
   }
   .settings-modal-head {
-    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 8px 10px 8px 20px; border-bottom: 1px solid var(--line);
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px 8px 20px;
+    border-bottom: 1px solid var(--line);
   }
   /* Settings titles are serif per DESIGN.md ("Settings: serif title"). */
-  .settings-modal-title { font-family: var(--serif); font-size: 16px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .settings-modal-body { overflow-y: auto; min-height: 0; padding: 4px 20px 20px; }
+  .settings-modal-title {
+    font-family: var(--serif);
+    font-size: 16px;
+    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .settings-modal-body {
+    overflow-y: auto;
+    min-height: 0;
+    padding: 4px 20px 20px;
+  }
   @starting-style {
-    .settings-modal-backdrop { opacity: 0; }
-    .settings-modal-card { opacity: 0; transform: scale(0.97) translateY(6px); }
+    .settings-modal-backdrop {
+      opacity: 0;
+    }
+    .settings-modal-card {
+      opacity: 0;
+      transform: scale(0.97) translateY(6px);
+    }
   }
   @media (max-width: 640px) {
-    .settings-modal-backdrop { padding: 12px; }
-    .settings-modal-card { max-height: calc(100dvh - 24px); }
-    .settings-modal-body { padding: 4px 14px 14px; }
+    .settings-modal-backdrop {
+      padding: 12px;
+    }
+    .settings-modal-card {
+      max-height: calc(100dvh - 24px);
+    }
+    .settings-modal-body {
+      padding: 4px 14px 14px;
+    }
   }
-  .project-list { display: grid; gap: 12px; margin: 12px 0 16px; }
-  .project-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
-  .project-open { display: block; width: 100%; padding: 0; text-align: left; }
-  .project-meta { display: flex; gap: 8px; margin: 6px 0; color: var(--mute); font-size: 13px; }
-  .project-instructions { margin: 0 0 10px; color: var(--mute); font-size: 13.5px; line-height: 1.6; }
-  .project-actions { display: flex; gap: 8px; margin: 8px 0; }
-  .project-actions button { height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-control); font-size: 13px; }
-  .danger-text { color: var(--attn); }
-  .project-chat-list { display: grid; gap: 2px; margin: 8px 0; }
-  .move-box { margin: 8px 0 16px; }
-  .move-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
-  .move-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
-  .move-row button { height: 30px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-control); font-size: 12.5px; }
-  .dropzone { margin: 8px 0 12px; padding: 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-card); text-align: center; }
-  .dropzone[data-active='true'] { border-color: var(--accent); background: var(--raise); }
-  .file-label { display: inline-block; height: 32px; line-height: 32px; padding: 0 14px; border-radius: var(--r-control); cursor: pointer; }
-  .doc-card { padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); }
-  .doc-title { font-weight: 600; }
-  .doc-meta { display: block; margin: 4px 0; color: var(--mute); font-size: 12.5px; }
-  textarea[data-testid='project-instructions'] { width: 100%; min-height: 96px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; }
-  .project-name { display: inline-flex; align-items: center; gap: 10px; }
-  .project-name :global(svg) { color: var(--mute); }
-  .switch { position: relative; width: 40px; height: 24px; flex: none; padding: 0; border-radius: 999px; background: var(--line-strong); transition: background-color 180ms var(--ease-in-out), transform 150ms var(--ease-out); }
+  .project-list {
+    display: grid;
+    gap: 12px;
+    margin: 12px 0 16px;
+  }
+  .project-card {
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    background: var(--surface);
+  }
+  .project-open {
+    display: block;
+    width: 100%;
+    padding: 0;
+    text-align: left;
+  }
+  .project-meta {
+    display: flex;
+    gap: 8px;
+    margin: 6px 0;
+    color: var(--mute);
+    font-size: 13px;
+  }
+  .project-instructions {
+    margin: 0 0 10px;
+    color: var(--mute);
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .project-actions {
+    display: flex;
+    gap: 8px;
+    margin: 8px 0;
+  }
+  .project-actions button {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-control);
+    font-size: 13px;
+  }
+  .danger-text {
+    color: var(--attn);
+  }
+  .project-chat-list {
+    display: grid;
+    gap: 2px;
+    margin: 8px 0;
+  }
+  .move-box {
+    margin: 8px 0 16px;
+  }
+  .move-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0;
+  }
+  .move-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13.5px;
+  }
+  .move-row button {
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-control);
+    font-size: 12.5px;
+  }
+  .dropzone {
+    margin: 8px 0 12px;
+    padding: 16px;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--r-card);
+    text-align: center;
+  }
+  .dropzone[data-active='true'] {
+    border-color: var(--accent);
+    background: var(--raise);
+  }
+  .file-label {
+    display: inline-block;
+    height: 32px;
+    line-height: 32px;
+    padding: 0 14px;
+    border-radius: var(--r-control);
+    cursor: pointer;
+  }
+  .doc-card {
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--surface);
+  }
+  .doc-title {
+    font-weight: 600;
+  }
+  .doc-meta {
+    display: block;
+    margin: 4px 0;
+    color: var(--mute);
+    font-size: 12.5px;
+  }
+  textarea[data-testid='project-instructions'] {
+    width: 100%;
+    min-height: 96px;
+    margin: 8px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+  }
+  .project-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .project-name :global(svg) {
+    color: var(--mute);
+  }
+  .switch {
+    position: relative;
+    width: 40px;
+    height: 24px;
+    flex: none;
+    padding: 0;
+    border-radius: 999px;
+    background: var(--line-strong);
+    transition:
+      background-color 180ms var(--ease-in-out),
+      transform 150ms var(--ease-out);
+  }
   @media (hover: hover) and (pointer: fine) {
-  .switch:hover:not(:disabled) { background: var(--line-strong); }
+    .switch:hover:not(:disabled) {
+      background: var(--line-strong);
+    }
   }
-  .switch[aria-pressed='true'] { background: var(--violet); }
-  .knob { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 180ms var(--ease-in-out); }
-  .switch[aria-pressed='true'] .knob { transform: translateX(16px); }
-  .switch-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .switch[aria-pressed='true'] {
+    background: var(--violet);
+  }
+  .knob {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 180ms var(--ease-in-out);
+  }
+  .switch[aria-pressed='true'] .knob {
+    transform: translateX(16px);
+  }
+  .switch-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 
   .artifact-panel {
-    width: min(48%, 640px); min-width: 380px; flex: none; display: flex; flex-direction: column;
-    background: var(--side); border-left: 1px solid var(--line);
-    transition: transform 320ms var(--ease-drawer), opacity 320ms var(--ease-drawer);
+    width: min(48%, 640px);
+    min-width: 380px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    background: var(--side);
+    border-left: 1px solid var(--line);
+    transition:
+      transform 320ms var(--ease-drawer),
+      opacity 320ms var(--ease-drawer);
   }
   @starting-style {
-    .artifact-panel { opacity: 0; transform: translateX(32px); }
+    .artifact-panel {
+      opacity: 0;
+      transform: translateX(32px);
+    }
   }
-  .artifact-panel[data-state='fullscreen'] { position: fixed; inset: 0 0 0 64px; z-index: 25; width: auto; min-width: 0; border-left-color: var(--line); }
-  .panel-bar { height: 56px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--line); }
-  .panel-icon { display: grid; color: var(--accent); }
-  .panel-title { min-width: 0; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .grow { flex: 1; }
-  .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; }
-  .panel-body > :global(*) { flex: 1; }
+  .artifact-panel[data-state='fullscreen'] {
+    position: fixed;
+    inset: 0 0 0 64px;
+    z-index: 25;
+    width: auto;
+    min-width: 0;
+    border-left-color: var(--line);
+  }
+  .panel-bar {
+    height: 56px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 10px 0 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  .panel-icon {
+    display: grid;
+    color: var(--accent);
+  }
+  .panel-title {
+    min-width: 0;
+    font-weight: 600;
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .grow {
+    flex: 1;
+  }
+  .panel-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+  }
+  .panel-body > :global(*) {
+    flex: 1;
+  }
   .lightbox {
-    position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
-    padding: 48px; background: rgba(12, 10, 18, 0.78); backdrop-filter: blur(8px);
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    padding: 48px;
+    background: rgba(12, 10, 18, 0.78);
+    backdrop-filter: blur(8px);
     transition: opacity 200ms var(--ease-out);
   }
   .lightbox img {
-    max-width: min(92vw, 1400px); max-height: 88vh; object-fit: contain;
-    border-radius: 16px; box-shadow: var(--shadow); background: var(--surface);
-    transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out);
+    max-width: min(92vw, 1400px);
+    max-height: 88vh;
+    object-fit: contain;
+    border-radius: 16px;
+    box-shadow: var(--shadow);
+    background: var(--surface);
+    transition:
+      transform 200ms var(--ease-out),
+      opacity 200ms var(--ease-out);
   }
   @starting-style {
-    .lightbox { opacity: 0; }
-    .lightbox img { opacity: 0; transform: scale(0.97); }
+    .lightbox {
+      opacity: 0;
+    }
+    .lightbox img {
+      opacity: 0;
+      transform: scale(0.97);
+    }
   }
   .lightbox-close {
-    position: absolute; top: 20px; right: 24px; width: 40px; height: 40px;
-    display: grid; place-items: center; border: 1px solid var(--line-strong);
-    border-radius: 50%; background: var(--surface); color: var(--text);
+    position: absolute;
+    top: 20px;
+    right: 24px;
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--line-strong);
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--text);
   }
 
   @media (max-width: 900px) {
-    .format-bar, .provider-select { display: none; }
+    .format-bar,
+    .provider-select {
+      display: none;
+    }
   }
 </style>

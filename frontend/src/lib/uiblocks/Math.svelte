@@ -12,7 +12,19 @@
 </div>
 
 <style>
-  .math { display: flex; align-items: baseline; gap: 10px; font-size: 14px; }
-  .label { color: var(--mute); font-size: 13px; }
-  .formula { color: var(--text); font-family: var(--mono); font-size: 13px; }
+  .math {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    font-size: 14px;
+  }
+  .label {
+    color: var(--mute);
+    font-size: 13px;
+  }
+  .formula {
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+  }
 </style>

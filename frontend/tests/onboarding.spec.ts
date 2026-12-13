@@ -34,7 +34,9 @@ test('no running endpoint is never presented as a local connection', async ({ pa
   await expect(page.getByTestId('use-api')).toBeVisible();
 });
 
-test('use an API stores the key behind the provider port and tests the connection', async ({ page }) => {
+test('use an API stores the key behind the provider port and tests the connection', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&onboarding=1&detect=none');
   await page.getByTestId('use-api').click();
 
@@ -66,7 +68,9 @@ test('a detected endpoint is offered and prefilled for the connection test', asy
   await expect(page.getByTestId('onboarding')).toHaveCount(0);
 });
 
-test('a profile added during onboarding fills the chat header without a restart', async ({ page }) => {
+test('a profile added during onboarding fills the chat header without a restart', async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     localStorage.setItem('sasmita.connections.v1', JSON.stringify({ profiles: [], models: {} }));
   });
@@ -96,7 +100,9 @@ test('a profile added during onboarding fills the chat header without a restart'
   await expect(page.getByTestId('send-notice')).toHaveCount(0);
 });
 
-test('an installed ACP agent connects from welcome without Sasmita signing in', async ({ page }) => {
+test('an installed ACP agent connects from welcome without Sasmita signing in', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&onboarding=1&detect=none');
 
   // The fake catalog marks codex-acp, claude and gemini installed.
@@ -120,10 +126,14 @@ test('an installed ACP agent connects from welcome without Sasmita signing in', 
 
   // The connected profile is offered in the chat header right away.
   const provider = page.getByTestId('provider-select');
-  await expect(provider.locator('option', { hasText: 'Codex (ChatGPT subscription)' })).toBeEnabled();
+  await expect(
+    provider.locator('option', { hasText: 'Codex (ChatGPT subscription)' }),
+  ).toBeEnabled();
 });
 
-test('empty state has a heading, one sentence and 2x2 cards wired to the run path', async ({ page }) => {
+test('empty state has a heading, one sentence and 2x2 cards wired to the run path', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
 
   await expect(page.getByTestId('empty-state')).toBeVisible();
@@ -132,9 +142,9 @@ test('empty state has a heading, one sentence and 2x2 cards wired to the run pat
 
   const cards = page.getByTestId('suggestion-card');
   await expect(cards).toHaveCount(4);
-  const columns = await page.getByTestId('suggestions').evaluate(
-    (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
-  );
+  const columns = await page
+    .getByTestId('suggestions')
+    .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length);
   expect(columns).toBe(2);
 
   await page.getByTestId('toggle-language').click();

@@ -36,7 +36,8 @@ async function post(
 
 async function lastDecision(page: Page): Promise<BridgeDecision | undefined> {
   return page.evaluate(() => {
-    const log = (window as unknown as { __artifactBridgeLog?: BridgeDecision[] }).__artifactBridgeLog ?? [];
+    const log =
+      (window as unknown as { __artifactBridgeLog?: BridgeDecision[] }).__artifactBridgeLog ?? [];
     return log[log.length - 1];
   });
 }
@@ -106,7 +107,9 @@ test('bridge accepts the whitelisted v1 messages', async ({ page }) => {
   await expect.poll(() => lastDecision(page)).toEqual({ type: 'loadState', accepted: true });
 });
 
-test('bridge rejects wrong origin, wrong source, unknown types and oversized state', async ({ page }) => {
+test('bridge rejects wrong origin, wrong source, unknown types and oversized state', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await openLibrary(page);
 
@@ -120,7 +123,9 @@ test('bridge rejects wrong origin, wrong source, unknown types and oversized sta
   await expect.poll(() => lastDecision(page)).toMatchObject({ accepted: false, reason: 'type' });
 
   await post(page, msg('saveState', { state: 'x'.repeat(40 * 1024) }));
-  await expect.poll(() => lastDecision(page)).toMatchObject({ type: 'saveState', accepted: false, reason: 'too_large' });
+  await expect
+    .poll(() => lastDecision(page))
+    .toMatchObject({ type: 'saveState', accepted: false, reason: 'too_large' });
 
   await post(page, { ...msg('resize', { width: 10, height: 10 }), channel: 'other' });
   await expect.poll(() => lastDecision(page)).toMatchObject({ accepted: false, reason: 'channel' });
@@ -152,7 +157,9 @@ test('explicit Run clears a frozen artifact without auto-running it', async ({ p
   await frame.getByTestId('artifact-recover').click();
   await expect(frame).toHaveAttribute('data-status', 'ok');
   await expect(frame.getByTestId('artifact-status')).toHaveText(/berjalan|running/);
-  await expect.poll(async () => frame.getByTestId('artifact-iframe').getAttribute('src')).toContain('artifact://def456/');
+  await expect
+    .poll(async () => frame.getByTestId('artifact-iframe').getAttribute('src'))
+    .toContain('artifact://def456/');
 
   // The refreshed record is the one shown after leaving and reopening the view.
   await page.getByTestId('nav-search').click();
@@ -225,9 +232,13 @@ test('streaming code is visible before storage and cannot run yet', async ({ pag
   // Reload (#17): a stored code-only artifact reloads its stored document —
   // never back to the pending-code view — while clearing its persisted view
   // state and reported size.
-  await page.evaluate(() => localStorage.setItem('artifact.state.pending', JSON.stringify({ x: 1 })));
+  await page.evaluate(() =>
+    localStorage.setItem('artifact.state.pending', JSON.stringify({ x: 1 })),
+  );
   await pending.getByTestId('artifact-reload').click();
-  await expect.poll(async () => await iframe.getAttribute('src')).toContain('artifact://pending/?theme=');
+  await expect
+    .poll(async () => await iframe.getAttribute('src'))
+    .toContain('artifact://pending/?theme=');
   await expect(pending.getByTestId('artifact-code')).toHaveCount(0);
   await expect(pending.getByTestId('artifact-pending')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('artifact.state.pending'))).toBeNull();

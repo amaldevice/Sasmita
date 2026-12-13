@@ -27,6 +27,9 @@ export function notifyOnApproval(approval: Approval): void {
   const notify = bridgeNotifier();
   if (!notify) return;
   if (document.hidden || !document.hasFocus()) {
-    notify(i18n.t('approvalNeeded'), `${policyAction(approval.action, i18n.locale)} — ${approval.resource}`);
+    notify(
+      i18n.t('approvalNeeded'),
+      `${policyAction(approval.action, i18n.locale)} — ${approval.resource}`,
+    );
   }
 }

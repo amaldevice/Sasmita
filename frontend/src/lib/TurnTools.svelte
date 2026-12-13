@@ -27,10 +27,43 @@
 </ol>
 
 <style>
-  .turn-tools { margin: 8px 0 0; padding: 0 0 0 4px; list-style: none; border-left: 1px solid var(--line); }
-  .turn-tool { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 5px 0 5px 14px; font-size: 13px; color: var(--mute); }
-  .chip { padding: 2px 7px; border-radius: 6px; background: var(--raise); color: var(--text); font-family: var(--mono); font-size: 12px; }
-  .chip.result { background: transparent; border: 1px dashed var(--line-strong); color: var(--mute); }
-  .kind { color: var(--faint); font-size: 12.5px; }
-  .input { color: var(--text); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .turn-tools {
+    margin: 8px 0 0;
+    padding: 0 0 0 4px;
+    list-style: none;
+    border-left: 1px solid var(--line);
+  }
+  .turn-tool {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0 5px 14px;
+    font-size: 13px;
+    color: var(--mute);
+  }
+  .chip {
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--raise);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .chip.result {
+    background: transparent;
+    border: 1px dashed var(--line-strong);
+    color: var(--mute);
+  }
+  .kind {
+    color: var(--faint);
+    font-size: 12.5px;
+  }
+  .input {
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
 </style>

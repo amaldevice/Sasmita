@@ -21,7 +21,9 @@
     <tbody>
       {#each rows as row, index (index)}
         <tr>
-          {#each columns as column (column)}<td class:num={typeof row[column] === 'number'}>{displayValue(row[column])}</td>{/each}
+          {#each columns as column (column)}<td class:num={typeof row[column] === 'number'}
+              >{displayValue(row[column])}</td
+            >{/each}
         </tr>
       {/each}
     </tbody>
@@ -30,11 +32,38 @@
 </div>
 
 <style>
-  .table-wrap { display: flex; flex-direction: column; gap: 6px; }
-  .caption { color: var(--text); font-size: 13px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th { padding: 5px 8px; border-bottom: 1px solid var(--line); color: var(--mute); text-align: left; font-weight: 500; }
-  td { padding: 5px 8px; border-bottom: 1px solid var(--line); color: var(--text); }
-  .num { font-family: var(--mono); font-size: 12px; }
-  .empty { color: var(--mute); font-size: 13px; }
+  .table-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .caption {
+    color: var(--text);
+    font-size: 13px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th {
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--line);
+    color: var(--mute);
+    text-align: left;
+    font-weight: 500;
+  }
+  td {
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--line);
+    color: var(--text);
+  }
+  .num {
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .empty {
+    color: var(--mute);
+    font-size: 13px;
+  }
 </style>

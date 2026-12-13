@@ -37,11 +37,15 @@ test('easing tokens are defined and press feedback scales a button', async ({ pa
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
   await page.mouse.down();
   // The :active target is reached after the 150ms transition, not instantly.
-  await expect.poll(async () => {
-    const t = await btn.evaluate((el) => getComputedStyle(el).transform);
-    return Number(t.match(/matrix\(([\d.]+),/)?.[1] ?? '1');
-  }).toBeLessThan(1);
-  const sx = await btn.evaluate((el) => Number(getComputedStyle(el).transform.match(/matrix\(([\d.]+),/)?.[1] ?? '1'));
+  await expect
+    .poll(async () => {
+      const t = await btn.evaluate((el) => getComputedStyle(el).transform);
+      return Number(t.match(/matrix\(([\d.]+),/)?.[1] ?? '1');
+    })
+    .toBeLessThan(1);
+  const sx = await btn.evaluate((el) =>
+    Number(getComputedStyle(el).transform.match(/matrix\(([\d.]+),/)?.[1] ?? '1'),
+  );
   await page.mouse.up();
   expect(sx).toBeGreaterThan(0.9);
 });
@@ -51,10 +55,16 @@ test('rise keyframes carry no blur and mode menu enters via transition', async (
   const riseHasBlur = await page.evaluate(() => {
     for (const sheet of Array.from(document.styleSheets)) {
       let rules: CSSRuleList;
-      try { rules = sheet.cssRules; } catch { continue; }
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
       for (const rule of Array.from(rules)) {
         if (rule instanceof CSSKeyframesRule && rule.name === 'rise') {
-          return Array.from(rule.cssRules).some((f) => 'style' in f && (f as CSSKeyframeRule).style.filter !== '');
+          return Array.from(rule.cssRules).some(
+            (f) => 'style' in f && (f as CSSKeyframeRule).style.filter !== '',
+          );
         }
       }
     }
@@ -102,7 +112,11 @@ test('approval ring animates only transform/opacity on the ::before ring', async
     const keyframeProps = new Set<string>();
     for (const sheet of Array.from(document.styleSheets)) {
       let rules: CSSRuleList;
-      try { rules = sheet.cssRules; } catch { continue; }
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
       for (const rule of Array.from(rules)) {
         if (rule instanceof CSSKeyframesRule && rule.name.endsWith('approval-ring')) {
           for (const m of rule.cssText.matchAll(/([a-z-]+)\s*:/g)) keyframeProps.add(m[1]);
@@ -124,9 +138,17 @@ test('composer rim is a rotating transform layer (rim-spin keyframes)', async ({
     let beamAnimation = '';
     for (const sheet of Array.from(document.styleSheets)) {
       let rules: CSSRuleList;
-      try { rules = sheet.cssRules; } catch { continue; }
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
       for (const rule of Array.from(rules)) {
-        if (rule instanceof CSSStyleRule && rule.selectorText.includes('rim-beam') && rule.style.animationName) {
+        if (
+          rule instanceof CSSStyleRule &&
+          rule.selectorText.includes('rim-beam') &&
+          rule.style.animationName
+        ) {
           beamAnimation = rule.style.animationName;
         }
       }
@@ -135,7 +157,11 @@ test('composer rim is a rotating transform layer (rim-spin keyframes)', async ({
     const keyframeProps = new Set<string>();
     for (const sheet of Array.from(document.styleSheets)) {
       let rules: CSSRuleList;
-      try { rules = sheet.cssRules; } catch { continue; }
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
       for (const rule of Array.from(rules)) {
         if (rule instanceof CSSKeyframesRule && rule.name.endsWith('rim-spin')) {
           for (const m of rule.cssText.matchAll(/([a-z-]+)\s*:/g)) keyframeProps.add(m[1]);
@@ -170,6 +196,8 @@ test('slash menu and Cmd+\\ toggle state instantly (no transition wait)', async 
 test('reduced motion kills transitions', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/?fake=1');
-  const duration = await page.getByTestId('attach-button').evaluate((el) => getComputedStyle(el).transitionDuration);
+  const duration = await page
+    .getByTestId('attach-button')
+    .evaluate((el) => getComputedStyle(el).transitionDuration);
   expect(Number.parseFloat(duration)).toBe(0);
 });

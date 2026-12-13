@@ -23,7 +23,8 @@ const strings = {
     exportConversation: 'Ekspor percakapan',
     exportDone: 'Percakapan diekspor ke',
     deleteConversation: 'Hapus percakapan',
-    deleteConversationBody: 'Hapus "{title}" beserta pesan, run, approval, checkpoint, artifact, dan media? Tindakan ini tidak dapat dibatalkan.',
+    deleteConversationBody:
+      'Hapus "{title}" beserta pesan, run, approval, checkpoint, artifact, dan media? Tindakan ini tidak dapat dibatalkan.',
     deleteConversationConfirm: 'Hapus permanen',
     deleteConversationFailed: 'Percakapan tidak dapat dihapus.',
     save: 'Simpan',
@@ -67,7 +68,8 @@ const strings = {
     createProject: 'Buat proyek',
     renameProject: 'Ubah nama proyek',
     deleteProject: 'Hapus proyek',
-    deleteProjectBody: 'Hapus "{name}"? {count} percakapan di dalamnya dipindahkan ke Tanpa proyek dan dokumen referensi ikut terhapus. Tindakan ini tidak dapat dibatalkan.',
+    deleteProjectBody:
+      'Hapus "{name}"? {count} percakapan di dalamnya dipindahkan ke Tanpa proyek dan dokumen referensi ikut terhapus. Tindakan ini tidak dapat dibatalkan.',
     deleteProjectFailed: 'Proyek tidak dapat dihapus.',
     conversationsLabel: 'percakapan',
     documentsLabel: 'dokumen',
@@ -94,7 +96,8 @@ const strings = {
     deleteDocument: 'Hapus dokumen',
     statusIndexed: 'Indexed',
     statusNoText: 'Tanpa teks (scan)',
-    noTextTip: 'PDF hasil pindai tanpa lapisan teks; isinya tidak dapat dicari. Gunakan PDF berbasis teks bila memungkinkan.',
+    noTextTip:
+      'PDF hasil pindai tanpa lapisan teks; isinya tidak dapat dicari. Gunakan PDF berbasis teks bila memungkinkan.',
     statusError: 'Error',
     statusSkipped: 'Dilewati',
     noArtifacts: 'Belum ada artifact',
@@ -229,18 +232,26 @@ const strings = {
     acpAdapterMissing: 'Isi nama adapter ACP atau perintah kustom.',
     acpBaseUrlForbidden: 'Profil ACP tidak memakai base URL; kosongkan base URL.',
     acpAdapterHint: 'Pilih adapter terdaftar (mis. codex-acp) atau isi perintah kustom di bawah.',
-    acpCommandHint: 'Path biner eksplisit beserta argumen opsional; dipakai sebagai adapter acp-stdio generik. Boleh dikosongkan bila adapter sudah diisi.',
+    acpCommandHint:
+      'Path biner eksplisit beserta argumen opsional; dipakai sebagai adapter acp-stdio generik. Boleh dikosongkan bila adapter sudah diisi.',
     acpStdioNote: 'mendukung Approval interaktif, gambar, dan usage.',
     acpCliNote: 'headless: tanpa Approval interaktif, tanpa gambar, tanpa usage.',
-    acpBinaryMissing: 'Biner `{binary}` tidak ditemukan di PATH. Install dulu, lalu masuk sekali lewat terminal.',
-    acpNotReady: 'Agen terinstall tetapi belum masuk atau tidak merespons. Masuk lewat terminal dengan `{binary}`, lalu uji lagi.',
-    acpUnknownAdapter: 'Adapter ACP tidak dikenal. Pilih agen yang dikenal atau isi perintah kustom.',
+    acpBinaryMissing:
+      'Biner `{binary}` tidak ditemukan di PATH. Install dulu, lalu masuk sekali lewat terminal.',
+    acpNotReady:
+      'Agen terinstall tetapi belum masuk atau tidak merespons. Masuk lewat terminal dengan `{binary}`, lalu uji lagi.',
+    acpUnknownAdapter:
+      'Adapter ACP tidak dikenal. Pilih agen yang dikenal atau isi perintah kustom.',
     acpConnectAgent: 'Hubungkan agen yang sudah terinstall',
     acpNotInstalled: 'Belum terinstall ({binary})',
-    acpSignInHint: 'Masuk sekali lewat terminal dengan menjalankan `{binary}`; Sasmita tidak menyimpan kredensial Anda.',
-    acpCodexHint: 'Install adapter-nya (npm: @agentclientprotocol/codex-acp), lalu masuk dengan `codex login` memakai langganan ChatGPT Anda.',
-    acpGeminiHint: 'Untuk subscription, gunakan preset Antigravity (agy-acp); adapter Gemini CLI ini memakai Gemini API key.',
-    acpAgentSignInNote: 'Sasmita menjalankan agen yang Anda install dan login sendiri; Sasmita tidak pernah melihat kredensial Anda.',
+    acpSignInHint:
+      'Masuk sekali lewat terminal dengan menjalankan `{binary}`; Sasmita tidak menyimpan kredensial Anda.',
+    acpCodexHint:
+      'Install adapter-nya (npm: @agentclientprotocol/codex-acp), lalu masuk dengan `codex login` memakai langganan ChatGPT Anda.',
+    acpGeminiHint:
+      'Untuk subscription, gunakan preset Antigravity (agy-acp); adapter Gemini CLI ini memakai Gemini API key.',
+    acpAgentSignInNote:
+      'Sasmita menjalankan agen yang Anda install dan login sendiri; Sasmita tidak pernah melihat kredensial Anda.',
     acpInstall: 'Install',
     acpSignIn: 'Masuk',
     acpInstallGuide: 'Panduan install',
@@ -337,9 +348,11 @@ const strings = {
     interruptedRunTitle: 'Run terhenti saat aplikasi ditutup.',
     interruptedRunBody: 'Anda dapat melanjutkan jawaban ini.',
     interruptedACPTitle: 'Run ACP terhenti dan tidak dapat dilanjutkan.',
-    interruptedACPBody: 'Agen eksternal mungkin sudah menjalankan tool yang tidak dapat dipastikan hasilnya (outcome_unknown). Sasmita tidak mengulang Turn ini agar tidak menjalankan efek samping dua kali. Kirim pesan baru untuk memulai Run baru.',
+    interruptedACPBody:
+      'Agen eksternal mungkin sudah menjalankan tool yang tidak dapat dipastikan hasilnya (outcome_unknown). Sasmita tidak mengulang Turn ini agar tidak menjalankan efek samping dua kali. Kirim pesan baru untuk memulai Run baru.',
     turnBudgetReached: 'Batas turn tercapai',
-    turnBudgetBody: 'Run mencapai batas {max} turn dan meminta jawaban akhir tanpa tool baru. Jawaban mungkin belum selesai semua.',
+    turnBudgetBody:
+      'Run mencapai batas {max} turn dan meminta jawaban akhir tanpa tool baru. Jawaban mungkin belum selesai semua.',
     artifactRunning: 'berjalan',
     artifactFrozen: 'dibekukan',
     sourceLabel: 'Sumber',
@@ -403,7 +416,8 @@ const strings = {
     dataBackupDone: 'Cadangan tersimpan.',
     dataBackupInvalid: 'Cadangan gagal dibuat.',
     dataRestoreDone: 'Data dipulihkan.',
-    dataRestoreInvalid: 'File cadangan tidak dapat dipulihkan. File mungkin rusak atau tidak lengkap.',
+    dataRestoreInvalid:
+      'File cadangan tidak dapat dipulihkan. File mungkin rusak atau tidak lengkap.',
     dataBusy: 'Memproses…',
     dataNoBackup: 'Belum ada cadangan untuk dipulihkan.',
     dataNoAutoDelete: 'Riwayat tidak pernah dihapus otomatis.',
@@ -461,7 +475,8 @@ const strings = {
     exportConversation: 'Export conversation',
     exportDone: 'Conversation exported to',
     deleteConversation: 'Delete conversation',
-    deleteConversationBody: 'Delete "{title}" with its messages, runs, approvals, checkpoints, artifacts and media? This cannot be undone.',
+    deleteConversationBody:
+      'Delete "{title}" with its messages, runs, approvals, checkpoints, artifacts and media? This cannot be undone.',
     deleteConversationConfirm: 'Delete permanently',
     deleteConversationFailed: 'The conversation could not be deleted.',
     save: 'Save',
@@ -505,7 +520,8 @@ const strings = {
     createProject: 'Create project',
     renameProject: 'Rename project',
     deleteProject: 'Delete project',
-    deleteProjectBody: 'Delete "{name}"? {count} conversations inside move to No project and reference documents are removed too. This cannot be undone.',
+    deleteProjectBody:
+      'Delete "{name}"? {count} conversations inside move to No project and reference documents are removed too. This cannot be undone.',
     deleteProjectFailed: 'The project could not be deleted.',
     conversationsLabel: 'chats',
     documentsLabel: 'docs',
@@ -532,7 +548,8 @@ const strings = {
     deleteDocument: 'Delete document',
     statusIndexed: 'Indexed',
     statusNoText: 'No text (scan)',
-    noTextTip: 'Scanned PDF without a text layer; its content is not searchable. Use a text-based PDF when possible.',
+    noTextTip:
+      'Scanned PDF without a text layer; its content is not searchable. Use a text-based PDF when possible.',
     statusError: 'Error',
     statusSkipped: 'Skipped',
     noArtifacts: 'No artifacts yet',
@@ -592,7 +609,8 @@ const strings = {
     openInGitHub: 'Open in GitHub',
     copyDiagnostics: 'Copy diagnostics',
     diagnosticsCopied: 'Diagnostics copied to clipboard.',
-    bugReportOpenFailed: 'Could not open the browser. Copy the diagnostics and paste them on GitHub.',
+    bugReportOpenFailed:
+      'Could not open the browser. Copy the diagnostics and paste them on GitHub.',
     estimate: 'estimate',
     enabled: 'On',
     disabled: 'Off',
@@ -667,18 +685,25 @@ const strings = {
     acpAdapterMissing: 'Enter an ACP adapter name or a custom command.',
     acpBaseUrlForbidden: 'ACP profiles do not use a base URL; leave base URL empty.',
     acpAdapterHint: 'Pick a registered adapter (e.g. codex-acp) or fill the custom command below.',
-    acpCommandHint: 'Explicit binary path with optional args; used as a generic acp-stdio adapter. May be empty when an adapter is set.',
+    acpCommandHint:
+      'Explicit binary path with optional args; used as a generic acp-stdio adapter. May be empty when an adapter is set.',
     acpStdioNote: 'supports interactive Approval, images, and usage.',
     acpCliNote: 'headless: no interactive Approval, no images, no usage.',
-    acpBinaryMissing: 'Binary `{binary}` not found on PATH. Install it, then sign in once in a terminal.',
-    acpNotReady: 'Agent is installed but not signed in or not responding. Sign in by running `{binary}` in a terminal, then test again.',
+    acpBinaryMissing:
+      'Binary `{binary}` not found on PATH. Install it, then sign in once in a terminal.',
+    acpNotReady:
+      'Agent is installed but not signed in or not responding. Sign in by running `{binary}` in a terminal, then test again.',
     acpUnknownAdapter: 'Unknown ACP adapter. Pick a known agent or set a custom command.',
     acpConnectAgent: 'Connect an installed agent',
     acpNotInstalled: 'Not installed ({binary})',
-    acpSignInHint: 'Sign in once in a terminal by running `{binary}`; Sasmita never stores your credentials.',
-    acpCodexHint: 'Install the adapter (npm: @agentclientprotocol/codex-acp), then sign in with `codex login` using your ChatGPT subscription.',
-    acpGeminiHint: 'For a subscription, use the Antigravity preset (agy-acp); this Gemini CLI adapter uses a Gemini API key.',
-    acpAgentSignInNote: 'Sasmita runs the agent you installed and signed in yourself; Sasmita never sees your credentials.',
+    acpSignInHint:
+      'Sign in once in a terminal by running `{binary}`; Sasmita never stores your credentials.',
+    acpCodexHint:
+      'Install the adapter (npm: @agentclientprotocol/codex-acp), then sign in with `codex login` using your ChatGPT subscription.',
+    acpGeminiHint:
+      'For a subscription, use the Antigravity preset (agy-acp); this Gemini CLI adapter uses a Gemini API key.',
+    acpAgentSignInNote:
+      'Sasmita runs the agent you installed and signed in yourself; Sasmita never sees your credentials.',
     acpInstall: 'Install',
     acpSignIn: 'Sign in',
     acpInstallGuide: 'Install guide',
@@ -775,9 +800,11 @@ const strings = {
     interruptedRunTitle: 'This run stopped when the app closed.',
     interruptedRunBody: 'You can continue this answer.',
     interruptedACPTitle: 'This ACP run stopped and cannot be continued.',
-    interruptedACPBody: 'The external agent may already have run a tool whose result cannot be confirmed (outcome_unknown). Sasmita will not replay this Turn, so a side effect cannot run twice. Send a new message to start a new run.',
+    interruptedACPBody:
+      'The external agent may already have run a tool whose result cannot be confirmed (outcome_unknown). Sasmita will not replay this Turn, so a side effect cannot run twice. Send a new message to start a new run.',
     turnBudgetReached: 'Turn limit reached',
-    turnBudgetBody: 'This run reached its {max}-turn limit and was asked for a final answer without new tools. The answer may be incomplete.',
+    turnBudgetBody:
+      'This run reached its {max}-turn limit and was asked for a final answer without new tools. The answer may be incomplete.',
     artifactRunning: 'running',
     artifactFrozen: 'frozen',
     sourceLabel: 'Source',

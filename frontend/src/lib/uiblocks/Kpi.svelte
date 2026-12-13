@@ -21,10 +21,32 @@
 </div>
 
 <style>
-  .kpi { display: flex; flex-direction: column; gap: 6px; }
-  .caption { color: var(--text); font-size: 13px; }
-  dl { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; }
-  .metric { display: inline-flex; align-items: baseline; gap: 8px; font-size: 13px; }
-  dt { color: var(--mute); }
-  dd { margin: 0; color: var(--text); }
+  .kpi {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .caption {
+    color: var(--text);
+    font-size: 13px;
+  }
+  dl {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    margin: 0;
+  }
+  .metric {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+  }
+  dt {
+    color: var(--mute);
+  }
+  dd {
+    margin: 0;
+    color: var(--text);
+  }
 </style>

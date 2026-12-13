@@ -27,7 +27,11 @@ export function dataKey(ref: string | undefined): string | null {
   return key || null;
 }
 
-export function withState(state: Record<string, unknown>, bind: string | undefined, value: unknown): Record<string, unknown> {
+export function withState(
+  state: Record<string, unknown>,
+  bind: string | undefined,
+  value: unknown,
+): Record<string, unknown> {
   const key = bindingKey(bind);
   if (!key) return state;
   return { ...state, [key]: value };

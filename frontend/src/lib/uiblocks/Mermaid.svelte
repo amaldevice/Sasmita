@@ -35,10 +35,18 @@
           {#if node.shape === 'diamond'}
             <polygon
               class="node-shape diamond"
-              points="{node.x},{node.y - node.height / 2} {node.x + node.width / 2},{node.y} {node.x},{node.y + node.height / 2} {node.x - node.width / 2},{node.y}"
+              points="{node.x},{node.y - node.height / 2} {node.x +
+                node.width / 2},{node.y} {node.x},{node.y + node.height / 2} {node.x -
+                node.width / 2},{node.y}"
             />
           {:else if node.shape === 'circle'}
-            <ellipse class="node-shape" cx={node.x} cy={node.y} rx={node.width / 2} ry={node.height / 2} />
+            <ellipse
+              class="node-shape"
+              cx={node.x}
+              cy={node.y}
+              rx={node.width / 2}
+              ry={node.height / 2}
+            />
           {:else if node.shape === 'rounded'}
             <rect
               class="node-shape"
@@ -58,7 +66,12 @@
               rx="6"
             />
           {/if}
-          <text class="node-label" x={node.x} y={node.y}>{#each node.labelLines as line, i (i)}<tspan x={node.x} dy={i === 0 ? -((node.labelLines.length - 1) * 8) : 16}>{line}</tspan>{/each}</text>
+          <text class="node-label" x={node.x} y={node.y}
+            >{#each node.labelLines as line, i (i)}<tspan
+                x={node.x}
+                dy={i === 0 ? -((node.labelLines.length - 1) * 8) : 16}>{line}</tspan
+              >{/each}</text
+          >
         </g>
       {/each}
     </svg>
@@ -66,11 +79,30 @@
 </div>
 
 <style>
-  .diagram { display: flex; flex-direction: column; gap: 6px; }
-  .caption { color: var(--text); font-size: 13px; }
-  .canvas { display: block; width: 100%; height: auto; max-width: 100%; overflow: visible; }
-  .edge { fill: none; stroke: var(--line-strong); stroke-width: 1.4; }
-  .arrowhead { fill: var(--accent); }
+  .diagram {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .caption {
+    color: var(--text);
+    font-size: 13px;
+  }
+  .canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 100%;
+    overflow: visible;
+  }
+  .edge {
+    fill: none;
+    stroke: var(--line-strong);
+    stroke-width: 1.4;
+  }
+  .arrowhead {
+    fill: var(--accent);
+  }
   .edge-label {
     fill: var(--mute);
     stroke: var(--surface);
@@ -80,8 +112,14 @@
     text-anchor: middle;
     dominant-baseline: central;
   }
-  .node-shape { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.4; }
-  .node-shape.diamond { stroke: var(--gold); }
+  .node-shape {
+    fill: var(--surface);
+    stroke: var(--line-strong);
+    stroke-width: 1.4;
+  }
+  .node-shape.diamond {
+    stroke: var(--gold);
+  }
   .node-label {
     fill: var(--text);
     font-size: 12.5px;

@@ -19,15 +19,16 @@ test('conversation menu exports Markdown with its media (ID)', async ({ page }) 
   await expect(page.getByTestId('bubble-image')).toHaveCount(1);
 
   await exportFromMenu(page);
-  const state = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}') as {
-      conversationExports?: {
-        conversationId: string;
-        markdownPath: string;
-        mediaCount: number;
-        artifactCount: number;
-      }[];
-    },
+  const state = await page.evaluate(
+    () =>
+      JSON.parse(localStorage.getItem('sasmita.fake.v1') ?? '{}') as {
+        conversationExports?: {
+          conversationId: string;
+          markdownPath: string;
+          mediaCount: number;
+          artifactCount: number;
+        }[];
+      },
   );
   expect(state.conversationExports).toHaveLength(1);
   expect(state.conversationExports![0]).toMatchObject({

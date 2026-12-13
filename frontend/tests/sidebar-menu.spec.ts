@@ -7,7 +7,9 @@ async function openSidebarMenuFor(page: Page, title: string) {
   await expect(page.getByTestId('sidebar-conversation-menu')).toBeVisible();
 }
 
-test('recent chat inline rename saves on Enter and cancels on Escape without switching chats', async ({ page }) => {
+test('recent chat inline rename saves on Enter and cancels on Escape without switching chats', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await page.getByTestId('nav-new-chat').click();
   await expect(page.getByTestId('recent-conversation')).toHaveCount(2);
@@ -24,7 +26,9 @@ test('recent chat inline rename saves on Enter and cancels on Escape without swi
   await input.fill('Should be discarded');
   await input.press('Escape');
   await expect(page.getByTestId('sidebar-rename-input')).toHaveCount(0);
-  await expect(page.getByTestId('recent-conversation').filter({ hasText: 'First chat' })).toBeVisible();
+  await expect(
+    page.getByTestId('recent-conversation').filter({ hasText: 'First chat' }),
+  ).toBeVisible();
   await expect(page.getByTestId('conversation-title')).toHaveText('Percakapan baru');
 
   // Enter commits the new title and leaves the active chat unchanged.
@@ -34,14 +38,21 @@ test('recent chat inline rename saves on Enter and cancels on Escape without swi
   await page.getByTestId('sidebar-rename-input').press('Enter');
   await expect(page.getByTestId('sidebar-rename-input')).toHaveCount(0);
   // The row button also carries the project badge, so the title is a substring.
-  await expect(page.getByTestId('recent-conversation').filter({ hasText: 'Renamed from sidebar' })).toContainText(
-    'Renamed from sidebar',
-  );
-  await expect(page.getByTestId('recent-conversation').filter({ hasText: 'Renamed from sidebar' }).getByTestId('project-badge')).toHaveText('Work');
+  await expect(
+    page.getByTestId('recent-conversation').filter({ hasText: 'Renamed from sidebar' }),
+  ).toContainText('Renamed from sidebar');
+  await expect(
+    page
+      .getByTestId('recent-conversation')
+      .filter({ hasText: 'Renamed from sidebar' })
+      .getByTestId('project-badge'),
+  ).toHaveText('Work');
   await expect(page.getByTestId('conversation-title')).toHaveText('Percakapan baru');
 });
 
-test('recent chat menu supports move to project, export, and confirmed delete from any view', async ({ page }) => {
+test('recent chat menu supports move to project, export, and confirmed delete from any view', async ({
+  page,
+}) => {
   await page.goto('/?fake=1');
   await page.getByTestId('nav-new-chat').click();
   await expect(page.getByTestId('recent-conversation')).toHaveCount(2);

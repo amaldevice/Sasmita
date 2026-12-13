@@ -43,16 +43,28 @@ test('hydrating a pending approval sets awaiting_approval and a live card', () =
 
 test('a failed or denied visual tool clears the skeleton immediately', () => {
   let state = reduceRun(initialRunState(), { type: 'begin' });
-  state = reduceRun(state, { type: 'event', event: event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }) });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }),
+  });
   expect(state.visualPending).toBe(true);
 
-  state = reduceRun(state, { type: 'event', event: event(2, 'tool.failed', { callId: 'c1', name: 'render_ui' }) });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(2, 'tool.failed', { callId: 'c1', name: 'render_ui' }),
+  });
   expect(state.visualPending).toBe(false);
 
-  state = reduceRun(state, { type: 'event', event: event(3, 'tool.proposed', { callId: 'c2', name: 'create_artifact' }) });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(3, 'tool.proposed', { callId: 'c2', name: 'create_artifact' }),
+  });
   expect(state.visualPending).toBe(true);
 
-  state = reduceRun(state, { type: 'event', event: event(4, 'tool.denied', { callId: 'c2', name: 'create_artifact' }) });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(4, 'tool.denied', { callId: 'c2', name: 'create_artifact' }),
+  });
   expect(state.visualPending).toBe(false);
   expect(state.approval).toBeNull();
 });
@@ -67,14 +79,21 @@ test('a cancelled run without a message leaves localization to the view', () => 
 
 test('terminal and interrupted transitions clear streaming, card and skeleton', () => {
   let state = reduceRun(initialRunState(), { type: 'hydrateApproval', approval, runId: 'r1' });
-  state = reduceRun(state, { type: 'event', event: event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }) });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }),
+  });
   state = reduceRun(state, { type: 'event', event: event(2, 'run.completed', {}) });
 
   expect(isStreaming(state)).toBe(false);
   expect(state.approval).toBeNull();
   expect(state.visualPending).toBe(false);
 
-  let interrupted = reduceRun(initialRunState(), { type: 'hydrateApproval', approval, runId: 'r1' });
+  let interrupted = reduceRun(initialRunState(), {
+    type: 'hydrateApproval',
+    approval,
+    runId: 'r1',
+  });
   interrupted = reduceRun(interrupted, { type: 'event', event: event(1, 'run.interrupted', {}) });
   expect(interrupted.status).toBe('interrupted');
   expect(interrupted.approval).toBeNull();
@@ -110,16 +129,28 @@ test('restore keeps an active snapshot live and clears stale artifacts on a sett
 
 /** Ticket #146: reasoning deltas accumulate in their own field, never the answer. */
 test('reasoning deltas accumulate separately from the answer', () => {
-  let state = reduceRun(initialRunState(), { type: 'event', event: event(1, 'model.reasoning_delta', { text: 'hmm ' }) });
-  state = reduceRun(state, { type: 'event', event: event(2, 'model.reasoning_delta', { text: 'ok' }) });
-  state = reduceRun(state, { type: 'event', event: event(3, 'model.text_delta', { text: 'Jawaban.' }) });
+  let state = reduceRun(initialRunState(), {
+    type: 'event',
+    event: event(1, 'model.reasoning_delta', { text: 'hmm ' }),
+  });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(2, 'model.reasoning_delta', { text: 'ok' }),
+  });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(3, 'model.text_delta', { text: 'Jawaban.' }),
+  });
   expect(state.reasoning).toBe('hmm ok');
   expect(state.answer).toBe('Jawaban.');
 });
 
 test('a rejected send rolls back to idle and keeps the error copy', () => {
   let state = reduceRun(initialRunState(), { type: 'begin' });
-  state = reduceRun(state, { type: 'event', event: event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }) });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(1, 'tool.proposed', { callId: 'c1', name: 'render_ui' }),
+  });
   state = reduceRun(state, { type: 'sendFailed', message: 'audio_too_large' });
 
   expect(state.status).toBe('');
@@ -132,11 +163,17 @@ test('a rejected send rolls back to idle and keeps the error copy', () => {
 /** #233/#231: run.turn_budget_reached is informative state, not a settle. */
 test('turn budget event records the limit and survives settle and restore', () => {
   let state = reduceRun(initialRunState(), { type: 'begin' });
-  state = reduceRun(state, { type: 'event', event: event(1, 'run.turn_budget_reached', { maxTurns: 12 }) });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(1, 'run.turn_budget_reached', { maxTurns: 12 }),
+  });
   expect(state.turnBudgetMaxTurns).toBe(12);
   expect(isStreaming(state)).toBe(true);
 
-  state = reduceRun(state, { type: 'event', event: event(2, 'model.text_delta', { text: 'Jawaban akhir.' }) });
+  state = reduceRun(state, {
+    type: 'event',
+    event: event(2, 'model.text_delta', { text: 'Jawaban akhir.' }),
+  });
   state = reduceRun(state, { type: 'event', event: event(3, 'run.completed', {}) });
   expect(isStreaming(state)).toBe(false);
   expect(state.visualPending).toBe(false);
@@ -161,7 +198,13 @@ test('turn budget event records the limit and survives settle and restore', () =
   expect(isStreaming(restored)).toBe(false);
   const late = reduceRun(restored, {
     type: 'event',
-    event: { runId: 'r1', seq: 2, type: 'model.text_delta', timestamp: STAMP, payload: { version: 1, text: 'stale' } },
+    event: {
+      runId: 'r1',
+      seq: 2,
+      type: 'model.text_delta',
+      timestamp: STAMP,
+      payload: { version: 1, text: 'stale' },
+    },
   });
   expect(late.answer).toBe('Jawaban akhir.');
 });
@@ -173,31 +216,67 @@ test('stale events cannot overwrite a newer state', () => {
   expect(state.status).toBe('running');
 });
 
-async function seedFakeState(page: Page, snapshotStatus: string, snapshotEvents: RunEvent[]): Promise<void> {
+async function seedFakeState(
+  page: Page,
+  snapshotStatus: string,
+  snapshotEvents: RunEvent[],
+): Promise<void> {
   const stamp = STAMP;
   const conversation = {
-    id: 'conv-a', projectId: 'p1', title: 'Persetujuan', activeModeId: 'chat',
-    createdAt: stamp, updatedAt: stamp,
+    id: 'conv-a',
+    projectId: 'p1',
+    title: 'Persetujuan',
+    activeModeId: 'chat',
+    createdAt: stamp,
+    updatedAt: stamp,
   };
   const card = {
-    approvalId: 'ap-1', runId: 'r1', callId: 'c1', toolId: 'overwrite', status: 'pending',
-    action: 'Menimpa', resource: 'chart', impact: 'Isi lama akan diganti', message: 'Setuju?',
-    argsHash: 'hash-args', policyHash: 'hash-policy', arguments: '{}',
+    approvalId: 'ap-1',
+    runId: 'r1',
+    callId: 'c1',
+    toolId: 'overwrite',
+    status: 'pending',
+    action: 'Menimpa',
+    resource: 'chart',
+    impact: 'Isi lama akan diganti',
+    message: 'Setuju?',
+    argsHash: 'hash-args',
+    policyHash: 'hash-policy',
+    arguments: '{}',
   };
-  await page.addInitScript((seed) => {
-    localStorage.setItem('sasmita.fake.v1', JSON.stringify({
-      conversations: [seed.conversation],
-      details: { 'conv-a': { conversation: seed.conversation, messages: [] } },
-      snapshots: {
-        r1: { runId: 'r1', status: seed.snapshotStatus, answer: '', events: seed.snapshotEvents },
-      },
-      runs: [{ runId: 'r1', conversationId: 'conv-a', status: seed.snapshotStatus, answer: '' }],
-      projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: seed.stamp, updatedAt: seed.stamp }],
-      approvals: { 'ap-1': { runId: 'r1', conversationId: 'conv-a', decision: null, card: seed.card } },
-      generations: [], reportExports: [], conversationExports: [],
-      data: { usage: { bytes: 0 }, lastBackup: null, lastRestore: null },
-    }));
-  }, { conversation, card, snapshotStatus, snapshotEvents, stamp });
+  await page.addInitScript(
+    (seed) => {
+      localStorage.setItem(
+        'sasmita.fake.v1',
+        JSON.stringify({
+          conversations: [seed.conversation],
+          details: { 'conv-a': { conversation: seed.conversation, messages: [] } },
+          snapshots: {
+            r1: {
+              runId: 'r1',
+              status: seed.snapshotStatus,
+              answer: '',
+              events: seed.snapshotEvents,
+            },
+          },
+          runs: [
+            { runId: 'r1', conversationId: 'conv-a', status: seed.snapshotStatus, answer: '' },
+          ],
+          projects: [
+            { id: 'p1', name: 'Work', rootUri: '', createdAt: seed.stamp, updatedAt: seed.stamp },
+          ],
+          approvals: {
+            'ap-1': { runId: 'r1', conversationId: 'conv-a', decision: null, card: seed.card },
+          },
+          generations: [],
+          reportExports: [],
+          conversationExports: [],
+          data: { usage: { bytes: 0 }, lastBackup: null, lastRestore: null },
+        }),
+      );
+    },
+    { conversation, card, snapshotStatus, snapshotEvents, stamp },
+  );
 }
 
 test('startup hydration shows both the approval card and the awaiting status', async ({ page }) => {
@@ -218,7 +297,9 @@ test('startup hydration shows both the approval card and the awaiting status', a
  * but it must be driven by the persisted run record instead of a dispatched
  * event: a reload with an active run rebuilds the live UI from its snapshot.
  */
-test('startup restores an active run from its snapshot without stale artifacts', async ({ page }) => {
+test('startup restores an active run from its snapshot without stale artifacts', async ({
+  page,
+}) => {
   await seedFakeState(page, 'awaiting_approval', [
     event(1, 'run.queued', {}),
     event(2, 'model.text_delta', { text: 'Sebagian jawaban' }),
@@ -239,7 +320,9 @@ test('startup restores an active run from its snapshot without stale artifacts',
   await expect(page.getByTestId('send-button')).toHaveAttribute('aria-label', 'Hentikan');
 });
 
-test('resolving a hydrated card on an interrupted run follows the new attempt stream (#230)', async ({ page }) => {
+test('resolving a hydrated card on an interrupted run follows the new attempt stream (#230)', async ({
+  page,
+}) => {
   await seedFakeState(page, 'interrupted', [
     event(1, 'run.queued', {}),
     event(2, 'tool.approval_required', approval),
@@ -263,15 +346,24 @@ test('resolving a hydrated card on an interrupted run follows the new attempt st
   await expect(page.getByTestId('interrupted-run')).toHaveCount(0);
 });
 
-test('a failed visual tool drops the skeleton before the streamed answer arrives', async ({ page }) => {
+test('a failed visual tool drops the skeleton before the streamed answer arrives', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&visualfail=1&step=200');
   await page.evaluate(() => {
     const marks: string[] = [];
     (window as unknown as Record<string, unknown>).__marks = marks;
     const observer = new MutationObserver(() => {
-      if (document.querySelector('[data-testid="visual-skeleton"]') && !marks.includes('skeleton')) marks.push('skeleton');
-      if (marks.includes('skeleton') && !document.querySelector('[data-testid="visual-skeleton"]') && !marks.includes('cleared')) marks.push('cleared');
-      if (document.querySelector('[data-testid="streaming-answer"]') && !marks.includes('answer')) marks.push('answer');
+      if (document.querySelector('[data-testid="visual-skeleton"]') && !marks.includes('skeleton'))
+        marks.push('skeleton');
+      if (
+        marks.includes('skeleton') &&
+        !document.querySelector('[data-testid="visual-skeleton"]') &&
+        !marks.includes('cleared')
+      )
+        marks.push('cleared');
+      if (document.querySelector('[data-testid="streaming-answer"]') && !marks.includes('answer'))
+        marks.push('answer');
     });
     observer.observe(document.body, { childList: true, subtree: true });
   });
@@ -289,25 +381,43 @@ async function reconnect(page: Page, snapshot: RunSnapshot): Promise<void> {
   await page.addInitScript((snap) => {
     const stamp = '2026-11-30T10:00:00.000Z';
     const conversation = {
-      id: 'conv-a', projectId: 'p1', title: 'Persetujuan', activeModeId: 'chat',
-      createdAt: stamp, updatedAt: stamp,
+      id: 'conv-a',
+      projectId: 'p1',
+      title: 'Persetujuan',
+      activeModeId: 'chat',
+      createdAt: stamp,
+      updatedAt: stamp,
     };
     const card = {
-      approvalId: 'ap-1', runId: 'r1', callId: 'c1', toolId: 'overwrite', status: 'pending',
-      action: 'Menimpa', resource: 'chart', impact: 'Isi lama akan diganti', message: 'Setuju?',
-      argsHash: 'hash-args', policyHash: 'hash-policy', arguments: '{}',
+      approvalId: 'ap-1',
+      runId: 'r1',
+      callId: 'c1',
+      toolId: 'overwrite',
+      status: 'pending',
+      action: 'Menimpa',
+      resource: 'chart',
+      impact: 'Isi lama akan diganti',
+      message: 'Setuju?',
+      argsHash: 'hash-args',
+      policyHash: 'hash-policy',
+      arguments: '{}',
     };
-    localStorage.setItem('sasmita.fake.v1', JSON.stringify({
-      conversations: [conversation],
-      details: { 'conv-a': { conversation, messages: [] } },
-      snapshots: { [snap.runId]: snap },
-      // No run records: startup recovery must not rewrite the seeded snapshot.
-      runs: [],
-      projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: stamp, updatedAt: stamp }],
-      approvals: { 'ap-1': { runId: 'r1', conversationId: 'conv-a', decision: null, card } },
-      generations: [], reportExports: [], conversationExports: [],
-      data: { usage: { bytes: 0 }, lastBackup: null, lastRestore: null },
-    }));
+    localStorage.setItem(
+      'sasmita.fake.v1',
+      JSON.stringify({
+        conversations: [conversation],
+        details: { 'conv-a': { conversation, messages: [] } },
+        snapshots: { [snap.runId]: snap },
+        // No run records: startup recovery must not rewrite the seeded snapshot.
+        runs: [],
+        projects: [{ id: 'p1', name: 'Work', rootUri: '', createdAt: stamp, updatedAt: stamp }],
+        approvals: { 'ap-1': { runId: 'r1', conversationId: 'conv-a', decision: null, card } },
+        generations: [],
+        reportExports: [],
+        conversationExports: [],
+        data: { usage: { bytes: 0 }, lastBackup: null, lastRestore: null },
+      }),
+    );
   }, snapshot);
   await page.goto('/?fake=1');
   await expect(page.getByTestId('approval-card')).toBeVisible();
@@ -316,7 +426,9 @@ async function reconnect(page: Page, snapshot: RunSnapshot): Promise<void> {
   }, snapshot.runId);
 }
 
-test('reconnecting to an active snapshot keeps the live activity presentation', async ({ page }) => {
+test('reconnecting to an active snapshot keeps the live activity presentation', async ({
+  page,
+}) => {
   await reconnect(page, {
     runId: 'r1',
     status: 'running',
@@ -345,23 +457,38 @@ test('reconnecting to a settled snapshot clears a stale approval card', async ({
 test('a refused send leaves no run UI and keeps the composer usable', async ({ page }) => {
   await page.addInitScript(() => {
     const stamp = '2026-11-29T00:00:00.000Z';
-    localStorage.setItem('sasmita.connections.v1', JSON.stringify({
-      profiles: [{
-        id: 'profile-ok', kind: 'openai-compatible', displayName: 'Gate provider',
-        baseUrl: 'https://gate.test/v1', auth: '', headers: null,
-        createdAt: stamp, updatedAt: stamp,
-      }],
-      models: {
-        'profile-ok': [{
-          id: 'model-no-audio',
-          capabilities: {
-            tools: 'supported', vision: 'supported', audioInput: 'unsupported',
-            videoInput: 'unknown', contextWindow: null,
+    localStorage.setItem(
+      'sasmita.connections.v1',
+      JSON.stringify({
+        profiles: [
+          {
+            id: 'profile-ok',
+            kind: 'openai-compatible',
+            displayName: 'Gate provider',
+            baseUrl: 'https://gate.test/v1',
+            auth: '',
+            headers: null,
+            createdAt: stamp,
+            updatedAt: stamp,
           },
-          limitedSupport: false,
-        }],
-      },
-    }));
+        ],
+        models: {
+          'profile-ok': [
+            {
+              id: 'model-no-audio',
+              capabilities: {
+                tools: 'supported',
+                vision: 'supported',
+                audioInput: 'unsupported',
+                videoInput: 'unknown',
+                contextWindow: null,
+              },
+              limitedSupport: false,
+            },
+          ],
+        },
+      }),
+    );
   });
   await page.goto('/?fake=1&audio=1');
   await page.getByTestId('attach-button').click();

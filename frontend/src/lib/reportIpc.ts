@@ -19,20 +19,27 @@ export interface ContinueSectionRequest {
 }
 
 const rewriteSelectionBinding = bind<[RewriteSelectionRequest], void>(
-  'shellService.RewriteSelection', (req: RewriteSelectionRequest) => [req],
+  'shellService.RewriteSelection',
+  (req: RewriteSelectionRequest) => [req],
 );
 const continueSectionBinding = bind<[ContinueSectionRequest], void>(
-  'shellService.ContinueSection', (req: ContinueSectionRequest) => [req],
+  'shellService.ContinueSection',
+  (req: ContinueSectionRequest) => [req],
 );
 
 export async function rewriteSelectionCommand(
-  taskId: string, sectionId: string, old: string, next: string,
+  taskId: string,
+  sectionId: string,
+  old: string,
+  next: string,
 ): Promise<void> {
   await rewriteSelectionBinding({ taskId, sectionId, old, new: next });
 }
 
 export async function continueSectionCommand(
-  taskId: string, sectionId: string, instruction: string,
+  taskId: string,
+  sectionId: string,
+  instruction: string,
 ): Promise<void> {
   await continueSectionBinding({ taskId, sectionId, instruction });
 }

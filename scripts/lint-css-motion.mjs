@@ -36,34 +36,53 @@ for (const f of files) {
       const m = seg.match(/(?<![\d.])(\d+(?:\.\d+)?)(ms|s)\b/);
       if (!m) continue;
       const ms = m[2] === 's' ? parseFloat(m[1]) * 1000 : parseFloat(m[1]);
-      if (ms > 400) violations.push(`${f}:${i + 1} ${prop} duration ${ms}ms > 400ms: ${line.trim().slice(0, 100)}`);
+      if (ms > 400)
+        violations.push(
+          `${f}:${i + 1} ${prop} duration ${ms}ms > 400ms: ${line.trim().slice(0, 100)}`,
+        );
     }
-    if (prop === 'transition' && /:\s*all\b/.test(val.replace(/transition\s*:/, '')) ) {
+    if (prop === 'transition' && /:\s*all\b/.test(val.replace(/transition\s*:/, ''))) {
       violations.push(`${f}:${i + 1} transition: all: ${line.trim().slice(0, 100)}`);
     }
-    if (/transition\s*:\s*all\b/.test(line)) violations.push(`${f}:${i + 1} transition: all: ${line.trim().slice(0, 100)}`);
+    if (/transition\s*:\s*all\b/.test(line))
+      violations.push(`${f}:${i + 1} transition: all: ${line.trim().slice(0, 100)}`);
   });
   for (const m of text.matchAll(/@keyframes\s+([\w-]+)\s*\{/g)) {
     // brace-match the block
-    let depth = 0; let end = -1;
+    let depth = 0;
+    let end = -1;
     for (let j = m.index + m[0].length - 1; j < text.length; j++) {
       if (text[j] === '{') depth++;
-      else if (text[j] === '}') { depth--; if (depth === 0) { end = j; break; } }
+      else if (text[j] === '}') {
+        depth--;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
     }
     if (end < 0) continue;
     const body = text.slice(m.index, end + 1);
     const lineNo = text.slice(0, m.index).split('\n').length;
     keyframeBlocks.push({ name: m[1], body, file: f, lineNo });
-    if (/box-shadow\s*:/.test(body)) violations.push(`${f}:${lineNo} @keyframes ${m[1]} animates box-shadow (paint-triggering)`);
-    if (/filter\s*:\s*[^;]*blur\(/.test(body)) violations.push(`${f}:${lineNo} @keyframes ${m[1]} animates filter: blur()`);
-    if (/{\s*--[\w-]+\s*:/.test(body) || /;\s*--[\w-]+\s*:/.test(body)) violations.push(`${f}:${lineNo} @keyframes ${m[1]} animates a custom property (per-frame repaint)`);
+    if (/box-shadow\s*:/.test(body))
+      violations.push(`${f}:${lineNo} @keyframes ${m[1]} animates box-shadow (paint-triggering)`);
+    if (/filter\s*:\s*[^;]*blur\(/.test(body))
+      violations.push(`${f}:${lineNo} @keyframes ${m[1]} animates filter: blur()`);
+    if (/{\s*--[\w-]+\s*:/.test(body) || /;\s*--[\w-]+\s*:/.test(body))
+      violations.push(
+        `${f}:${lineNo} @keyframes ${m[1]} animates a custom property (per-frame repaint)`,
+      );
   }
   // tokens defined exactly once with cubic-bezier
   for (const tok of ['--ease-out', '--ease-in-out', '--ease-drawer']) {
     const defs = [...text.matchAll(new RegExp(tok.replace(/-/g, '\\-') + '\\s*:', 'g'))];
     for (const d of defs) {
       const after = text.slice(d.index, d.index + 120);
-      if (!/cubic-bezier\(/.test(after.split(';')[0])) violations.push(`${f}:${text.slice(0, d.index).split('\n').length} ${tok} is not a cubic-bezier`);
+      if (!/cubic-bezier\(/.test(after.split(';')[0]))
+        violations.push(
+          `${f}:${text.slice(0, d.index).split('\n').length} ${tok} is not a cubic-bezier`,
+        );
     }
   }
 }
@@ -71,7 +90,8 @@ for (const f of files) {
 const allText = files.map((f) => readFileSync(f, 'utf8')).join('\n');
 for (const tok of ['--ease-out', '--ease-in-out', '--ease-drawer']) {
   const n = [...allText.matchAll(new RegExp(tok.replace(/-/g, '\\-') + '\\s*:', 'g'))].length;
-  if (n !== 1) violations.push(`token ${tok} defined ${n} times across frontend/src, want exactly 1`);
+  if (n !== 1)
+    violations.push(`token ${tok} defined ${n} times across frontend/src, want exactly 1`);
 }
 
 if (violations.length) {

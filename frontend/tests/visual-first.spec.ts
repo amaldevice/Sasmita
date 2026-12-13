@@ -24,7 +24,9 @@ test('renders skeleton, then visual, then streaming text', async ({ page }) => {
   await page.getByTestId('send-button').click();
   await expect(page.getByTestId('assistant-answer')).toContainText('Berikut penjelasannya.');
 
-  const order = await page.evaluate(() => (window as unknown as { __visualOrder: string[] }).__visualOrder);
+  const order = await page.evaluate(
+    () => (window as unknown as { __visualOrder: string[] }).__visualOrder,
+  );
   expect(order).toEqual(['visual-skeleton', 'ui-block', 'streaming-answer']);
   await expect(page.getByTestId('visual-skeleton')).toHaveCount(0);
 });
@@ -40,16 +42,22 @@ test('formats switch between one column, two below, and side by side', async ({ 
   await page.getByTestId('send-button').click();
   await expect(page.getByTestId('ui-block')).toBeVisible();
   const visualGrid = page.getByTestId('visual-grid');
-  expect(await visualGrid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1);
+  expect(
+    await visualGrid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length),
+  ).toBe(1);
 
   await page.getByTestId('format-two-below').click();
   await expect(column).toHaveAttribute('data-format', 'twoBelow');
-  expect(await visualGrid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(2);
+  expect(
+    await visualGrid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length),
+  ).toBe(2);
 
   await page.getByTestId('format-side-by-side').click();
   await expect(column).toHaveAttribute('data-format', 'sideBySide');
   const answerGrid = page.getByTestId('answer-group').first();
-  expect(await answerGrid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(2);
+  expect(
+    await answerGrid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length),
+  ).toBe(2);
 });
 
 /** Chat | Baca is a header switch; Baca uses the rail and a 1040px column. */

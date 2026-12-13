@@ -30,11 +30,7 @@ export function runStateFor(states: RunStates, conversationId: string): ChatRunS
 }
 
 /** Record one conversation's run UI, leaving every other conversation intact. */
-export function writeRun(
-  states: RunStates,
-  conversationId: string,
-  next: ChatRunState,
-): RunStates {
+export function writeRun(states: RunStates, conversationId: string, next: ChatRunState): RunStates {
   if (next === runStateFor(states, conversationId)) return states;
   return { ...states, [conversationId]: next };
 }

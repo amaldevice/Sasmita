@@ -24,7 +24,9 @@ const conversation = {
 };
 const project = { id: 'p1', name: 'Work', rootUri: '', createdAt: STAMP, updatedAt: STAMP };
 
-test('intermediate turn renders thinking, text, tool call and result in order', async ({ page }) => {
+test('intermediate turn renders thinking, text, tool call and result in order', async ({
+  page,
+}) => {
   const now = STAMP;
   await seedConversation(page, {
     conversations: [conversation],
@@ -33,14 +35,27 @@ test('intermediate turn renders thinking, text, tool call and result in order', 
       'conv-tl': {
         conversation,
         messages: [
-          { id: 'u1', conversationId: 'conv-tl', role: 'user', text: 'compute for me', createdAt: now },
+          {
+            id: 'u1',
+            conversationId: 'conv-tl',
+            role: 'user',
+            text: 'compute for me',
+            createdAt: now,
+          },
           {
             id: 'a1',
             conversationId: 'conv-tl',
             role: 'assistant',
             text: 'Let me compute.',
             reasoning: 'need to compute',
-            tools: [{ kind: 'tool_use', callId: 'tu-1', name: 'calculator', input: { expression: '1+1' } }],
+            tools: [
+              {
+                kind: 'tool_use',
+                callId: 'tu-1',
+                name: 'calculator',
+                input: { expression: '1+1' },
+              },
+            ],
             createdAt: now,
           },
           {
@@ -51,7 +66,13 @@ test('intermediate turn renders thinking, text, tool call and result in order', 
             tools: [{ kind: 'tool_result', callId: 'tu-1', content: '2' }],
             createdAt: now,
           },
-          { id: 'a2', conversationId: 'conv-tl', role: 'assistant', text: 'The answer is 2.', createdAt: now },
+          {
+            id: 'a2',
+            conversationId: 'conv-tl',
+            role: 'assistant',
+            text: 'The answer is 2.',
+            createdAt: now,
+          },
         ],
       },
     },
@@ -90,7 +111,9 @@ test('intermediate turn renders thinking, text, tool call and result in order', 
   expect(at('calculator')).toBeLessThan(at('The answer is 2.'));
 });
 
-test('ACP interrupted run renders without Continue and explains outcome uncertainty', async ({ page }) => {
+test('ACP interrupted run renders without Continue and explains outcome uncertainty', async ({
+  page,
+}) => {
   await seedConversation(page, {
     conversations: [conversation],
     projects: [project],
@@ -112,8 +135,20 @@ test('ACP interrupted run renders without Continue and explains outcome uncertai
         status: 'interrupted',
         answer: '',
         events: [
-          { runId: 'run-acp', seq: 1, type: 'run.queued', timestamp: STAMP, payload: { version: 1 } },
-          { runId: 'run-acp', seq: 2, type: 'run.interrupted', timestamp: STAMP, payload: { version: 1, status: 'interrupted' } },
+          {
+            runId: 'run-acp',
+            seq: 1,
+            type: 'run.queued',
+            timestamp: STAMP,
+            payload: { version: 1 },
+          },
+          {
+            runId: 'run-acp',
+            seq: 2,
+            type: 'run.interrupted',
+            timestamp: STAMP,
+            payload: { version: 1, status: 'interrupted' },
+          },
         ],
       },
     },
@@ -156,8 +191,20 @@ test('legacy ACP interrupted run without continuable flag offers no Continue', a
         status: 'interrupted',
         answer: '',
         events: [
-          { runId: 'run-acp-legacy', seq: 1, type: 'run.queued', timestamp: STAMP, payload: { version: 1 } },
-          { runId: 'run-acp-legacy', seq: 2, type: 'run.interrupted', timestamp: STAMP, payload: { version: 1, status: 'interrupted' } },
+          {
+            runId: 'run-acp-legacy',
+            seq: 1,
+            type: 'run.queued',
+            timestamp: STAMP,
+            payload: { version: 1 },
+          },
+          {
+            runId: 'run-acp-legacy',
+            seq: 2,
+            type: 'run.interrupted',
+            timestamp: STAMP,
+            payload: { version: 1, status: 'interrupted' },
+          },
         ],
       },
     },
@@ -182,7 +229,9 @@ test('turn budget notice renders on reconnect restore of an active run', async (
     details: { 'conv-tl': { conversation, messages: [] } },
     // awaiting_approval is the active status the fake keeps restorable
     // across a reload (listRuns interrupts other active records).
-    runs: [{ runId: 'run-budget', conversationId: 'conv-tl', status: 'awaiting_approval', answer: '' }],
+    runs: [
+      { runId: 'run-budget', conversationId: 'conv-tl', status: 'awaiting_approval', answer: '' },
+    ],
     snapshots: {
       'run-budget': {
         runId: 'run-budget',
@@ -190,18 +239,46 @@ test('turn budget notice renders on reconnect restore of an active run', async (
         status: 'awaiting_approval',
         answer: '',
         events: [
-          { runId: 'run-budget', seq: 1, type: 'run.queued', timestamp: STAMP, payload: { version: 1 } },
-          { runId: 'run-budget', seq: 2, type: 'run.turn_budget_reached', timestamp: STAMP, payload: { version: 1, maxTurns: 12 } },
-          { runId: 'run-budget', seq: 3, type: 'model.text_delta', timestamp: STAMP, payload: { version: 1, text: 'Jawaban akhir.' } },
+          {
+            runId: 'run-budget',
+            seq: 1,
+            type: 'run.queued',
+            timestamp: STAMP,
+            payload: { version: 1 },
+          },
+          {
+            runId: 'run-budget',
+            seq: 2,
+            type: 'run.turn_budget_reached',
+            timestamp: STAMP,
+            payload: { version: 1, maxTurns: 12 },
+          },
+          {
+            runId: 'run-budget',
+            seq: 3,
+            type: 'model.text_delta',
+            timestamp: STAMP,
+            payload: { version: 1, text: 'Jawaban akhir.' },
+          },
           {
             runId: 'run-budget',
             seq: 4,
             type: 'tool.approval_required',
             timestamp: STAMP,
             payload: {
-              version: 1, approvalId: 'ap-budget', runId: 'run-budget', callId: 'c1', toolId: 'overwrite',
-              status: 'pending', action: 'Menimpa', resource: 'chart', impact: 'Isi lama akan diganti',
-              message: 'Setuju?', argsHash: 'h1', policyHash: 'h2', arguments: '{}',
+              version: 1,
+              approvalId: 'ap-budget',
+              runId: 'run-budget',
+              callId: 'c1',
+              toolId: 'overwrite',
+              status: 'pending',
+              action: 'Menimpa',
+              resource: 'chart',
+              impact: 'Isi lama akan diganti',
+              message: 'Setuju?',
+              argsHash: 'h1',
+              policyHash: 'h2',
+              arguments: '{}',
             },
           },
         ],
@@ -213,9 +290,18 @@ test('turn budget notice renders on reconnect restore of an active run', async (
         conversationId: 'conv-tl',
         decision: null,
         card: {
-          approvalId: 'ap-budget', runId: 'run-budget', callId: 'c1', toolId: 'overwrite', status: 'pending',
-          action: 'Menimpa', resource: 'chart', impact: 'Isi lama akan diganti', message: 'Setuju?',
-          argsHash: 'h1', policyHash: 'h2', arguments: '{}',
+          approvalId: 'ap-budget',
+          runId: 'run-budget',
+          callId: 'c1',
+          toolId: 'overwrite',
+          status: 'pending',
+          action: 'Menimpa',
+          resource: 'chart',
+          impact: 'Isi lama akan diganti',
+          message: 'Setuju?',
+          argsHash: 'h1',
+          policyHash: 'h2',
+          arguments: '{}',
         },
       },
     },

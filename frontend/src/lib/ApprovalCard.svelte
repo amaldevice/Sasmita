@@ -79,17 +79,66 @@
     animation: approval-ring 2.4s 400ms var(--ease-in-out) infinite;
   }
   @keyframes approval-ring {
-    0%, 100% { transform: scale(1); opacity: 0.5; }
-    50% { transform: scale(1.02); opacity: 0.12; }
+    0%,
+    100% {
+      transform: scale(1);
+      opacity: 0.5;
+    }
+    50% {
+      transform: scale(1.02);
+      opacity: 0.12;
+    }
   }
-  .head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .signal { display: grid; color: var(--attn); }
-  dl { display: grid; grid-template-columns: 84px 1fr; gap: 6px 14px; margin: 0; font-size: 14.5px; }
-  dt { color: var(--mute); }
-  dd { margin: 0; }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-  button { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: var(--r-control); color: var(--text); font-size: 14px; font-weight: 500; white-space: nowrap; transition: transform 150ms var(--ease-out); }
-  button.primary { background: var(--ink-btn); color: var(--ink-btn-text); }
-  button.secondary { border-color: var(--line-strong); }
-  button.ghost { color: var(--mute); }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .signal {
+    display: grid;
+    color: var(--attn);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: 84px 1fr;
+    gap: 6px 14px;
+    margin: 0;
+    font-size: 14.5px;
+  }
+  dt {
+    color: var(--mute);
+  }
+  dd {
+    margin: 0;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 16px;
+  }
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: var(--r-control);
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: transform 150ms var(--ease-out);
+  }
+  button.primary {
+    background: var(--ink-btn);
+    color: var(--ink-btn-text);
+  }
+  button.secondary {
+    border-color: var(--line-strong);
+  }
+  button.ghost {
+    color: var(--mute);
+  }
 </style>

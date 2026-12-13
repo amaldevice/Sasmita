@@ -141,7 +141,7 @@ function reduceEvent(state: ChatRunState, event: RunEvent): ChatRunState {
     // Only a live chat stream owns the id; report events also reach ChatRun.
     runId: state.liveStream ? event.runId || state.runId : state.runId,
     seq: event.seq,
-    startedAt: state.startedAt || (event.timestamp || state.startedAt),
+    startedAt: state.startedAt || event.timestamp || state.startedAt,
     lastEventAt: event.timestamp || state.lastEventAt,
   };
   const payload = (event.payload as EventPayload | null) ?? {};
@@ -247,7 +247,11 @@ function reduceEvent(state: ChatRunState, event: RunEvent): ChatRunState {
       };
     }
     case 'model.text_delta':
-      return { ...next, answer: next.answer + (payload.text ?? ''), deltaCount: next.deltaCount + 1 };
+      return {
+        ...next,
+        answer: next.answer + (payload.text ?? ''),
+        deltaCount: next.deltaCount + 1,
+      };
     case 'model.reasoning_delta':
       // Display-only: never appended to the answer (ticket #146).
       return { ...next, reasoning: next.reasoning + (payload.text ?? '') };

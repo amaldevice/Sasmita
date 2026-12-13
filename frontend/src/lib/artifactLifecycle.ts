@@ -64,7 +64,10 @@ export type LifecycleAction =
   | { type: 'MODEL_FINISH_BLOCK'; id: string }
   | { type: 'RELOAD_CONVERSATION' };
 
-export function initial(blocks: LifecycleBlock[] = [], config: Partial<LifecycleConfig> = {}): LifecycleState {
+export function initial(
+  blocks: LifecycleBlock[] = [],
+  config: Partial<LifecycleConfig> = {},
+): LifecycleState {
   return {
     config: { maxLive: MAX_LIVE, maxWebgl: MAX_WEBGL, autoRunVisible: true, ...config },
     blocks,
@@ -76,12 +79,20 @@ export function initial(blocks: LifecycleBlock[] = [], config: Partial<Lifecycle
 export function allocate(s: LifecycleState): LifecycleState {
   const { maxLive, maxWebgl, autoRunVisible } = s.config;
   const eligible = s.blocks.filter(
-    (b) => b.tier === 2 && b.phase === 'ready' && !b.frozen && !b.inWindow && b.visible
-      && (autoRunVisible || b.userRunAt),
+    (b) =>
+      b.tier === 2 &&
+      b.phase === 'ready' &&
+      !b.frozen &&
+      !b.inWindow &&
+      b.visible &&
+      (autoRunVisible || b.userRunAt),
   );
-  eligible.sort((a, b) => (b.expanded - a.expanded)
-    || ((b.userRunAt || 0) - (a.userRunAt || 0))
-    || (b.visibleAt - a.visibleAt));
+  eligible.sort(
+    (a, b) =>
+      b.expanded - a.expanded ||
+      (b.userRunAt || 0) - (a.userRunAt || 0) ||
+      b.visibleAt - a.visibleAt,
+  );
   let live = 0;
   let webgl = 0;
   const winners = new Set<string>();
@@ -105,7 +116,11 @@ export function allocate(s: LifecycleState): LifecycleState {
   return { ...s, blocks };
 }
 
-function update(s: LifecycleState, id: string, patch: (b: LifecycleBlock) => Partial<LifecycleBlock>): LifecycleState {
+function update(
+  s: LifecycleState,
+  id: string,
+  patch: (b: LifecycleBlock) => Partial<LifecycleBlock>,
+): LifecycleState {
   return { ...s, blocks: s.blocks.map((b) => (b.id === id ? { ...b, ...patch(b) } : b)) };
 }
 
@@ -127,7 +142,10 @@ export function reduce(s0: LifecycleState, action: LifecycleAction): LifecycleSt
       if (b) next = update(s, b.id, () => ({ userRunAt: s.tick, frozen: false }));
       break;
     case 'EXPAND':
-      next = { ...s, blocks: s.blocks.map((x) => ({ ...x, expanded: x.id === action.id ? 1 : 0 })) };
+      next = {
+        ...s,
+        blocks: s.blocks.map((x) => ({ ...x, expanded: x.id === action.id ? 1 : 0 })),
+      };
       break;
     case 'COLLAPSE':
       if (b) next = update(s, b.id, () => ({ expanded: 0 }));
@@ -147,12 +165,26 @@ export function reduce(s0: LifecycleState, action: LifecycleAction): LifecycleSt
     case 'MODEL_START_BLOCK':
       next = {
         ...s,
-        blocks: [...s.blocks, {
-          id: action.id, title: action.title, summary: '', uri: `artifact://${action.id}/`,
-          tier: 2, phase: 'streaming', version: 0, webgl: false, visible: true,
-          visibleAt: s.tick, expanded: 0, frozen: false, inWindow: false,
-          userRunAt: 0, view: 'streaming',
-        }],
+        blocks: [
+          ...s.blocks,
+          {
+            id: action.id,
+            title: action.title,
+            summary: '',
+            uri: `artifact://${action.id}/`,
+            tier: 2,
+            phase: 'streaming',
+            version: 0,
+            webgl: false,
+            visible: true,
+            visibleAt: s.tick,
+            expanded: 0,
+            frozen: false,
+            inWindow: false,
+            userRunAt: 0,
+            view: 'streaming',
+          },
+        ],
       };
       break;
     case 'MODEL_FINISH_BLOCK':
@@ -184,15 +216,39 @@ export function lifecycleFixtures(): LifecycleBlock[] {
     ['plain-d', 'Notes D', 'Catatan percobaan', 1, false],
   ];
   const blocks: LifecycleBlock[] = readys.map(([id, title, summary, version, webgl], i) => ({
-    id, title, summary, uri: `artifact://${id}/`, tier: 2, phase: 'ready', version, webgl,
-    visible: true, visibleAt: i + 1, expanded: id === 'webgl-a' ? 1 : 0,
-    frozen: false, inWindow: false, userRunAt: 0, view: 'live',
+    id,
+    title,
+    summary,
+    uri: `artifact://${id}/`,
+    tier: 2,
+    phase: 'ready',
+    version,
+    webgl,
+    visible: true,
+    visibleAt: i + 1,
+    expanded: id === 'webgl-a' ? 1 : 0,
+    frozen: false,
+    inWindow: false,
+    userRunAt: 0,
+    view: 'live',
   }));
   // A block still streaming when the app closed becomes "interrupted" on reopen.
   blocks.unshift({
-    id: 'stream-draft', title: 'Visual belum selesai', summary: '', uri: 'artifact://stream-draft/',
-    tier: 2, phase: 'streaming', version: 0, webgl: false, visible: true, visibleAt: 0,
-    expanded: 0, frozen: false, inWindow: false, userRunAt: 0, view: 'streaming',
+    id: 'stream-draft',
+    title: 'Visual belum selesai',
+    summary: '',
+    uri: 'artifact://stream-draft/',
+    tier: 2,
+    phase: 'streaming',
+    version: 0,
+    webgl: false,
+    visible: true,
+    visibleAt: 0,
+    expanded: 0,
+    frozen: false,
+    inWindow: false,
+    userRunAt: 0,
+    view: 'streaming',
   });
   return blocks;
 }

@@ -95,12 +95,16 @@ const fallbackPrompts: ExamplePrompt[] = [
 
 const fakeEndpoints: LocalEndpoint[] = [
   {
-    kind: 'ollama', name: 'Ollama',
-    baseUrl: 'http://127.0.0.1:11434', apiBaseUrl: 'http://127.0.0.1:11434/v1',
+    kind: 'ollama',
+    name: 'Ollama',
+    baseUrl: 'http://127.0.0.1:11434',
+    apiBaseUrl: 'http://127.0.0.1:11434/v1',
   },
   {
-    kind: 'llama.cpp', name: 'llama.cpp',
-    baseUrl: 'http://127.0.0.1:8080', apiBaseUrl: 'http://127.0.0.1:8080/v1',
+    kind: 'llama.cpp',
+    name: 'llama.cpp',
+    baseUrl: 'http://127.0.0.1:8080',
+    apiBaseUrl: 'http://127.0.0.1:8080/v1',
   },
 ];
 
@@ -154,10 +158,12 @@ export const onboardingCopy = {
   id: {
     dialogLabel: 'Pengaturan awal Sasmita',
     welcomeTitle: 'Sasmita membantu Anda memahami, bukan sekadar membaca.',
-    welcomeBody: 'Tanyakan apa saja. Jawaban muncul sebagai visual yang bisa dipahami, lalu teks. Percakapan Anda tersimpan di komputer sendiri.',
+    welcomeBody:
+      'Tanyakan apa saja. Jawaban muncul sebagai visual yang bisa dipahami, lalu teks. Percakapan Anda tersimpan di komputer sendiri.',
     detected: 'Model lokal terdeteksi',
     agentsDetected: 'Agen coding terinstall di mesin ini',
-    agentsNote: 'Anda masuk lewat CLI agen itu sendiri di terminal; Sasmita tidak menyimpan kredensial Anda.',
+    agentsNote:
+      'Anda masuk lewat CLI agen itu sendiri di terminal; Sasmita tidak menyimpan kredensial Anda.',
     agentsMissing: 'Belum terinstall — Anda bisa install dengan panduan',
     signInAgent: 'Masuk',
     installAgent: 'Install',
@@ -168,7 +174,8 @@ export const onboardingCopy = {
     useApi: 'Pakai API',
     skipLabel: 'Lewati untuk sekarang',
     apiTitle: 'Hubungkan API',
-    apiBody: 'Pilih jenis penyedia, isi base URL dan kunci API. Kunci disimpan di Keychain, lalu koneksi diuji sebelum Anda melanjutkan.',
+    apiBody:
+      'Pilih jenis penyedia, isi base URL dan kunci API. Kunci disimpan di Keychain, lalu koneksi diuji sebelum Anda melanjutkan.',
     kindLabel: 'Jenis penyedia',
     nameLabel: 'Nama',
     baseUrlLabel: 'Base URL',
@@ -186,10 +193,12 @@ export const onboardingCopy = {
   en: {
     dialogLabel: 'Sasmita setup',
     welcomeTitle: 'Sasmita helps you understand, not just read.',
-    welcomeBody: 'Ask anything. Answers arrive as a visual you can grasp, then plain text. Your conversations stay on your computer.',
+    welcomeBody:
+      'Ask anything. Answers arrive as a visual you can grasp, then plain text. Your conversations stay on your computer.',
     detected: 'Detected local models',
     agentsDetected: 'Coding agents installed on this machine',
-    agentsNote: 'You sign in through the agent\'s own CLI in a terminal; Sasmita never stores your credentials.',
+    agentsNote:
+      "You sign in through the agent's own CLI in a terminal; Sasmita never stores your credentials.",
     agentsMissing: 'Not yet installed — guided install is available',
     signInAgent: 'Sign in',
     installAgent: 'Install',
@@ -200,7 +209,8 @@ export const onboardingCopy = {
     useApi: 'Use an API',
     skipLabel: 'Skip for now',
     apiTitle: 'Connect an API',
-    apiBody: 'Choose a provider type, enter the base URL and API key. The key goes to the Keychain, then the connection is tested before you continue.',
+    apiBody:
+      'Choose a provider type, enter the base URL and API key. The key goes to the Keychain, then the connection is tested before you continue.',
     kindLabel: 'Provider type',
     nameLabel: 'Name',
     baseUrlLabel: 'Base URL',

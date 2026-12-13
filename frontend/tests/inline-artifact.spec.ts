@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { clampInlineHeight, INLINE_ARTIFACT_MAX_HEIGHT, INLINE_ARTIFACT_MIN_HEIGHT } from '../src/lib/artifactSizing';
+import {
+  clampInlineHeight,
+  INLINE_ARTIFACT_MAX_HEIGHT,
+  INLINE_ARTIFACT_MIN_HEIGHT,
+} from '../src/lib/artifactSizing';
 import { parseInline, safeHref } from '../src/lib/markdown';
 
 test('#211 inline height clamps resize() reports between readable bounds', () => {
@@ -40,7 +44,9 @@ test('markdown turns artifact:// URIs into interactive chips without unsafe href
   ]);
 });
 
-test('Variant A renders inline iframe, moves single instance to side panel + fullscreen, and restores inline', async ({ page }) => {
+test('Variant A renders inline iframe, moves single instance to side panel + fullscreen, and restores inline', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&tools=1');
   await page.getByTestId('composer-input').fill('Jelaskan dengan artifact');
   await page.getByTestId('send-button').click();
@@ -75,7 +81,9 @@ test('Variant A renders inline iframe, moves single instance to side panel + ful
   await expect(page.getByTestId('artifact-iframe')).toHaveCount(1);
 });
 
-test('#211 inline frame follows bounded resize() heights and reload resets the view', async ({ page }) => {
+test('#211 inline frame follows bounded resize() heights and reload resets the view', async ({
+  page,
+}) => {
   await page.goto('/?fake=1&tools=1');
   await page.getByTestId('composer-input').fill('Jelaskan dengan artifact');
   await page.getByTestId('send-button').click();
@@ -92,10 +100,17 @@ test('#211 inline frame follows bounded resize() heights and reload resets the v
   const postResize = (width: number, height: number) =>
     page.evaluate(
       ({ width, height }) => {
-        const frame = document.querySelector('[data-testid="artifact-iframe"]') as HTMLIFrameElement;
+        const frame = document.querySelector(
+          '[data-testid="artifact-iframe"]',
+        ) as HTMLIFrameElement;
         window.dispatchEvent(
           new MessageEvent('message', {
-            data: { channel: 'sasmita.artifact', version: 1, type: 'resize', payload: { width, height } },
+            data: {
+              channel: 'sasmita.artifact',
+              version: 1,
+              type: 'resize',
+              payload: { width, height },
+            },
             origin: 'null',
             source: frame.contentWindow as MessageEventSource | null,
           }),
@@ -131,7 +146,9 @@ test('#211 inline frame follows bounded resize() heights and reload resets the v
   await expect.poll(async () => await iframe.getAttribute('src')).toContain('theme=light');
 });
 
-test('persisted artifact survives reload and clickable artifact:// chip opens panel', async ({ page }) => {
+test('persisted artifact survives reload and clickable artifact:// chip opens panel', async ({
+  page,
+}) => {
   const now = new Date().toISOString();
   await page.addInitScript((stamp) => {
     const conv = {
@@ -142,41 +159,58 @@ test('persisted artifact survives reload and clickable artifact:// chip opens pa
       createdAt: stamp,
       updatedAt: stamp,
     };
-    localStorage.setItem('sasmita.fake.v1', JSON.stringify({
-      conversations: [conv],
-      details: {
-        'c-art': {
-          conversation: conv,
-          messages: [
-            { id: 'm1', conversationId: 'c-art', role: 'user', text: 'Create explainer', createdAt: stamp },
-            {
-              id: 'm2',
-              conversationId: 'c-art',
-              role: 'assistant',
-              text: 'Here is the explainer: **artifact://abc123**',
-              createdAt: stamp,
-              runId: 'run-art-1',
-            },
-          ],
+    localStorage.setItem(
+      'sasmita.fake.v1',
+      JSON.stringify({
+        conversations: [conv],
+        details: {
+          'c-art': {
+            conversation: conv,
+            messages: [
+              {
+                id: 'm1',
+                conversationId: 'c-art',
+                role: 'user',
+                text: 'Create explainer',
+                createdAt: stamp,
+              },
+              {
+                id: 'm2',
+                conversationId: 'c-art',
+                role: 'assistant',
+                text: 'Here is the explainer: **artifact://abc123**',
+                createdAt: stamp,
+                runId: 'run-art-1',
+              },
+            ],
+          },
         },
-      },
-      runs: [{ runId: 'run-art-1', conversationId: 'c-art', status: 'completed', answer: 'Done' }],
-      snapshots: {
-        'run-art-1': {
-          runId: 'run-art-1',
-          conversationId: 'c-art',
-          status: 'completed',
-          answer: 'Here is the explainer: **artifact://abc123**',
-          events: [],
+        runs: [
+          { runId: 'run-art-1', conversationId: 'c-art', status: 'completed', answer: 'Done' },
+        ],
+        snapshots: {
+          'run-art-1': {
+            runId: 'run-art-1',
+            conversationId: 'c-art',
+            status: 'completed',
+            answer: 'Here is the explainer: **artifact://abc123**',
+            events: [],
+          },
         },
-      },
-      approvals: {},
-      generations: [],
-      projects: [{ id: 'p1', name: 'General', rootUri: '' }],
-      data: {
-        usage: { databaseBytes: 1024, artifactsBytes: 0, mediaBytes: 0, backupsBytes: 0, totalBytes: 1024 },
-      },
-    }));
+        approvals: {},
+        generations: [],
+        projects: [{ id: 'p1', name: 'General', rootUri: '' }],
+        data: {
+          usage: {
+            databaseBytes: 1024,
+            artifactsBytes: 0,
+            mediaBytes: 0,
+            backupsBytes: 0,
+            totalBytes: 1024,
+          },
+        },
+      }),
+    );
   }, now);
 
   await page.goto('/?fake=1');

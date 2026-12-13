@@ -70,7 +70,9 @@ export interface ParsedSkill {
  * strict-shape rules (kebab-case name, non-empty description, --- delimiters)
  * without duplicating its sanitizing: the backend re-validates on save.
  */
-export function parseSkillMd(raw: string): { ok: true; skill: ParsedSkill } | { ok: false; error: string } {
+export function parseSkillMd(
+  raw: string,
+): { ok: true; skill: ParsedSkill } | { ok: false; error: string } {
   const text = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   if (!text.startsWith('---\n') && text !== '---' && !text.startsWith('---\n')) {
     return { ok: false, error: 'frontmatter-start' };
@@ -80,10 +82,18 @@ export function parseSkillMd(raw: string): { ok: true; skill: ParsedSkill } | { 
     return { ok: false, error: 'frontmatter-end' };
   }
   const fm = text.slice(4, end);
-  const body = text.slice(end + 4).replace(/^\n/, '').trim();
+  const body = text
+    .slice(end + 4)
+    .replace(/^\n/, '')
+    .trim();
   const skill: ParsedSkill = {
-    name: '', description: '', allowedTools: [], tags: [],
-    version: '', disableModelInvocation: false, body,
+    name: '',
+    description: '',
+    allowedTools: [],
+    tags: [],
+    version: '',
+    disableModelInvocation: false,
+    body,
   };
   let listKey: 'allowed-tools' | 'tags' | null = null;
   for (const line of fm.split('\n')) {
@@ -108,7 +118,11 @@ export function parseSkillMd(raw: string): { ok: true; skill: ParsedSkill } | { 
       else listKey = 'allowed-tools';
     } else if (key === 'tags') {
       if (val.startsWith('[') && val.endsWith(']')) {
-        skill.tags = val.slice(1, -1).split(',').map((s) => s.trim()).filter(Boolean);
+        skill.tags = val
+          .slice(1, -1)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
       } else if (!val) {
         listKey = 'tags';
       }

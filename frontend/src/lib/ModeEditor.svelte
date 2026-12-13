@@ -54,9 +54,9 @@
     // descriptions are data; only the opaque tool ID is shown here.
     try {
       const views = await createMCPIPC().listServers();
-      const mcpTools = views.flatMap((view) => view.tools.flatMap((tool) => [
-        tool.name, `mcp_${view.server.id}_${tool.name}`,
-      ]));
+      const mcpTools = views.flatMap((view) =>
+        view.tools.flatMap((tool) => [tool.name, `mcp_${view.server.id}_${tool.name}`]),
+      );
       suggestions = [...new Set([...BUILT_IN_TOOL_IDS, ...mcpTools])];
     } catch {
       suggestions = [...BUILT_IN_TOOL_IDS];
@@ -79,7 +79,8 @@
     error = '';
     try {
       const created = await ipc.createMode({
-        ...emptyModeInput(), name: i18n.t('modeNew'),
+        ...emptyModeInput(),
+        name: i18n.t('modeNew'),
       });
       await refresh();
       select(created.id);
@@ -140,14 +141,20 @@
 <section class="settings" data-testid="mode-editor-panel" aria-label={i18n.t('customModes')}>
   <header>
     <h2>{i18n.t('customModes')}</h2>
-    <button type="button" onclick={onClose} aria-label={i18n.t('closeModes')}>{i18n.t('close')}</button>
+    <button type="button" onclick={onClose} aria-label={i18n.t('closeModes')}
+      >{i18n.t('close')}</button
+    >
   </header>
 
   <div class="columns">
     <div>
       <h3>{i18n.t('customModes')}</h3>
-      <button type="button" class="primary" data-testid="mode-new" onclick={() => void create()}>{i18n.t('modeNew')}</button>
-      {#if userModes.length === 0}<p class="hint" data-testid="mode-empty">{i18n.t('modeEmpty')}</p>{/if}
+      <button type="button" class="primary" data-testid="mode-new" onclick={() => void create()}
+        >{i18n.t('modeNew')}</button
+      >
+      {#if userModes.length === 0}<p class="hint" data-testid="mode-empty">
+          {i18n.t('modeEmpty')}
+        </p>{/if}
       {#each all as mode (mode.id)}
         <div class="mode-row" data-testid="mode-row">
           <button
@@ -166,7 +173,9 @@
 
     <div>
       <h3>{modeLabel(selected ?? undefined, i18n.locale)}</h3>
-      {#if readOnly}<p class="hint" data-testid="mode-readonly-notice">{i18n.t('modeReadOnly')}</p>{/if}
+      {#if readOnly}<p class="hint" data-testid="mode-readonly-notice">
+          {i18n.t('modeReadOnly')}
+        </p>{/if}
       {#if error}<p class="error" role="alert" data-testid="mode-error">{error}</p>{/if}
       <label>
         <span>{i18n.t('modeName')}</span>
@@ -174,11 +183,16 @@
       </label>
       <label>
         <span>{i18n.t('modeInstructions')}</span>
-        <textarea data-testid="mode-instructions" bind:value={draft.instructions} disabled={readOnly} rows="3"></textarea>
+        <textarea
+          data-testid="mode-instructions"
+          bind:value={draft.instructions}
+          disabled={readOnly}
+          rows="3"></textarea>
       </label>
       <label>
         <span>{i18n.t('modeTools')}</span>
-        <textarea data-testid="mode-tools" bind:value={toolsText} disabled={readOnly} rows="4"></textarea>
+        <textarea data-testid="mode-tools" bind:value={toolsText} disabled={readOnly} rows="4"
+        ></textarea>
         <small>{i18n.t('modeToolHint')}</small>
       </label>
       <label>
@@ -201,45 +215,153 @@
         <span>{i18n.t('modeSuggestions')}</span>
         <div class="chips">
           {#each suggestions as tool (tool)}
-            <button type="button" data-testid={`mode-suggestion-${tool}`} disabled={readOnly} onclick={() => addTool(tool)}>{tool}</button>
+            <button
+              type="button"
+              data-testid={`mode-suggestion-${tool}`}
+              disabled={readOnly}
+              onclick={() => addTool(tool)}>{tool}</button
+            >
           {/each}
         </div>
       </div>
       <div class="actions">
-        <button type="button" class="primary" data-testid="mode-save" disabled={readOnly} onclick={() => void save()}>{i18n.t('modeSave')}</button>
-        <button type="button" data-testid="mode-duplicate" disabled={readOnly} onclick={() => void duplicate()}>{i18n.t('modeDuplicate')}</button>
-        <button type="button" data-testid="mode-delete" disabled={readOnly} onclick={() => void remove()}>{i18n.t('modeDelete')}</button>
+        <button
+          type="button"
+          class="primary"
+          data-testid="mode-save"
+          disabled={readOnly}
+          onclick={() => void save()}>{i18n.t('modeSave')}</button
+        >
+        <button
+          type="button"
+          data-testid="mode-duplicate"
+          disabled={readOnly}
+          onclick={() => void duplicate()}>{i18n.t('modeDuplicate')}</button
+        >
+        <button
+          type="button"
+          data-testid="mode-delete"
+          disabled={readOnly}
+          onclick={() => void remove()}>{i18n.t('modeDelete')}</button
+        >
       </div>
     </div>
   </div>
 </section>
 
 <style>
-  .settings { padding: 12px 0 20px; border-top: 1px solid var(--line); }
-  header { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 12px 0; font-size: 18px; }
-  h3 { margin: 0 0 10px; font-size: 14px; color: var(--mute); }
-  .columns { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(260px, 2fr); gap: 20px; }
-  .mode-row { margin-bottom: 6px; }
+  .settings {
+    padding: 12px 0 20px;
+    border-top: 1px solid var(--line);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  h2 {
+    margin: 12px 0;
+    font-size: 18px;
+  }
+  h3 {
+    margin: 0 0 10px;
+    font-size: 14px;
+    color: var(--mute);
+  }
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) minmax(260px, 2fr);
+    gap: 20px;
+  }
+  .mode-row {
+    margin-bottom: 6px;
+  }
   .pick {
-    display: flex; width: 100%; flex-direction: column; gap: 2px; align-items: flex-start;
-    padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-control);
-    color: var(--text); font-size: 14px; text-align: left;
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    gap: 2px;
+    align-items: flex-start;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    color: var(--text);
+    font-size: 14px;
+    text-align: left;
   }
-  .pick.active { border-color: var(--violet); background: var(--raise); }
-  .pick small { color: var(--faint); font-size: 11px; }
-  label { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; font-size: 13px; color: var(--mute); }
-  input, textarea, select {
-    width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-control);
-    background: var(--surface); color: var(--text); font: inherit;
+  .pick.active {
+    border-color: var(--violet);
+    background: var(--raise);
   }
-  input:disabled, textarea:disabled, select:disabled { color: var(--faint); }
-  label small, .hint { color: var(--faint); font-size: 12px; }
-  .error { color: var(--danger); font-size: 13px; }
-  .suggestions { margin-bottom: 12px; font-size: 13px; color: var(--mute); }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-  .chips button { padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--text); }
-  .actions { display: flex; gap: 8px; }
-  .actions button { padding: 7px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--text); font-size: 13px; }
-  .actions .primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); }
+  .pick small {
+    color: var(--faint);
+    font-size: 11px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 10px;
+    font-size: 13px;
+    color: var(--mute);
+  }
+  input,
+  textarea,
+  select {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+  }
+  input:disabled,
+  textarea:disabled,
+  select:disabled {
+    color: var(--faint);
+  }
+  label small,
+  .hint {
+    color: var(--faint);
+    font-size: 12px;
+  }
+  .error {
+    color: var(--danger);
+    font-size: 13px;
+  }
+  .suggestions {
+    margin-bottom: 12px;
+    font-size: 13px;
+    color: var(--mute);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .chips button {
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--text);
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+  }
+  .actions button {
+    padding: 7px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-control);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .actions .primary {
+    border-color: transparent;
+    background: var(--ink-btn);
+    color: var(--ink-btn-text);
+  }
 </style>

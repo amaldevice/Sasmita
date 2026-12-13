@@ -31,7 +31,9 @@
   const threshold = $derived(Number(uiState.threshold ?? Number.MAX_SAFE_INTEGER));
   const resolution = $derived(String(uiState.resolution ?? ''));
   const showErrors = $derived(Boolean(uiState.showErrors));
-  const chartPoints = $derived((chartComponent?.values ?? []).filter((point) => Number(point.value ?? 0) <= threshold));
+  const chartPoints = $derived(
+    (chartComponent?.values ?? []).filter((point) => Number(point.value ?? 0) <= threshold),
+  );
 
   function cancelPending(): void {
     if (timer) clearTimeout(timer);
@@ -57,10 +59,16 @@
       const source = key ? spec.data?.[key]?.source : undefined;
       if (!source) continue;
       void getUIData(source, component.type === 'table' ? 200 : 5000)
-        .then((data) => { if (!cancelled) dataRows = data.rows; })
-        .catch(() => { if (!cancelled) dataRows = []; });
+        .then((data) => {
+          if (!cancelled) dataRows = data.rows;
+        })
+        .catch(() => {
+          if (!cancelled) dataRows = [];
+        });
     }
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   });
 
   onDestroy(cancelPending);
@@ -93,12 +101,18 @@
     <p class="hint">{i18n.t('textAnswerKept')}</p>
   </article>
 {:else}
-  <article class="block" data-testid="ui-block" data-block-id={block.blockId} data-commit-state={commitState.phase} aria-label={block.spec.title || block.spec.summary}>
+  <article
+    class="block"
+    data-testid="ui-block"
+    data-block-id={block.blockId}
+    data-commit-state={commitState.phase}
+    aria-label={block.spec.title || block.spec.summary}
+  >
     {#if block.spec.title}<h2>{block.spec.title}</h2>{/if}
     <p class="summary">{block.spec.summary}</p>
 
     <div class="controls">
-      {#each block.spec.components.filter((c) => ['tabs', 'slider', 'toggle'].includes(c.type)) as component (component.id)}
+      {#each block.spec.components.filter( (c) => ['tabs', 'slider', 'toggle'].includes(c.type) ) as component (component.id)}
         {#if component.type === 'tabs'}
           <div class="control" data-testid="ui-control-tabs">
             <span class="label">{component.label}</span>
@@ -108,14 +122,17 @@
                   type="button"
                   class:active={String(valueOf(component.bind) ?? '') === option}
                   data-testid={`ui-tab-${option}`}
-                  onclick={() => commit(component.bind, option)}
-                >{option}</button>
+                  onclick={() => commit(component.bind, option)}>{option}</button
+                >
               {/each}
             </div>
           </div>
         {:else if component.type === 'slider'}
           <label class="control" data-testid="ui-control-slider">
-            <span class="label">{component.label} <span class="num">{displayValue(valueOf(component.bind))}</span></span>
+            <span class="label"
+              >{component.label}
+              <span class="num">{displayValue(valueOf(component.bind))}</span></span
+            >
             <input
               type="range"
               data-testid="ui-slider"
@@ -143,9 +160,15 @@
     <div class="visuals">
       {#each block.spec.components.filter((c) => !['tabs', 'slider', 'toggle'].includes(c.type)) as component (component.id)}
         {#if component.type === 'chart'}
-          <Chart label={`${component.label ?? ''}${resolution ? ` (${resolution})` : ''}`} points={chartPoints} />
+          <Chart
+            label={`${component.label ?? ''}${resolution ? ` (${resolution})` : ''}`}
+            points={chartPoints}
+          />
         {:else if component.type === 'table'}
-          <Table label={component.label} rows={component.dataRef ? dataRows : (component.values ?? [])} />
+          <Table
+            label={component.label}
+            rows={component.dataRef ? dataRows : (component.values ?? [])}
+          />
         {:else if component.type === 'mermaid'}
           <Mermaid label={component.label} source={component.source} />
         {:else if component.type === 'kpi'}
@@ -161,19 +184,80 @@
 {/if}
 
 <style>
-  .block { max-width: 760px; margin: 0 0 20px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-  h2 { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
-  .summary { margin: 0 0 14px; color: var(--mute); font-size: 13px; line-height: 1.5; }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 14px; }
-  .control { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
-  .label { color: var(--mute); }
-  .num { color: var(--text); font-family: var(--mono); font-size: 11px; }
-  .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-  .segmented button { padding: 5px 10px; color: var(--mute); font-size: 12px; }
-  .segmented button.active { background: var(--raise); color: var(--text); }
-  input[type='range'] { width: 150px; accent-color: var(--accent); }
-  input[type='checkbox'] { accent-color: var(--accent); }
-  .visuals { display: flex; flex-direction: column; gap: 14px; }
-  .note, .hint { margin: 10px 0 0; color: var(--mute); font-size: 12px; }
-  .fallback { color: var(--danger); }
+  .block {
+    max-width: 760px;
+    margin: 0 0 20px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  h2 {
+    margin: 0 0 4px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .summary {
+    margin: 0 0 14px;
+    color: var(--mute);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 14px;
+  }
+  .control {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .label {
+    color: var(--mute);
+  }
+  .num {
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .segmented {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .segmented button {
+    padding: 5px 10px;
+    color: var(--mute);
+    font-size: 12px;
+  }
+  .segmented button.active {
+    background: var(--raise);
+    color: var(--text);
+  }
+  input[type='range'] {
+    width: 150px;
+    accent-color: var(--accent);
+  }
+  input[type='checkbox'] {
+    accent-color: var(--accent);
+  }
+  .visuals {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .note,
+  .hint {
+    margin: 10px 0 0;
+    color: var(--mute);
+    font-size: 12px;
+  }
+  .fallback {
+    color: var(--danger);
+  }
 </style>

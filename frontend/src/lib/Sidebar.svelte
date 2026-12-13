@@ -179,14 +179,14 @@
         class={['filter-chip', { active: projectFilter === 'all' }]}
         data-testid="filter-all"
         aria-pressed={projectFilter === 'all'}
-        onclick={() => onfilter?.('all')}
-      >{i18n.t('filterAll')}</button>
+        onclick={() => onfilter?.('all')}>{i18n.t('filterAll')}</button
+      >
       <button
         class={['filter-chip', { active: projectFilter === 'none' }]}
         data-testid="filter-no-project"
         aria-pressed={projectFilter === 'none'}
-        onclick={() => onfilter?.('none')}
-      >{i18n.t('filterNoProject')}</button>
+        onclick={() => onfilter?.('none')}>{i18n.t('filterNoProject')}</button
+      >
     </div>
     {#each visibleConversations as conversation (conversation.id)}
       <div class="conversation-wrap" data-testid="recent-conversation-item">
@@ -200,12 +200,20 @@
               oninput={(event) => (renameDraft = event.currentTarget.value)}
             />
             <button type="submit" data-testid="sidebar-rename-save">{i18n.t('save')}</button>
-            <button type="button" data-testid="sidebar-rename-cancel" onclick={() => (renamingId = null)}>{i18n.t('cancel')}</button>
+            <button
+              type="button"
+              data-testid="sidebar-rename-cancel"
+              onclick={() => (renamingId = null)}>{i18n.t('cancel')}</button
+            >
           </form>
         {:else}
           <div class="conversation-line">
             <button
-              class={['row', 'conversation', { active: conversation.id === selectedId && view === 'chat' }]}
+              class={[
+                'row',
+                'conversation',
+                { active: conversation.id === selectedId && view === 'chat' },
+              ]}
               data-testid="recent-conversation"
               title={conversation.title}
               tabindex={collapsed ? -1 : 0}
@@ -214,14 +222,18 @@
             >
               <span class="label-text">{conversation.title}</span>
               {#if conversation.projectId && projectNames[conversation.projectId]}
-                <span class="project-badge" data-testid="project-badge">{projectNames[conversation.projectId]}</span>
+                <span class="project-badge" data-testid="project-badge"
+                  >{projectNames[conversation.projectId]}</span
+                >
               {/if}
               {#if badges[conversation.id]}
                 <span
                   class={['badge', { finished: badges[conversation.id] === 'finished' }]}
                   data-testid="sidebar-badge"
                   data-kind={badges[conversation.id]}
-                  title={badges[conversation.id] === 'waiting' ? i18n.t('waitingElsewhere') : i18n.t('finishedElsewhere')}
+                  title={badges[conversation.id] === 'waiting'
+                    ? i18n.t('waitingElsewhere')
+                    : i18n.t('finishedElsewhere')}
                 ></span>
               {/if}
             </button>
@@ -235,22 +247,32 @@
               onclick={(event) => {
                 event.stopPropagation();
                 toggleMenu(conversation.id);
-              }}
-            ><Icon name="dots" size={16} /></button>
+              }}><Icon name="dots" size={16} /></button
+            >
           </div>
         {/if}
         {#if menuForId === conversation.id}
           <div class="recent-menu" role="menu" data-testid="sidebar-conversation-menu">
-            <button role="menuitem" data-testid="sidebar-menu-rename" onclick={() => startRename(conversation)}><Icon name="pencil" size={15} />{i18n.t('rename')}</button>
-            <button role="menuitem" data-testid="sidebar-menu-move" onclick={() => startMove(conversation)}><Icon name="folder" size={15} />{i18n.t('moveConversation')}</button>
+            <button
+              role="menuitem"
+              data-testid="sidebar-menu-rename"
+              onclick={() => startRename(conversation)}
+              ><Icon name="pencil" size={15} />{i18n.t('rename')}</button
+            >
+            <button
+              role="menuitem"
+              data-testid="sidebar-menu-move"
+              onclick={() => startMove(conversation)}
+              ><Icon name="folder" size={15} />{i18n.t('moveConversation')}</button
+            >
             <button
               role="menuitem"
               data-testid="sidebar-menu-export"
               onclick={() => {
                 closeMenus();
                 onexportconversation(conversation.id);
-              }}
-            ><Icon name="file" size={15} />{i18n.t('exportConversation')}</button>
+              }}><Icon name="file" size={15} />{i18n.t('exportConversation')}</button
+            >
             <button
               role="menuitem"
               class="danger"
@@ -258,8 +280,8 @@
               onclick={() => {
                 closeMenus();
                 ondeleteconversation(conversation);
-              }}
-            ><Icon name="trash" size={15} />{i18n.t('deleteConversation')}</button>
+              }}><Icon name="trash" size={15} />{i18n.t('deleteConversation')}</button
+            >
           </div>
         {/if}
       </div>
@@ -281,7 +303,12 @@
 </aside>
 
 {#if movingForId}
-  <button type="button" class="move-backdrop" aria-label={i18n.t('cancel')} onclick={() => (movingForId = null)}></button>
+  <button
+    type="button"
+    class="move-backdrop"
+    aria-label={i18n.t('cancel')}
+    onclick={() => (movingForId = null)}
+  ></button>
   <div
     class="move-dialog"
     role="dialog"
@@ -303,7 +330,9 @@
     </select>
     <div class="move-actions">
       <button data-testid="sidebar-move-save" onclick={saveMove}>{i18n.t('save')}</button>
-      <button data-testid="sidebar-move-cancel" onclick={() => (movingForId = null)}>{i18n.t('cancel')}</button>
+      <button data-testid="sidebar-move-cancel" onclick={() => (movingForId = null)}
+        >{i18n.t('cancel')}</button
+      >
     </div>
   </div>
 {/if}
@@ -320,134 +349,370 @@
     overflow: hidden;
     transition: width 280ms var(--ease-drawer);
   }
-  .sidebar.collapsed { width: 64px; }
-  .sidebar[data-instant='true'] { transition: none; }
+  .sidebar.collapsed {
+    width: 64px;
+  }
+  .sidebar[data-instant='true'] {
+    transition: none;
+  }
 
-  .label-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity 180ms var(--ease-out); }
-  .collapsed .label-text { opacity: 0; pointer-events: none; }
+  .label-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: opacity 180ms var(--ease-out);
+  }
+  .collapsed .label-text {
+    opacity: 0;
+    pointer-events: none;
+  }
 
-  .brand-row { position: relative; height: 56px; flex: none; display: flex; align-items: center; justify-content: space-between; }
-  .brand-group { display: flex; align-items: center; gap: 2px; min-width: 0; }
-  .mark-cell { width: 48px; display: grid; place-items: center; flex: none; }
-  .brand { font: 400 21px var(--serif); letter-spacing: 0.01em; }
+  .brand-row {
+    position: relative;
+    height: 56px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand-group {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+  }
+  .mark-cell {
+    width: 48px;
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .brand {
+    font: 400 21px var(--serif);
+    letter-spacing: 0.01em;
+  }
   .collapse {
-    width: 34px; height: 34px; flex: none; display: grid; place-items: center;
-    border-radius: var(--r-control); color: var(--side-mute);
-    transition: opacity 160ms var(--ease-out), background-color 120ms var(--ease-out), transform 150ms var(--ease-out);
+    width: 34px;
+    height: 34px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: var(--r-control);
+    color: var(--side-mute);
+    transition:
+      opacity 160ms var(--ease-out),
+      background-color 120ms var(--ease-out),
+      transform 150ms var(--ease-out);
   }
   @media (hover: hover) and (pointer: fine) {
-  .collapse:hover:not(:disabled) { background: var(--side-hover); color: var(--side-ink); }
+    .collapse:hover:not(:disabled) {
+      background: var(--side-hover);
+      color: var(--side-ink);
+    }
   }
   /* In the rail the whole mark cell is the expand button. */
-  .collapsed .collapse { position: absolute; inset: 11px 0 11px 0; width: 48px; height: 34px; opacity: 0; }
-  .collapsed .collapse:focus-visible { opacity: 1; background: var(--side-hover); }
+  .collapsed .collapse {
+    position: absolute;
+    inset: 11px 0 11px 0;
+    width: 48px;
+    height: 34px;
+    opacity: 0;
+  }
+  .collapsed .collapse:focus-visible {
+    opacity: 1;
+    background: var(--side-hover);
+  }
   @media (hover: hover) and (pointer: fine) {
-    .collapsed .collapse:hover { opacity: 1; background: var(--side-hover); }
+    .collapsed .collapse:hover {
+      opacity: 1;
+      background: var(--side-hover);
+    }
   }
 
-  nav, .foot { display: grid; gap: 2px; flex: none; }
-  nav { padding: 4px 0 8px; }
-  .foot { padding-top: 8px; border-top: 1px solid var(--side-line); }
+  nav,
+  .foot {
+    display: grid;
+    gap: 2px;
+    flex: none;
+  }
+  nav {
+    padding: 4px 0 8px;
+  }
+  .foot {
+    padding-top: 8px;
+    border-top: 1px solid var(--side-line);
+  }
   .row {
-    width: 100%; height: 38px; display: flex; align-items: center; gap: 4px;
-    padding: 0 10px 0 0; border-radius: var(--r-control);
-    color: var(--side-ink); font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden;
-    transition: background-color 120ms var(--ease-out), transform 150ms var(--ease-out);
+    width: 100%;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 10px 0 0;
+    border-radius: var(--r-control);
+    color: var(--side-ink);
+    font-size: 14px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    transition:
+      background-color 120ms var(--ease-out),
+      transform 150ms var(--ease-out);
   }
   @media (hover: hover) and (pointer: fine) {
-  .row:hover:not(:disabled) { background: var(--side-hover); }
+    .row:hover:not(:disabled) {
+      background: var(--side-hover);
+    }
   }
-  .row.active { background: var(--side-on); }
-  .icon-cell { width: 48px; display: grid; place-items: center; flex: none; color: var(--side-mute); }
-  .row.active .icon-cell { color: var(--side-ink); }
+  .row.active {
+    background: var(--side-on);
+  }
+  .icon-cell {
+    width: 48px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--side-mute);
+  }
+  .row.active .icon-cell {
+    color: var(--side-ink);
+  }
   @media (hover: hover) and (pointer: fine) {
-    .row:hover .icon-cell { color: var(--side-ink); }
+    .row:hover .icon-cell {
+      color: var(--side-ink);
+    }
   }
 
-  .history { flex: 1; min-height: 0; overflow: auto; transition: opacity 180ms var(--ease-out); }
-  .collapsed .history { opacity: 0; pointer-events: none; overflow: hidden; }
-  .section-label { padding: 12px 12px 4px; font-size: 12.5px; color: var(--side-faint); white-space: nowrap; }
-  .filter-row { display: flex; gap: 6px; padding: 0 12px 6px; }
+  .history {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    transition: opacity 180ms var(--ease-out);
+  }
+  .collapsed .history {
+    opacity: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .section-label {
+    padding: 12px 12px 4px;
+    font-size: 12.5px;
+    color: var(--side-faint);
+    white-space: nowrap;
+  }
+  .filter-row {
+    display: flex;
+    gap: 6px;
+    padding: 0 12px 6px;
+  }
   .filter-chip {
-    height: 26px; padding: 0 10px; border: 1px solid var(--side-line);
-    border-radius: 999px; color: var(--side-mute); font-size: 12.5px; white-space: nowrap;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--side-line);
+    border-radius: 999px;
+    color: var(--side-mute);
+    font-size: 12.5px;
+    white-space: nowrap;
   }
   @media (hover: hover) and (pointer: fine) {
-  .filter-chip:hover:not(:disabled) { background: var(--side-hover); color: var(--side-ink); }
+    .filter-chip:hover:not(:disabled) {
+      background: var(--side-hover);
+      color: var(--side-ink);
+    }
   }
-  .filter-chip.active { background: var(--side-on); color: var(--side-ink); }
+  .filter-chip.active {
+    background: var(--side-on);
+    color: var(--side-ink);
+  }
   .project-badge {
-    flex: none; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    padding: 1px 7px; border: 1px solid var(--side-line); border-radius: 999px;
-    color: var(--side-mute); font-size: 11px;
+    flex: none;
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 1px 7px;
+    border: 1px solid var(--side-line);
+    border-radius: 999px;
+    color: var(--side-mute);
+    font-size: 11px;
   }
-  .conversation { height: 34px; padding-left: 12px; color: color-mix(in oklab, var(--side-ink) 86%, transparent); }
-  .conversation .label-text { flex: 1; }
-  .badge { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--gold); }
-  .badge.finished { background: var(--ok); }
+  .conversation {
+    height: 34px;
+    padding-left: 12px;
+    color: color-mix(in oklab, var(--side-ink) 86%, transparent);
+  }
+  .conversation .label-text {
+    flex: 1;
+  }
+  .badge {
+    width: 7px;
+    height: 7px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--gold);
+  }
+  .badge.finished {
+    background: var(--ok);
+  }
 
-  .conversation-wrap { position: relative; }
-  .conversation-line { display: flex; align-items: center; gap: 2px; }
-  .conversation-line .conversation { flex: 1; min-width: 0; }
+  .conversation-wrap {
+    position: relative;
+  }
+  .conversation-line {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .conversation-line .conversation {
+    flex: 1;
+    min-width: 0;
+  }
   .dots-button {
-    width: 28px; height: 28px; flex: none; display: grid; place-items: center;
-    border-radius: var(--r-control); color: var(--side-mute); opacity: 0.55;
+    width: 28px;
+    height: 28px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: var(--r-control);
+    color: var(--side-mute);
+    opacity: 0.55;
   }
-  .dots-button[aria-expanded='true'] { background: var(--side-hover); color: var(--side-ink); opacity: 1; }
+  .dots-button[aria-expanded='true'] {
+    background: var(--side-hover);
+    color: var(--side-ink);
+    opacity: 1;
+  }
   @media (hover: hover) and (pointer: fine) {
-    .dots-button:hover { background: var(--side-hover); color: var(--side-ink); opacity: 1; }
+    .dots-button:hover {
+      background: var(--side-hover);
+      color: var(--side-ink);
+      opacity: 1;
+    }
   }
-  .rename-form { display: flex; gap: 4px; align-items: center; padding: 3px 0 3px 8px; }
+  .rename-form {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    padding: 3px 0 3px 8px;
+  }
   .rename-form input {
-    flex: 1; min-width: 0; height: 30px; padding: 0 8px; font-size: 13px;
-    background: transparent; border: 1px solid var(--side-line); border-radius: var(--r-control); color: var(--side-ink);
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    padding: 0 8px;
+    font-size: 13px;
+    background: transparent;
+    border: 1px solid var(--side-line);
+    border-radius: var(--r-control);
+    color: var(--side-ink);
   }
   .rename-form button {
-    height: 30px; padding: 0 8px; flex: none; font-size: 12.5px;
-    border: 1px solid var(--side-line); border-radius: var(--r-control); color: var(--side-ink);
+    height: 30px;
+    padding: 0 8px;
+    flex: none;
+    font-size: 12.5px;
+    border: 1px solid var(--side-line);
+    border-radius: var(--r-control);
+    color: var(--side-ink);
   }
   @media (hover: hover) and (pointer: fine) {
-  .rename-form button:hover { background: var(--side-hover); }
+    .rename-form button:hover {
+      background: var(--side-hover);
+    }
   }
   .recent-menu {
-    display: grid; gap: 2px; margin: 2px 0 6px 12px; padding: 6px;
-    border: 1px solid var(--side-line); border-radius: var(--r-control);
-    background: var(--surface); box-shadow: var(--shadow);
+    display: grid;
+    gap: 2px;
+    margin: 2px 0 6px 12px;
+    padding: 6px;
+    border: 1px solid var(--side-line);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    box-shadow: var(--shadow);
   }
   .recent-menu button {
-    display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px;
-    border-radius: var(--r-control); font-size: 13px; text-align: left; color: var(--side-ink);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: var(--r-control);
+    font-size: 13px;
+    text-align: left;
+    color: var(--side-ink);
   }
   @media (hover: hover) and (pointer: fine) {
-  .recent-menu button:hover { background: var(--side-hover); }
+    .recent-menu button:hover {
+      background: var(--side-hover);
+    }
   }
-  .recent-menu button.danger { color: var(--danger); }
-  .move-backdrop { position: fixed; inset: 0; z-index: 59; border: 0; padding: 0; background: rgb(0 0 0 / 45%); transition: opacity 200ms var(--ease-out); }
-  .move-backdrop:active:not(:disabled) { transform: none; }
+  .recent-menu button.danger {
+    color: var(--danger);
+  }
+  .move-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 59;
+    border: 0;
+    padding: 0;
+    background: rgb(0 0 0 / 45%);
+    transition: opacity 200ms var(--ease-out);
+  }
+  .move-backdrop:active:not(:disabled) {
+    transform: none;
+  }
   .move-dialog {
-    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 60;
-    width: min(340px, 90vw); display: grid; gap: 12px; padding: 20px;
-    background: var(--surface); border: 1px solid var(--side-line);
-    border-radius: var(--r-control); box-shadow: var(--shadow); color: var(--side-ink);
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 60;
+    width: min(340px, 90vw);
+    display: grid;
+    gap: 12px;
+    padding: 20px;
+    background: var(--surface);
+    border: 1px solid var(--side-line);
+    border-radius: var(--r-control);
+    box-shadow: var(--shadow);
+    color: var(--side-ink);
     transition: opacity 200ms var(--ease-out);
   }
   /* Centered dialog: fade only — a transform here would drop the
      translate(-50%, -50%) centering during the entrance. */
   @starting-style {
-    .move-dialog { opacity: 0; }
+    .move-dialog {
+      opacity: 0;
+    }
   }
-  .move-dialog h2 { font-size: 16px; }
+  .move-dialog h2 {
+    font-size: 16px;
+  }
   .move-dialog select {
-    height: 36px; padding: 0 10px; font-size: 14px;
-    background: transparent; border: 1px solid var(--side-line);
-    border-radius: var(--r-control); color: var(--side-ink);
+    height: 36px;
+    padding: 0 10px;
+    font-size: 14px;
+    background: transparent;
+    border: 1px solid var(--side-line);
+    border-radius: var(--r-control);
+    color: var(--side-ink);
   }
-  .move-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .move-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+  }
   .move-actions button {
-    height: 32px; padding: 0 14px; font-size: 13px;
-    border: 1px solid var(--side-line); border-radius: var(--r-control); color: var(--side-ink);
+    height: 32px;
+    padding: 0 14px;
+    font-size: 13px;
+    border: 1px solid var(--side-line);
+    border-radius: var(--r-control);
+    color: var(--side-ink);
   }
   @media (hover: hover) and (pointer: fine) {
-  .move-actions button:hover { background: var(--side-hover); }
+    .move-actions button:hover {
+      background: var(--side-hover);
+    }
   }
 </style>

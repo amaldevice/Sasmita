@@ -97,8 +97,15 @@
   --r-composer: 24px;
 }
 
-* { box-sizing: border-box; }
-html, body, #app { height: 100%; margin: 0; }
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
 body {
   background: var(--ground);
   color: var(--text);
@@ -118,48 +125,134 @@ button {
   cursor: pointer;
   transition: transform 150ms var(--ease-out);
 }
-button:active:not(:disabled) { transform: scale(0.97); }
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
 /* Hover decoration only on devices that truly hover with a fine pointer;
    touch taps must not leave sticky hover states behind. */
 @media (hover: hover) and (pointer: fine) {
-  button:hover:not(:disabled) { background: var(--raise); }
+  button:hover:not(:disabled) {
+    background: var(--raise);
+  }
 }
-button:disabled { color: var(--faint); cursor: default; }
-select { font: inherit; }
-input, textarea { color-scheme: inherit; caret-color: var(--gold); }
-::selection { background: var(--violet-wash); color: var(--text); }
-.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
-p, li { text-wrap: pretty; }
-h1, h2, h3 { text-wrap: balance; }
+button:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+select {
+  font: inherit;
+}
+input,
+textarea {
+  color-scheme: inherit;
+  caret-color: var(--gold);
+}
+::selection {
+  background: var(--violet-wash);
+  color: var(--text);
+}
+.num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+p,
+li {
+  text-wrap: pretty;
+}
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
 
 /* Shared view surface (ticket #175 T3, R-01). These live here — not in
    App.svelte's scoped block — so every view, including Report, scrolls and
    paints its buttons the same way. Svelte scopes component styles to the
    component that declares them; a `.view` rule inside App.svelte never
    reaches Report.svelte's `<section class="view">`. */
-.view { flex: 1; overflow-y: auto; padding: 36px 24px; max-width: 720px; width: 100%; margin: 0 auto; }
-.view.wide { max-width: 1040px; }
-.view h1 { margin: 0 0 20px; font: 400 34px/1.15 var(--serif); letter-spacing: -0.01em; white-space: normal; }
-button.primary { border-color: transparent; background: var(--ink-btn); color: var(--ink-btn-text); font-weight: 500; }
-@media (hover: hover) and (pointer: fine) {
-  button.primary:hover:not(:disabled) { background: var(--ink-btn); }
+.view {
+  flex: 1;
+  overflow-y: auto;
+  padding: 36px 24px;
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
 }
-.setting-button { height: 34px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); white-space: nowrap; }
+.view.wide {
+  max-width: 1040px;
+}
+.view h1 {
+  margin: 0 0 20px;
+  font: 400 34px/1.15 var(--serif);
+  letter-spacing: -0.01em;
+  white-space: normal;
+}
+button.primary {
+  border-color: transparent;
+  background: var(--ink-btn);
+  color: var(--ink-btn-text);
+  font-weight: 500;
+}
+@media (hover: hover) and (pointer: fine) {
+  button.primary:hover:not(:disabled) {
+    background: var(--ink-btn);
+  }
+}
+.setting-button {
+  height: 34px;
+  padding: 0 14px;
+  border-color: var(--line-strong);
+  border-radius: var(--r-control);
+  white-space: nowrap;
+}
 
 @keyframes rise {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @keyframes twinkle {
-  0%, 100% { transform: scale(0.82) rotate(0deg); opacity: 0.75; }
-  50% { transform: scale(1.08) rotate(45deg); opacity: 1; }
+  0%,
+  100% {
+    transform: scale(0.82) rotate(0deg);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scale(1.08) rotate(45deg);
+    opacity: 1;
+  }
 }
-@keyframes shimmer { to { background-position: -200% 0; } }
-@keyframes pop { from { opacity: 0; transform: scale(0.96) translateY(4px); } }
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+}
 
 /* Reduced motion jumps straight to the end state; no tweening at all. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

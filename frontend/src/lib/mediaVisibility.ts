@@ -23,7 +23,13 @@ export function mediaVisibility(node: HTMLImageElement, previewUrl: string) {
     node.dataset.mediaView = MEDIA_VIEW.live;
   };
 
-  if (typeof IntersectionObserver === 'undefined') return { update(next: string) { src = next; live(); } };
+  if (typeof IntersectionObserver === 'undefined')
+    return {
+      update(next: string) {
+        src = next;
+        live();
+      },
+    };
 
   const observer = new IntersectionObserver(
     (entries) => {

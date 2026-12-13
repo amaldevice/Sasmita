@@ -50,16 +50,28 @@ export function bugReportSummaryLines(report: BugReport): string[] {
 function diagnosticsBlock(report: BugReport): string {
   const lines = bugReportSummaryLines(report);
   const usage = (report.usage?.models ?? [])
-    .map((row) => `- ${row.key}: ${row.requests} requests, ${row.inputTokens} in / ${row.outputTokens} out`)
+    .map(
+      (row) =>
+        `- ${row.key}: ${row.requests} requests, ${row.inputTokens} in / ${row.outputTokens} out`,
+    )
     .join('\n');
-  return [`### Diagnostics (aggregates only, no content or secrets)`, ...lines.map((line) => `- ${line}`), usage]
+  return [
+    `### Diagnostics (aggregates only, no content or secrets)`,
+    ...lines.map((line) => `- ${line}`),
+    usage,
+  ]
     .filter((line) => line.length > 0)
     .join('\n');
 }
 
 /** Markdown issue body: user text first, safe diagnostics appended. */
 export function formatBugReportBody(report: BugReport, title: string, steps: string): string {
-  const head = [`# ${title.trim() || 'Bug report'}`, '', steps.trim() || '_No reproduction steps given._', ''];
+  const head = [
+    `# ${title.trim() || 'Bug report'}`,
+    '',
+    steps.trim() || '_No reproduction steps given._',
+    '',
+  ];
   return [...head, diagnosticsBlock(report)].join('\n');
 }
 

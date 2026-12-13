@@ -187,7 +187,9 @@
 <section class="view" data-testid="report-view">
   <h1>{i18n.t('report')}</h1>
   {#if conversationTitle || projectName}
-    <p class="context" data-testid="report-context">{conversationTitle}{projectName ? ` · ${projectName}` : ''}</p>
+    <p class="context" data-testid="report-context">
+      {conversationTitle}{projectName ? ` · ${projectName}` : ''}
+    </p>
   {/if}
 
   {#if tasks.length > 0}
@@ -225,11 +227,19 @@
       <h2 data-testid="report-new">{i18n.t('reportNew')}</h2>
       <label>
         <span>{i18n.t('reportTitleField')}</span>
-        <input data-testid="report-title" bind:value={title} aria-label={i18n.t('reportTitleField')} />
+        <input
+          data-testid="report-title"
+          bind:value={title}
+          aria-label={i18n.t('reportTitleField')}
+        />
       </label>
       <label>
         <span>{i18n.t('reportPrompt')}</span>
-        <textarea data-testid="report-prompt" bind:value={prompt} aria-label={i18n.t('reportPrompt')} rows="3"></textarea>
+        <textarea
+          data-testid="report-prompt"
+          bind:value={prompt}
+          aria-label={i18n.t('reportPrompt')}
+          rows="3"></textarea>
         <small class="hint">{i18n.t('reportPromptHint')}</small>
       </label>
       <fieldset data-testid="report-outline-editor">
@@ -248,12 +258,22 @@
               placeholder={i18n.t('reportRequirements')}
               aria-label={i18n.t('reportRequirements')}
             />
-            <button type="button" data-testid="report-remove-outline" aria-label={i18n.t('reportCancel')} onclick={() => removeEntry(index)}>
+            <button
+              type="button"
+              data-testid="report-remove-outline"
+              aria-label={i18n.t('reportCancel')}
+              onclick={() => removeEntry(index)}
+            >
               <Icon name="close" size={16} />
             </button>
           </div>
         {/each}
-        <button type="button" class="setting-button" data-testid="report-add-outline" onclick={addEntry}>
+        <button
+          type="button"
+          class="setting-button"
+          data-testid="report-add-outline"
+          onclick={addEntry}
+        >
           {i18n.t('reportAddSection')}
         </button>
       </fieldset>
@@ -300,13 +320,26 @@
       {/if}
       <label>
         <span>{i18n.t('reportBudget')}</span>
-        <input data-testid="report-budget-input" type="number" min="1" bind:value={budget} aria-label={i18n.t('reportBudget')} />
+        <input
+          data-testid="report-budget-input"
+          type="number"
+          min="1"
+          bind:value={budget}
+          aria-label={i18n.t('reportBudget')}
+        />
       </label>
-      <button type="submit" class="primary" data-testid="report-create" disabled={creating || reportUnsupported}>
+      <button
+        type="submit"
+        class="primary"
+        data-testid="report-create"
+        disabled={creating || reportUnsupported}
+      >
         {i18n.t('reportCreate')}
       </button>
       {#if reportUnsupported}
-        <p class="hint" data-testid="report-acp-warning" role="status">{i18n.t('reportUnsupportedProvider')}</p>
+        <p class="hint" data-testid="report-acp-warning" role="status">
+          {i18n.t('reportUnsupportedProvider')}
+        </p>
       {/if}
     </form>
   {:else}
@@ -324,7 +357,9 @@
     </div>
 
     {#if budgetExhausted}
-      <p class="exhausted" data-testid="report-exhausted" role="status">{i18n.t('reportBudgetExhausted')}</p>
+      <p class="exhausted" data-testid="report-exhausted" role="status">
+        {i18n.t('reportBudgetExhausted')}
+      </p>
     {/if}
     {#if task.status === 'paused'}
       <div class="extend" data-testid="report-extend-row">
@@ -342,8 +377,10 @@
           type="button"
           data-testid="report-extend"
           disabled={!canMutate(phase)}
-          onclick={() => onExtendBudget({ taskId: task.id, additionalTokens: Number(extendTokens) || 0 })}
-        >{i18n.t('reportExtendBudget')}</button>
+          onclick={() =>
+            onExtendBudget({ taskId: task.id, additionalTokens: Number(extendTokens) || 0 })}
+          >{i18n.t('reportExtendBudget')}</button
+        >
       </div>
     {/if}
 
@@ -356,7 +393,12 @@
             {#if item.requirements}<small>{item.requirements}</small>{/if}
           </div>
         {/each}
-        <button class="primary" data-testid="report-approve" disabled={!canMutate(phase) || acting} onclick={onApprove}>
+        <button
+          class="primary"
+          data-testid="report-approve"
+          disabled={!canMutate(phase) || acting}
+          onclick={onApprove}
+        >
           {i18n.t('reportApprove')}
         </button>
       </div>
@@ -369,14 +411,17 @@
           <header>
             <span class="position">{section.position}</span>
             <strong>{section.title}</strong>
-            <span class="state" data-testid="report-section-state">{sectionLabel(section.state)}</span>
+            <span class="state" data-testid="report-section-state"
+              >{sectionLabel(section.state)}</span
+            >
           </header>
           {#if section.state === 'done' || section.state === 'approved'}
             <div class="section-content" data-testid="report-section-content">
               <Markdown text={section.content} />
             </div>
             <span class="version" data-testid="report-section-version">
-              {i18n.t('reportVersion')} {section.version}
+              {i18n.t('reportVersion')}
+              {section.version}
             </span>
             {#if !cancelled}
               <div class="section-edit" data-testid="report-section-edit">
@@ -384,12 +429,14 @@
                   data-testid="report-section-approve"
                   disabled={!canMutate(phase) || section.state === 'approved'}
                   onclick={() => onApproveSection(section.id)}
-                >{i18n.t('reportApproveSection')}</button>
+                  >{i18n.t('reportApproveSection')}</button
+                >
                 <button
                   data-testid="report-section-regenerate"
                   disabled={!canMutate(phase)}
                   onclick={() => onRegenerateSection(section.id)}
-                >{i18n.t('reportRegenerate')}</button>
+                  >{i18n.t('reportRegenerate')}</button
+                >
                 <label>
                   <span>{i18n.t('reportFindText')}</span>
                   <input
@@ -409,12 +456,13 @@
                 <button
                   data-testid="report-rewrite"
                   disabled={!canMutate(phase) || !rewriteOld[section.id]}
-                  onclick={() => onRewriteSelection({
-                    sectionId: section.id,
-                    old: rewriteOld[section.id] ?? '',
-                    next: rewriteNew[section.id] ?? '',
-                  })}
-                >{i18n.t('reportRewriteSelection')}</button>
+                  onclick={() =>
+                    onRewriteSelection({
+                      sectionId: section.id,
+                      old: rewriteOld[section.id] ?? '',
+                      next: rewriteNew[section.id] ?? '',
+                    })}>{i18n.t('reportRewriteSelection')}</button
+                >
                 <label>
                   <span>{i18n.t('reportContinueInstruction')}</span>
                   <input
@@ -426,11 +474,12 @@
                 <button
                   data-testid="report-continue"
                   disabled={!canMutate(phase)}
-                  onclick={() => onContinueSection({
-                    sectionId: section.id,
-                    instruction: continueNote[section.id] ?? '',
-                  })}
-                >{i18n.t('reportContinue')}</button>
+                  onclick={() =>
+                    onContinueSection({
+                      sectionId: section.id,
+                      instruction: continueNote[section.id] ?? '',
+                    })}>{i18n.t('reportContinue')}</button
+                >
               </div>
             {/if}
           {/if}
@@ -439,16 +488,33 @@
     </div>
 
     <div class="controls">
-      <button data-testid="report-pause" disabled={!canPause(task.status) || acting} onclick={onPause}>
+      <button
+        data-testid="report-pause"
+        disabled={!canPause(task.status) || acting}
+        onclick={onPause}
+      >
         {i18n.t('reportPause')}
       </button>
-      <button data-testid="report-resume" disabled={!canResume(task.status) || acting} onclick={onResume}>
+      <button
+        data-testid="report-resume"
+        disabled={!canResume(task.status) || acting}
+        onclick={onResume}
+      >
         {i18n.t('reportResume')}
       </button>
-      <button data-testid="report-cancel" disabled={!canCancel(task.status) || acting} onclick={onCancel}>
+      <button
+        data-testid="report-cancel"
+        disabled={!canCancel(task.status) || acting}
+        onclick={onCancel}
+      >
         {i18n.t('reportCancel')}
       </button>
-      <button class="primary" data-testid="report-export" disabled={!canMutate(phase) || !task.outlineApproved} onclick={onExport}>
+      <button
+        class="primary"
+        data-testid="report-export"
+        disabled={!canMutate(phase) || !task.outlineApproved}
+        onclick={onExport}
+      >
         {i18n.t('reportExport')}
       </button>
       {#if exportArtifactId}
@@ -463,72 +529,283 @@
     <p class="notice" data-testid="report-notice" role="status">{notice}</p>
   {/if}
   {#if error}
-    <p class="error" data-testid="report-error" role="alert">{i18n.t('reportError')}: {error}
+    <p class="error" data-testid="report-error" role="alert">
+      {i18n.t('reportError')}: {error}
       {#if onBugReport}
         <button
           type="button"
           class="link-button"
           data-testid="report-bug-from-report-error"
-          onclick={onBugReport}
-        >{i18n.t('reportBug')}</button>
+          onclick={onBugReport}>{i18n.t('reportBug')}</button
+        >
       {/if}
     </p>
   {/if}
 </section>
 
 <style>
-  .context { margin: -12px 0 20px; color: var(--mute); font-size: 13px; }
-  .history { display: flex; align-items: end; gap: 8px; margin-bottom: 20px; }
-  .history label { display: grid; gap: 6px; color: var(--mute); font-size: 13.5px; }
+  .context {
+    margin: -12px 0 20px;
+    color: var(--mute);
+    font-size: 13px;
+  }
+  .history {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  .history label {
+    display: grid;
+    gap: 6px;
+    color: var(--mute);
+    font-size: 13.5px;
+  }
   .history select {
-    height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-control);
-    background: var(--surface); color: var(--text); font: inherit;
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
   }
-  .history button { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--r-control); }
-  .report-form { display: grid; gap: 14px; max-width: 640px; }
-  .report-form h2 { margin: 0; font: 400 24px/1.2 var(--serif); }
-  .report-form label { display: grid; gap: 6px; color: var(--mute); font-size: 13.5px; }
-  .report-form input, .report-form textarea, .report-form select {
-    width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-control);
-    background: var(--surface); color: var(--text); font: inherit;
+  .history button {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
   }
-  .report-form .hint { font-size: 12.5px; color: var(--faint); }
-  fieldset { display: grid; gap: 8px; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card); }
-  legend { padding: 0 6px; color: var(--mute); font-size: 13px; }
-  .outline-entry { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
-  .outline-entry button { width: 32px; height: 32px; border-color: var(--line); border-radius: var(--r-control); }
-  .report-form > button { justify-self: start; }
+  .report-form {
+    display: grid;
+    gap: 14px;
+    max-width: 640px;
+  }
+  .report-form h2 {
+    margin: 0;
+    font: 400 24px/1.2 var(--serif);
+  }
+  .report-form label {
+    display: grid;
+    gap: 6px;
+    color: var(--mute);
+    font-size: 13.5px;
+  }
+  .report-form input,
+  .report-form textarea,
+  .report-form select {
+    width: 100%;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+  }
+  .report-form .hint {
+    font-size: 12.5px;
+    color: var(--faint);
+  }
+  fieldset {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+  }
+  legend {
+    padding: 0 6px;
+    color: var(--mute);
+    font-size: 13px;
+  }
+  .outline-entry {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 8px;
+    align-items: center;
+  }
+  .outline-entry button {
+    width: 32px;
+    height: 32px;
+    border-color: var(--line);
+    border-radius: var(--r-control);
+  }
+  .report-form > button {
+    justify-self: start;
+  }
 
-  .report-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
-  .report-head h2 { margin: 0 0 4px; font: 400 28px/1.15 var(--serif); }
-  .status { color: var(--mute); font: 12px var(--mono); }
-  .budget { display: flex; align-items: baseline; gap: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-card); color: var(--mute); font-size: 13px; }
-  .budget strong { color: var(--text); font-variant-numeric: tabular-nums; }
-  h3 { margin: 24px 0 10px; font-size: 15px; }
-  .outline, .sections { max-width: 760px; }
-  .outline-item { display: flex; justify-content: space-between; gap: 12px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
-  .outline-item small { color: var(--mute); }
-  .outline button { margin-top: 12px; }
-  .exhausted { margin: 0 0 12px; padding: 8px 12px; border-radius: var(--r-control); background: var(--gold-wash); color: var(--attn); font-size: 13.5px; }
-  .extend { display: flex; align-items: end; gap: 8px; margin-bottom: 16px; }
-  .extend label { display: grid; gap: 4px; color: var(--mute); font-size: 12.5px; }
-  .extend input { width: 160px; padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; }
-  .extend button { height: 32px; padding: 0 12px; border-color: var(--line-strong); border-radius: var(--r-control); }
-  .section { margin-bottom: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
-  .section header { display: flex; align-items: center; gap: 10px; }
-  .section .position { color: var(--faint); font: 12px var(--mono); }
-  .section .state { margin-left: auto; color: var(--mute); font-size: 12.5px; }
-  .section-content { margin-top: 10px; line-height: 1.65; }
-  .section[data-state='drafting'] { border-color: var(--violet); }
-  .version { display: inline-block; margin-top: 8px; color: var(--mute); font: 12px var(--mono); }
-  .section-edit { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-  .section-edit label { display: grid; gap: 4px; color: var(--mute); font-size: 12.5px; }
-  .section-edit input { min-width: 160px; padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--text); font: inherit; }
-  .section-edit button { height: 32px; padding: 0 12px; border-color: var(--line-strong); border-radius: var(--r-control); }
-  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
-  .controls button { height: 34px; padding: 0 14px; border-color: var(--line-strong); border-radius: var(--r-control); }
-  .notice { margin-top: 14px; color: var(--mute); font-size: 13px; }
-  .error { color: var(--danger); }
+  .report-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    margin-bottom: 24px;
+  }
+  .report-head h2 {
+    margin: 0 0 4px;
+    font: 400 28px/1.15 var(--serif);
+  }
+  .status {
+    color: var(--mute);
+    font: 12px var(--mono);
+  }
+  .budget {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    color: var(--mute);
+    font-size: 13px;
+  }
+  .budget strong {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  h3 {
+    margin: 24px 0 10px;
+    font-size: 15px;
+  }
+  .outline,
+  .sections {
+    max-width: 760px;
+  }
+  .outline-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .outline-item small {
+    color: var(--mute);
+  }
+  .outline button {
+    margin-top: 12px;
+  }
+  .exhausted {
+    margin: 0 0 12px;
+    padding: 8px 12px;
+    border-radius: var(--r-control);
+    background: var(--gold-wash);
+    color: var(--attn);
+    font-size: 13.5px;
+  }
+  .extend {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .extend label {
+    display: grid;
+    gap: 4px;
+    color: var(--mute);
+    font-size: 12.5px;
+  }
+  .extend input {
+    width: 160px;
+    padding: 6px 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+  }
+  .extend button {
+    height: 32px;
+    padding: 0 12px;
+    border-color: var(--line-strong);
+    border-radius: var(--r-control);
+  }
+  .section {
+    margin-bottom: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    background: var(--surface);
+  }
+  .section header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .section .position {
+    color: var(--faint);
+    font: 12px var(--mono);
+  }
+  .section .state {
+    margin-left: auto;
+    color: var(--mute);
+    font-size: 12.5px;
+  }
+  .section-content {
+    margin-top: 10px;
+    line-height: 1.65;
+  }
+  .section[data-state='drafting'] {
+    border-color: var(--violet);
+  }
+  .version {
+    display: inline-block;
+    margin-top: 8px;
+    color: var(--mute);
+    font: 12px var(--mono);
+  }
+  .section-edit {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+  .section-edit label {
+    display: grid;
+    gap: 4px;
+    color: var(--mute);
+    font-size: 12.5px;
+  }
+  .section-edit input {
+    min-width: 160px;
+    padding: 6px 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+  }
+  .section-edit button {
+    height: 32px;
+    padding: 0 12px;
+    border-color: var(--line-strong);
+    border-radius: var(--r-control);
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 20px;
+  }
+  .controls button {
+    height: 34px;
+    padding: 0 14px;
+    border-color: var(--line-strong);
+    border-radius: var(--r-control);
+  }
+  .notice {
+    margin-top: 14px;
+    color: var(--mute);
+    font-size: 13px;
+  }
+  .error {
+    color: var(--danger);
+  }
   .error .link-button {
     margin-left: 8px;
     padding: 0;
