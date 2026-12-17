@@ -8,6 +8,8 @@ import replay from '../fixtures/run-events.json';
 import toolReplay from '../fixtures/tool-events.json';
 import uiDataFixture from '../fixtures/ui-data.json';
 import uiFallbackReplay from '../fixtures/ui-fallback.json';
+import uiActionsReplay from '../fixtures/ui-actions.json';
+import readingConceptsReplay from '../fixtures/reading-concepts.json';
 import uiNarrativeReplay from '../fixtures/ui-narrative.json';
 import uiReplay from '../fixtures/ui-blocks.json';
 import visualFailReplay from '../fixtures/visual-fail.json';
@@ -2167,11 +2169,19 @@ export class FakeIPC implements IPC {
                             ? toolReplay
                             : params.get('ui') === 'fallback'
                               ? uiFallbackReplay
-                              : params.get('ui') === 'narrative'
-                                ? uiNarrativeReplay
-                                : params.get('ui') === '1'
-                                  ? uiReplay
-                                  : replay
+                              : params.get('ui') === 'actions'
+                                ? this.state.details[conversationId]?.messages.some(
+                                    (message) => message.role === 'assistant',
+                                  )
+                                  ? replay
+                                  : uiActionsReplay
+                                : params.get('ui') === 'concepts'
+                                  ? readingConceptsReplay
+                                  : params.get('ui') === 'narrative'
+                                    ? uiNarrativeReplay
+                                    : params.get('ui') === '1'
+                                      ? uiReplay
+                                      : replay
     ) as RunEvent[];
     return (async () => {
       for (const recorded of stream) {

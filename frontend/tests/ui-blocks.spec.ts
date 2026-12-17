@@ -437,3 +437,74 @@ test('UI block expands into right workbench, collapses sidebar to rail, and sync
     page.getByTestId('thread').getByTestId('ui-block').getByTestId('ui-local-note'),
   ).toHaveCount(0);
 });
+
+/** #247: follow_ups & guided_form trigger normal StartRun without double-submit and disable on older Turns across reload. */
+test('follow_ups and guided_form send a new Turn without duplicate runs and disable after Turn advances', async ({
+  page,
+}) => {
+  await page.goto('/?fake=1&ui=actions');
+  await page.getByTestId('composer-input').fill('Mulai audit Q4');
+  await page.getByTestId('send-button').click();
+
+  const firstBlock = page.getByTestId('thread').getByTestId('ui-block').first();
+  await expect(firstBlock.getByTestId('ui-follow-ups')).toBeVisible();
+  await expect(firstBlock.getByTestId('ui-guided-form')).toBeVisible();
+  const chips = firstBlock.getByTestId('ui-follow-up-chip');
+  await expect(chips).toHaveCount(3);
+  await expect(chips.nth(0)).toBeEnabled();
+
+  // Rapid double-click on a follow-up chip dispatches only one StartRun Turn.
+  await chips.nth(0).evaluate((btn: HTMLButtonElement) => {
+    btn.click();
+    btn.click();
+  });
+
+  await expect(page.getByTestId('user-message')).toHaveCount(2);
+  await expect(page.getByTestId('user-message').nth(1)).toContainText(
+    'Bandingkan subsidi ongkir Medan Q3 vs Q4',
+  );
+  // Wait for second Turn completion.
+  await expect(page.getByTestId('assistant-answer')).toHaveCount(2);
+
+  // Previous Turn's chips and form controls are now disabled, even after reload.
+  await expect(chips.nth(0)).toBeDisabled();
+  await expect(firstBlock.getByTestId('ui-guided-form-submit')).toBeDisabled();
+
+  await page.reload();
+  const reloadedFirst = page.getByTestId('thread').getByTestId('ui-block').first();
+  await expect(reloadedFirst.getByTestId('ui-follow-up-chip').nth(0)).toBeDisabled();
+  await expect(reloadedFirst.getByTestId('ui-guided-form-submit')).toBeDisabled();
+});
+
+test('guided_form submits structured parameter Turn and respects ID/EN, light theme, and send gate', async ({
+  page,
+}) => {
+  await page.goto('/?fake=1&ui=actions');
+  await page.getByTestId('composer-input').fill('Audit awal');
+  await page.getByTestId('send-button').click();
+
+  const block = page.getByTestId('thread').getByTestId('ui-block').first();
+  const form = block.getByTestId('ui-guided-form');
+  await expect(form).toBeVisible();
+
+  await form.getByTestId('ui-form-field-period').selectOption('Q3');
+  await form.getByTestId('ui-form-field-branch').fill('Medan');
+  await form.getByTestId('ui-form-field-cap').fill('20');
+  await form.getByTestId('ui-guided-form-submit').click();
+
+  await expect(page.getByTestId('user-message')).toHaveCount(2);
+  await expect(page.getByTestId('user-message').nth(1)).toContainText(
+    'Jalankan audit dengan filter:',
+  );
+  await expect(page.getByTestId('user-message').nth(1)).toContainText('Periode: Q3');
+  await expect(page.getByTestId('user-message').nth(1)).toContainText('Cabang: Medan');
+  await expect(page.getByTestId('user-message').nth(1)).toContainText('Batas selisih (%): 20');
+  await expect(page.getByTestId('assistant-answer')).toHaveCount(2);
+
+  // Dark/light and EN locale keep older disabled form readable cleanly.
+  await page.getByTestId('toggle-theme').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.getByTestId('toggle-language').click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(form).toBeVisible();
+});

@@ -2,23 +2,83 @@
   // Renders the token tree from markdown.ts. Every node becomes a text node or
   // a real element, so model output cannot inject HTML. Source chips stay
   // buttons when the run has a matching search source (ticket #136).
-  import { parseMarkdown, type Block, type Inline } from './markdown';
+  import type { Component } from 'svelte';
+  import { parseMarkdownWithConcepts, type Block, type Inline } from './markdown';
+  import type { ReadingConcept } from './concepts';
   import { i18n } from './i18n.svelte';
   import type { SearchSource } from './types';
+
+  type PopoverComponentType = Component<{
+    concept: ReadingConcept;
+    anchorEl: HTMLElement;
+    onClose: () => void;
+  }>;
 
   let {
     text,
     sources = [],
+    enableConcepts = false,
     onCite,
     onArtifact,
   }: {
     text: string;
     sources?: SearchSource[];
+    enableConcepts?: boolean;
     onCite?: (n: number) => void;
     onArtifact?: (id: string) => void;
   } = $props();
 
-  const doc = $derived(parseMarkdown(text));
+  const parsed = $derived(parseMarkdownWithConcepts(text));
+  const doc = $derived(parsed.blocks);
+  const conceptMap = $derived(parsed.concepts);
+
+  let PopoverComponent = $state<PopoverComponentType | null>(null);
+  let activeConceptId = $state<string | null>(null);
+  let activeTrigger = $state<HTMLButtonElement | null>(null);
+
+  const activeConcept = $derived(
+    enableConcepts && activeConceptId ? (conceptMap.get(activeConceptId) ?? null) : null,
+  );
+
+  $effect(() => {
+    if (!enableConcepts || (activeConceptId && !conceptMap.has(activeConceptId))) {
+      activeConceptId = null;
+      activeTrigger = null;
+    }
+  });
+
+  $effect(() => {
+    if (!enableConcepts || conceptMap.size === 0 || PopoverComponent) return;
+    let cancelled = false;
+    void import('./ReadingPopover.svelte').then((mod) => {
+      if (!cancelled) PopoverComponent = mod.default;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function openConcept(id: string, target: HTMLButtonElement): void {
+    if (!enableConcepts || !conceptMap.has(id)) return;
+    if (activeConceptId === id) {
+      closeConcept();
+      return;
+    }
+    if (!PopoverComponent) {
+      void import('./ReadingPopover.svelte').then((mod) => {
+        PopoverComponent = mod.default;
+      });
+    }
+    activeTrigger = target;
+    activeConceptId = id;
+  }
+
+  function closeConcept(): void {
+    const trigger = activeTrigger;
+    activeConceptId = null;
+    activeTrigger = null;
+    trigger?.focus();
+  }
 
   function hasSource(n: number): boolean {
     return sources.some((source) => source.n === n);
@@ -51,7 +111,17 @@
           data-testid={`artifact-chip-${node.id}`}
           onclick={() => onArtifact?.(node.id)}
           ><span class="chip-dot" aria-hidden="true"></span>{node.label}</button
-        >{/if}
+        >
+      {:else if node.type === 'concept' && enableConcepts && conceptMap.has(node.id)}
+        <button
+          type="button"
+          class="concept-term"
+          data-testid={`concept-term-${node.id}`}
+          aria-expanded={activeConceptId === node.id}
+          onclick={(event) => openConcept(node.id, event.currentTarget)}>{node.label}</button
+        >
+      {:else if node.type === 'concept'}
+        {node.label}{/if}
     {/each}
   {/snippet}
 
@@ -101,6 +171,10 @@
   {/snippet}
 
   {@render blocks(doc)}
+
+  {#if PopoverComponent && activeConcept && activeTrigger}
+    <PopoverComponent concept={activeConcept} anchorEl={activeTrigger} onClose={closeConcept} />
+  {/if}
 </div>
 
 <style>
@@ -172,6 +246,26 @@
     color: var(--accent);
     text-decoration: underline;
     text-underline-offset: 2px;
+  }
+  .concept-term {
+    display: inline;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-bottom: 1px dashed var(--accent);
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+    vertical-align: baseline;
+    text-align: inherit;
+    cursor: pointer;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .concept-term:hover {
+      color: var(--accent);
+    }
   }
   .table-wrap {
     margin: 0 0 1em;

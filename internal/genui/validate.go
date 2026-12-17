@@ -19,6 +19,7 @@ var approvedComponents = map[string]bool{
 	"chart": true, "table": true, "mermaid": true, "kpi": true, "math": true,
 	"slider": true, "tabs": true, "toggle": true,
 	"callout": true, "evidence_strip": true, "timeline": true,
+	"follow_ups": true, "guided_form": true,
 }
 
 var controlComponents = map[string]bool{
@@ -193,6 +194,94 @@ func validateNarrative(c *Component) string {
 			}
 			if step.Status != "" && step.Status != "done" && step.Status != "current" && step.Status != "pending" {
 				return "timeline step status must be done, current, or pending"
+			}
+		}
+	case "follow_ups":
+		if len(c.Values) < MinFollowUpActions || len(c.Values) > MaxFollowUpActions {
+			return fmt.Sprintf("follow_ups requires %d to %d actions", MinFollowUpActions, MaxFollowUpActions)
+		}
+		for _, raw := range c.Values {
+			var action struct {
+				Label  string `json:"label"`
+				Title  string `json:"title"`
+				Prompt string `json:"prompt"`
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(raw, &action); err != nil {
+				return "follow_ups items must be objects"
+			}
+			label := strings.TrimSpace(action.Label)
+			if label == "" {
+				label = strings.TrimSpace(action.Title)
+			}
+			if label == "" {
+				return "follow_ups action missing label"
+			}
+			if len(label) > MaxActionTextBytes || len(action.Prompt) > MaxActionTextBytes || len(action.Detail) > MaxActionTextBytes {
+				return fmt.Sprintf("follow_ups text exceeds %d bytes", MaxActionTextBytes)
+			}
+		}
+	case "guided_form":
+		if len(c.Source) > MaxActionTextBytes {
+			return fmt.Sprintf("guided_form prompt exceeds %d bytes", MaxActionTextBytes)
+		}
+		if len(c.Values) == 0 || len(c.Values) > MaxFormFields {
+			return fmt.Sprintf("guided_form requires 1 to %d fields", MaxFormFields)
+		}
+		seenFields := make(map[string]bool, len(c.Values))
+		for _, raw := range c.Values {
+			var field struct {
+				ID          string   `json:"id"`
+				Label       string   `json:"label"`
+				Kind        string   `json:"kind"`
+				Placeholder string   `json:"placeholder"`
+				Options     []string `json:"options"`
+				Min         *float64 `json:"min"`
+				Max         *float64 `json:"max"`
+				Step        *float64 `json:"step"`
+			}
+			if err := json.Unmarshal(raw, &field); err != nil {
+				return "guided_form fields must be objects"
+			}
+			if !idPattern.MatchString(field.ID) || seenFields[field.ID] {
+				if seenFields[field.ID] {
+					return fmt.Sprintf("duplicate guided_form field id %q", field.ID)
+				}
+				return fmt.Sprintf("invalid guided_form field id %q", field.ID)
+			}
+			seenFields[field.ID] = true
+			if strings.TrimSpace(field.Label) == "" {
+				return "guided_form field missing label"
+			}
+			if len(field.Label) > MaxActionTextBytes || len(field.Placeholder) > MaxActionTextBytes {
+				return fmt.Sprintf("guided_form field text exceeds %d bytes", MaxActionTextBytes)
+			}
+			switch field.Kind {
+			case "", "text":
+			case "toggle":
+			case "select":
+				if len(field.Options) < 2 || len(field.Options) > 12 {
+					return "guided_form select requires 2 to 12 options"
+				}
+				seenOpts := make(map[string]bool, len(field.Options))
+				for _, opt := range field.Options {
+					if strings.TrimSpace(opt) == "" {
+						return "guided_form select option cannot be empty"
+					}
+					if seenOpts[opt] {
+						return fmt.Sprintf("duplicate guided_form select option %q", opt)
+					}
+					seenOpts[opt] = true
+				}
+			case "number":
+				if field.Min != nil && field.Max != nil && *field.Min >= *field.Max {
+					return "guided_form number requires min < max"
+				}
+				if field.Step != nil && *field.Step <= 0 {
+					return "guided_form number requires a positive step"
+				}
+			default:
+				return fmt.Sprintf("unsupported guided_form field kind %q", field.Kind)
 			}
 		}
 	}

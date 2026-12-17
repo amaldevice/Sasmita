@@ -1,0 +1,33 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-11-26T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-11-26T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "model.text_delta",
+    "timestamp": "2026-11-26T10:00:00.200Z",
+    "payload": {
+      "version": 1,
+      "text": "Dalam penetapan harga regional, [elastisitas permintaan](concept://elasticitas) menentukan seberapa sensitif volume terhadap perubahan ongkir.\n\nParagraf lanjutan tetap stabil ketika kartu konsep dibuka maupun ditutup.\n\n```concepts\n[\n  {\n    \"id\": \"elasticitas\",\n    \"term\": \"Elastisitas permintaan\",\n    \"summary\": \"Mengukur persentase perubahan jumlah yang diminta akibat perubahan harga sebesar 1%.\",\n    \"question\": \"Jika kenaikan tarif 10% menurunkan volume 20%, permintaannya bersifat apa?\",\n    \"options\": [\"Elastis (|E| = 2)\", \"Inelastis (|E| = 0,5)\", \"Uniter (|E| = 1)\"],\n    \"answerIndex\": 0,\n    \"explanation\": \"|E| = 20% / 10% = 2 (> 1), sehingga tergolong elastis.\"\n  }\n]\n```"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "run.completed",
+    "timestamp": "2026-11-26T10:00:00.400Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

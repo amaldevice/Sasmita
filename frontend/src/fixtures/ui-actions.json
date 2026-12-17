@@ -1,0 +1,99 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-11-26T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-11-26T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "ui.block",
+    "timestamp": "2026-11-26T10:00:00.400Z",
+    "payload": {
+      "version": 1,
+      "schemaVersion": "sasmita.ui/v1",
+      "blockId": "uib_actions",
+      "spec": {
+        "schemaVersion": "sasmita.ui/v1",
+        "blockId": "uib_actions",
+        "kind": "interactive",
+        "title": "Tindak lanjut audit",
+        "summary": "Pilih parameter atau aksi lanjutan tanpa mengetik ulang.",
+        "components": [
+          {
+            "id": "preflight",
+            "type": "guided_form",
+            "label": "Filter audit",
+            "source": "Jalankan audit dengan filter:",
+            "values": [
+              {
+                "id": "period",
+                "label": "Periode",
+                "kind": "select",
+                "options": ["Q3", "Q4", "FY"],
+                "default": "Q4"
+              },
+              {
+                "id": "branch",
+                "label": "Cabang",
+                "kind": "text",
+                "placeholder": "Contoh: Medan"
+              },
+              {
+                "id": "cap",
+                "label": "Batas selisih (%)",
+                "kind": "number",
+                "min": 0,
+                "max": 100,
+                "step": 5,
+                "default": 15
+              },
+              {
+                "id": "strict",
+                "label": "Hanya anomali",
+                "kind": "toggle",
+                "default": true
+              }
+            ]
+          },
+          {
+            "id": "chips",
+            "type": "follow_ups",
+            "label": "Langkah berikutnya",
+            "values": [
+              {
+                "label": "Bandingkan ongkir Medan",
+                "prompt": "Bandingkan subsidi ongkir Medan Q3 vs Q4"
+              },
+              { "label": "Buat ringkasan direksi" },
+              { "label": "Cek stok Kalimantan" }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "model.text_delta",
+    "timestamp": "2026-11-26T10:00:00.700Z",
+    "payload": { "version": 1, "text": "Silakan pilih filter atau tindak lanjut di bawah." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "run.completed",
+    "timestamp": "2026-11-26T10:00:00.900Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]
