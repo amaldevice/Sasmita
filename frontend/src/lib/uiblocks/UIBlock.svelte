@@ -8,6 +8,8 @@
   import Callout from './Callout.svelte';
   import Chart from './Chart.svelte';
   import EvidenceStrip from './EvidenceStrip.svelte';
+  import FollowUps from './FollowUps.svelte';
+  import GuidedForm from './GuidedForm.svelte';
   import Kpi from './Kpi.svelte';
   import Math from './Math.svelte';
   import Mermaid from './Mermaid.svelte';
@@ -21,8 +23,11 @@
     onStateDraft?: (blockId: string, patch: Record<string, unknown>) => void;
     inWorkbench?: boolean;
     expanded?: boolean;
+    actionsDisabled?: boolean;
+    historicalTurn?: boolean;
     onExpand?: () => void;
     onOpenArtifact?: (artifactId: string) => void;
+    onContinueTurn?: (prompt: string) => Promise<void> | void;
   }
   let {
     block,
@@ -31,8 +36,11 @@
     onStateDraft,
     inWorkbench = false,
     expanded = false,
+    actionsDisabled = false,
+    historicalTurn = false,
     onExpand,
     onOpenArtifact,
+    onContinueTurn,
   }: Props = $props();
 
   // Named uiState: a variable called `state` would make `$state(...)` parse as
@@ -224,7 +232,7 @@
     </div>
 
     <div class="visuals">
-      {#each block.spec.components.filter((c) => !['tabs', 'slider', 'toggle'].includes(c.type)) as component (component.id)}
+      {#each block.spec.components.filter((c) => !['tabs', 'slider', 'toggle'].includes(c.type)) as component (`${block.blockId}:${component.id}`)}
         {#if component.type === 'chart'}
           <Chart
             label={`${component.label ?? ''}${resolution ? ` (${resolution})` : ''}`}
@@ -247,6 +255,24 @@
           <EvidenceStrip label={component.label} items={component.values ?? []} {onOpenArtifact} />
         {:else if component.type === 'timeline'}
           <Timeline label={component.label} steps={component.values ?? []} />
+        {:else if component.type === 'follow_ups'}
+          <FollowUps
+            label={component.label}
+            items={component.values ?? []}
+            disabled={actionsDisabled}
+            historical={historicalTurn}
+            onTrigger={onContinueTurn}
+          />
+        {:else if component.type === 'guided_form'}
+          <GuidedForm
+            blockId={block.blockId}
+            label={component.label}
+            source={component.source}
+            fields={component.values ?? []}
+            disabled={actionsDisabled}
+            historical={historicalTurn}
+            onTrigger={onContinueTurn}
+          />
         {/if}
       {/each}
     </div>

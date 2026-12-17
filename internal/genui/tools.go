@@ -38,7 +38,7 @@ const genericRenderSchema = `{
       "type": "object", "required": ["id", "type"],
       "properties": {
         "id": {"type": "string"},
-        "type": {"type": "string", "enum": ["chart", "table", "mermaid", "kpi", "math", "slider", "tabs", "toggle", "callout", "evidence_strip", "timeline"]},
+        "type": {"type": "string", "enum": ["chart", "table", "mermaid", "kpi", "math", "slider", "tabs", "toggle", "callout", "evidence_strip", "timeline", "follow_ups", "guided_form"]},
         "tone": {"type": "string", "enum": ["info", "warning", "critical"]},
         "label": {"type": "string"},
         "bind": {"type": "string", "description": "state.<key> for interactive controls."},
@@ -105,7 +105,7 @@ func (s *skillTool) Spec() tools.Spec {
 		Name:        "load_skill",
 		Description: "Load the compact authoring rules for one UI block component before calling render_ui.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["component"],` +
-			`"properties":{"component":{"type":"string","enum":["chart","table","mermaid","kpi","math","slider","tabs","toggle","callout","evidence_strip","timeline"]}}}`),
+			`"properties":{"component":{"type":"string","enum":["chart","table","mermaid","kpi","math","slider","tabs","toggle","callout","evidence_strip","timeline","follow_ups","guided_form"]}}}`),
 		Risk: tools.RiskReadOnly,
 	}
 }

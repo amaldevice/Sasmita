@@ -136,7 +136,7 @@ func TestLoadSkillReturnsPerComponentDocs(t *testing.T) {
 	if tool.Spec().Name != "load_skill" {
 		t.Fatalf("spec = %+v", tool.Spec())
 	}
-	for _, component := range []string{"chart", "table", "mermaid", "kpi", "math", "slider", "tabs", "toggle", "callout", "evidence_strip", "timeline"} {
+	for _, component := range []string{"chart", "table", "mermaid", "kpi", "math", "slider", "tabs", "toggle", "callout", "evidence_strip", "timeline", "follow_ups", "guided_form"} {
 		args, _ := json.Marshal(map[string]string{"component": component})
 		doc, err := tool.Execute(context.Background(), args)
 		if err != nil || strings.HasPrefix(doc, "unknown") || !strings.Contains(doc, component) || len(doc) < 80 {
@@ -144,7 +144,7 @@ func TestLoadSkillReturnsPerComponentDocs(t *testing.T) {
 		}
 	}
 	skillSchema := string(tool.Spec().InputSchema)
-	for _, component := range []string{"callout", "evidence_strip", "timeline"} {
+	for _, component := range []string{"callout", "evidence_strip", "timeline", "follow_ups", "guided_form"} {
 		if !strings.Contains(skillSchema, component) {
 			t.Fatalf("load_skill schema missing %q: %s", component, skillSchema)
 		}

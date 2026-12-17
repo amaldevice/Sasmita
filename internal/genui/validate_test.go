@@ -304,3 +304,118 @@ func quotaNarrative(kind string, count int) string {
 	}
 	return `{"schemaVersion":"sasmita.ui/v1","blockId":"uib_nq","summary":"Quota.","components":[{"id":"n1","type":"` + kind + `","values":[` + strings.Join(items, ",") + `]}]}`
 }
+
+func TestValidateAcceptsFollowUpsAndGuidedForm(t *testing.T) {
+	raw := json.RawMessage(`{
+		"schemaVersion":"sasmita.ui/v1",
+		"blockId":"uib_actions",
+		"kind":"interactive",
+		"summary":"Preflight parameters and three follow-up actions.",
+		"components":[
+			{
+				"id":"preflight",
+				"type":"guided_form",
+				"label":"Parameter analisis",
+				"source":"Jalankan audit margin dengan parameter berikut:",
+				"values":[
+					{"id":"period","label":"Periode","kind":"select","options":["Q3","Q4","FY"],"default":"Q4"},
+					{"id":"branch","label":"Cabang","kind":"text","placeholder":"Medan"},
+					{"id":"cap","label":"Batas deviasi (%)","kind":"number","min":0,"max":100,"step":5,"default":15},
+					{"id":"includeDraft","label":"Sertakan draft","kind":"toggle","default":true}
+				]
+			},
+			{
+				"id":"next-actions",
+				"type":"follow_ups",
+				"label":"Tindak lanjut",
+				"values":[
+					{"label":"Bandingkan ongkir Medan","prompt":"Bandingkan subsidi ongkir Medan Q3 vs Q4"},
+					{"label":"Ringkas untuk direksi"},
+					{"label":"Cek anomali Kalimantan","detail":"Periksa stok gudang"}
+				]
+			}
+		]
+	}`)
+	res := Validate(raw)
+	if !res.OK {
+		t.Fatalf("valid action UI block rejected: %s", res.Reason)
+	}
+}
+
+func TestValidateActionComponentsFailClosed(t *testing.T) {
+	cases := []struct {
+		name    string
+		spec    string
+		wantKey string
+	}{
+		{
+			"follow_ups too few",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_f1","summary":"Act.","components":[{"id":"f","type":"follow_ups","values":[{"label":"Only one"}]}]}`,
+			"follow_ups",
+		},
+		{
+			"follow_ups too many",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_f2","summary":"Act.","components":[{"id":"f","type":"follow_ups","values":[{"label":"A"},{"label":"B"},{"label":"C"},{"label":"D"},{"label":"E"}]}]}`,
+			"follow_ups",
+		},
+		{
+			"follow_ups missing label",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_f3","summary":"Act.","components":[{"id":"f","type":"follow_ups","values":[{"label":"A"},{"prompt":"B"}]}]}`,
+			"label",
+		},
+		{
+			"follow_ups oversized text",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_f4","summary":"Act.","components":[{"id":"f","type":"follow_ups","values":[{"label":"A"},{"label":"B","prompt":"` + strings.Repeat("x", 501) + `"}]}]}`,
+			"exceed",
+		},
+		{
+			"follow_ups oversized detail",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_f5","summary":"Act.","components":[{"id":"f","type":"follow_ups","values":[{"label":"A"},{"label":"B","detail":"` + strings.Repeat("d", 501) + `"}]}]}`,
+			"exceed",
+		},
+		{
+			"guided_form duplicate select options",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_g0","summary":"Form.","components":[{"id":"g","type":"guided_form","values":[{"id":"a","label":"One","kind":"select","options":["Q4","Q4"]}]}]}`,
+			"duplicate",
+		},
+		{
+			"guided_form empty values",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_g1","summary":"Form.","components":[{"id":"g","type":"guided_form","values":[]}]}`,
+			"guided_form",
+		},
+		{
+			"guided_form duplicate field id",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_g2","summary":"Form.","components":[{"id":"g","type":"guided_form","values":[{"id":"a","label":"One"},{"id":"a","label":"Two"}]}]}`,
+			"duplicate",
+		},
+		{
+			"guided_form unknown field kind",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_g3","summary":"Form.","components":[{"id":"g","type":"guided_form","values":[{"id":"a","label":"One","kind":"script"}]}]}`,
+			"kind",
+		},
+		{
+			"guided_form select too few options",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_g4","summary":"Form.","components":[{"id":"g","type":"guided_form","values":[{"id":"a","label":"One","kind":"select","options":["only"]}]}]}`,
+			"options",
+		},
+		{
+			"guided_form number invalid range",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_g5","summary":"Form.","components":[{"id":"g","type":"guided_form","values":[{"id":"a","label":"One","kind":"number","min":10,"max":5}]}]}`,
+			"min < max",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := Validate(json.RawMessage(tc.spec))
+			if res.OK {
+				t.Fatal("invalid action spec was accepted")
+			}
+			if res.Reason == "" || len(res.Reason) > 120 {
+				t.Fatalf("unexpected reason: %q", res.Reason)
+			}
+			if !strings.Contains(strings.ToLower(res.Reason), tc.wantKey) {
+				t.Fatalf("reason %q does not mention %q", res.Reason, tc.wantKey)
+			}
+		})
+	}
+}

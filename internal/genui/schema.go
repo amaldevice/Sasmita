@@ -20,6 +20,10 @@ const (
 	MaxCalloutBytes         = 2000
 	MaxEvidenceItems        = 24
 	MaxTimelineItems        = 24
+	MinFollowUpActions      = 2
+	MaxFollowUpActions      = 4
+	MaxFormFields           = 8
+	MaxActionTextBytes      = 500
 	MaxPatchBytes           = 32 << 10
 )
 

@@ -46,4 +46,10 @@ var skillDocs = map[string]string{
 	"timeline": `timeline: ordered horizontal or vertical sequence of steps. ` +
 		`Requires "values" array (1-24 items) of {label, detail?, status?, meta?} objects where ` +
 		`"status" is "done", "current", or "pending". Keep labels short and sequential.`,
+	"follow_ups": `follow_ups: 2 to 4 single-click next-turn action chips rendered after the answer. ` +
+		`Requires "values" array of {label, prompt?, detail?} objects (max 500 bytes per text). ` +
+		`Clicking a chip sends "prompt" (or "label") as the next user Turn through the normal send gate.`,
+	"guided_form": `guided_form: compact inline preflight form before starting the next Turn. ` +
+		`Requires "values" array (1-8 fields) of {id, label, kind?, options?, min?, max?, step?, placeholder?, default?} ` +
+		`where "kind" is "select" (2-12 options), "text", "number", or "toggle". Optional "source" sets prompt prefix.`,
 }

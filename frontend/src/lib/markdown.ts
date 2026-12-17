@@ -5,6 +5,8 @@
 // The inline `[n]` citation markers are tokens of their own, so the Source chip
 // button survives Markdown parsing (ticket #136).
 
+import { parseConceptFence, type ReadingConcept } from './concepts';
+
 export type Inline =
   | { type: 'text'; value: string }
   | { type: 'strong'; children: Inline[] }
@@ -12,7 +14,8 @@ export type Inline =
   | { type: 'code'; value: string }
   | { type: 'link'; href: string; children: Inline[] }
   | { type: 'cite'; n: number }
-  | { type: 'artifact'; id: string; ref: string; label: string };
+  | { type: 'artifact'; id: string; ref: string; label: string }
+  | { type: 'concept'; id: string; label: string };
 
 export type Block =
   | { type: 'heading'; level: number; inline: Inline[] }
@@ -76,6 +79,12 @@ export function parseInline(src: string): Inline[] {
         const art = /^artifact:\/\/([A-Za-z0-9_-]{1,128})(?:[?#\/].*)?$/i.exec(link[2].trim());
         if (art) {
           out.push({ type: 'artifact', id: art[1], ref: `artifact://${art[1]}`, label: link[1] });
+          i += link[0].length;
+          continue;
+        }
+        const concept = /^concept:\/\/([A-Za-z0-9_-]{1,64})$/i.exec(link[2].trim());
+        if (concept) {
+          out.push({ type: 'concept', id: concept[1], label: link[1] });
           i += link[0].length;
           continue;
         }
@@ -252,4 +261,24 @@ export function parseMarkdown(src: string): Block[] {
   }
 
   return blocks;
+}
+
+/** Parse markdown while extracting optional fenced `concepts` definitions without flashing raw JSON. */
+export function parseMarkdownWithConcepts(src: string): {
+  blocks: Block[];
+  concepts: Map<string, ReadingConcept>;
+} {
+  const rawBlocks = parseMarkdown(src);
+  const concepts = new Map<string, ReadingConcept>();
+  const blocks: Block[] = [];
+  for (const block of rawBlocks) {
+    if (block.type === 'code' && (block.lang === 'concepts' || block.lang === 'concept')) {
+      for (const item of parseConceptFence(block.code)) {
+        concepts.set(item.id, item);
+      }
+      continue;
+    }
+    blocks.push(block);
+  }
+  return { blocks, concepts };
 }

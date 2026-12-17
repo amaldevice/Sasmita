@@ -1676,6 +1676,13 @@
     return run.runId || runs.find((record) => record.conversationId === selectedId)?.runId;
   }
 
+  function isHistoricalBlock(blockId: string): boolean {
+    const index = threadMessages.findIndex((item) =>
+      item.blocks?.some((b) => b.blockId === blockId),
+    );
+    return index >= 0 && index < threadMessages.length - 1;
+  }
+
   function saveUIState(blockId: string, patch: Record<string, unknown>) {
     applyUIStatePatch(blockId, patch);
     if (!ipc) return;
@@ -2360,10 +2367,13 @@
                         block={resolvedUIBlock(block)}
                         {getUIData}
                         expanded={panelUIBlock?.blockId === block.blockId}
+                        actionsDisabled={run.streaming || isSendBusy(lifecycle)}
+                        historicalTurn={isHistoricalBlock(block.blockId)}
                         onStateDraft={applyUIStatePatch}
                         onStateCommit={saveUIState}
                         onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
                         onOpenArtifact={(id) => void openArtifactById(id)}
+                        onContinueTurn={(prompt) => send(prompt)}
                       />
                     {/each}
                   </div>
@@ -2399,6 +2409,7 @@
                   <AnswerText
                     text={message.text}
                     sources={sourcesByRun[message.runId ?? ''] ?? []}
+                    enableConcepts={readingView === 'baca'}
                     onCite={(n) => citeSource(message.id, n)}
                     onArtifact={(id) => void openArtifactById(id)}
                   />
@@ -2524,10 +2535,12 @@
                       block={resolvedUIBlock(block)}
                       {getUIData}
                       expanded={panelUIBlock?.blockId === block.blockId}
+                      actionsDisabled={run.streaming || isSendBusy(lifecycle)}
                       onStateDraft={applyUIStatePatch}
                       onStateCommit={saveUIState}
                       onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
                       onOpenArtifact={(id) => void openArtifactById(id)}
+                      onContinueTurn={(prompt) => send(prompt)}
                     />
                   {/each}
                 </div>
@@ -2542,6 +2555,7 @@
                     <AnswerText
                       text={run.answer}
                       sources={run.sources}
+                      enableConcepts={readingView === 'baca'}
                       onCite={(n) => citeSource(livePanelKey, n)}
                       onArtifact={(id) => void openArtifactById(id)}
                     />
@@ -3310,14 +3324,19 @@
         {#if panelArtifact}
           <ArtifactFrame artifact={panelArtifact} onRecover={(id) => void recoverArtifact(id)} />
         {:else if panelUIBlock}
-          <UIBlock
-            block={panelUIBlock}
-            inWorkbench={true}
-            {getUIData}
-            onStateDraft={applyUIStatePatch}
-            onStateCommit={saveUIState}
-            onOpenArtifact={(id) => void openArtifactById(id)}
-          />
+          {#key panelUIBlock.blockId}
+            <UIBlock
+              block={panelUIBlock}
+              inWorkbench={true}
+              {getUIData}
+              actionsDisabled={run.streaming || isSendBusy(lifecycle)}
+              historicalTurn={isHistoricalBlock(panelUIBlock.blockId)}
+              onStateDraft={applyUIStatePatch}
+              onStateCommit={saveUIState}
+              onOpenArtifact={(id) => void openArtifactById(id)}
+              onContinueTurn={(prompt) => send(prompt)}
+            />
+          {/key}
         {/if}
       </div>
     </aside>

@@ -124,7 +124,9 @@ export interface UIComponent {
     | 'toggle'
     | 'callout'
     | 'evidence_strip'
-    | 'timeline';
+    | 'timeline'
+    | 'follow_ups'
+    | 'guided_form';
   tone?: 'info' | 'warning' | 'critical' | string;
   label?: string;
   bind?: string;
