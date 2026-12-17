@@ -113,7 +113,19 @@ export interface Conversation {
 /** Tier 1 UI block (GLOSSARY): declarative spec rendered by Sasmita components. */
 export interface UIComponent {
   id: string;
-  type: 'chart' | 'table' | 'mermaid' | 'kpi' | 'math' | 'slider' | 'tabs' | 'toggle';
+  type:
+    | 'chart'
+    | 'table'
+    | 'mermaid'
+    | 'kpi'
+    | 'math'
+    | 'slider'
+    | 'tabs'
+    | 'toggle'
+    | 'callout'
+    | 'evidence_strip'
+    | 'timeline';
+  tone?: 'info' | 'warning' | 'critical' | string;
   label?: string;
   bind?: string;
   dataRef?: string;

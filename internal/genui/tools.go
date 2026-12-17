@@ -38,13 +38,14 @@ const genericRenderSchema = `{
       "type": "object", "required": ["id", "type"],
       "properties": {
         "id": {"type": "string"},
-        "type": {"type": "string", "enum": ["chart", "table", "mermaid", "kpi", "math", "slider", "tabs", "toggle"]},
+        "type": {"type": "string", "enum": ["chart", "table", "mermaid", "kpi", "math", "slider", "tabs", "toggle", "callout", "evidence_strip", "timeline"]},
+        "tone": {"type": "string", "enum": ["info", "warning", "critical"]},
         "label": {"type": "string"},
         "bind": {"type": "string", "description": "state.<key> for interactive controls."},
         "dataRef": {"type": "string", "description": "data.<key> for host-resolved data."},
         "options": {"type": "array", "items": {"type": "string"}},
         "min": {"type": "number"}, "max": {"type": "number"}, "step": {"type": "number"},
-        "source": {"type": "string", "description": "Inline diagram or formula text."},
+        "source": {"type": "string", "description": "Inline diagram, formula, or callout text."},
         "values": {"type": "array", "items": {"type": "object"}},
         "series": {"type": "integer"}, "rows": {"type": "integer"}, "columns": {"type": "integer"}
       }
@@ -104,7 +105,7 @@ func (s *skillTool) Spec() tools.Spec {
 		Name:        "load_skill",
 		Description: "Load the compact authoring rules for one UI block component before calling render_ui.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["component"],` +
-			`"properties":{"component":{"type":"string","enum":["chart","table","mermaid","kpi","math","slider","tabs","toggle"]}}}`),
+			`"properties":{"component":{"type":"string","enum":["chart","table","mermaid","kpi","math","slider","tabs","toggle","callout","evidence_strip","timeline"]}}}`),
 		Risk: tools.RiskReadOnly,
 	}
 }

@@ -77,8 +77,8 @@ func TestValidateFailsClosedWithShortReason(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			res := Validate(json.RawMessage(tc.mutate(string(validSpec()))))
 			if res.OK {
-			t.Fatal("invalid UI block was accepted")
-		}
+				t.Fatal("invalid UI block was accepted")
+			}
 			if res.Reason == "" {
 				t.Fatal("fail-closed result has no reason")
 			}
@@ -96,9 +96,9 @@ func TestValidateEnforcesTADQuotas(t *testing.T) {
 	// The quota checks are driven by independent literal specs, not by a
 	// reimplementation of the validator's counting logic.
 	cases := []struct {
-		name   string
-		spec   string
-		want   string
+		name string
+		spec string
+		want string
 	}{
 		{"component nodes", quotaSpec(101, 0, 0, 0, 0), "components"},
 		{"interactive controls", quotaSpec(0, 21, 0, 0, 0), "controls"},
@@ -189,4 +189,118 @@ func TestFallbackTextPreservesSummaryAndReason(t *testing.T) {
 	if !strings.Contains(text, "Rounding explorer") || !strings.Contains(text, "unknown component: iframe") {
 		t.Fatalf("fallback = %q", text)
 	}
+}
+
+func TestValidateAcceptsNarrativeComponents(t *testing.T) {
+	raw := json.RawMessage(`{
+		"schemaVersion":"sasmita.ui/v1",
+		"blockId":"uib_narrative",
+		"kind":"static",
+		"title":"Margin findings",
+		"summary":"Gap warning, two source citations, and three follow-up steps.",
+		"components":[
+			{"id":"gap","type":"callout","tone":"warning","label":"Celah data","source":"Sheet Q4 omits Medan shipping subsidies."},
+			{"id":"refs","type":"evidence_strip","label":"Sumber","values":[
+				{"source":"penjualan_nusantara.xlsx","location":"Sheet Q4","excerpt":"Sumatera Q4 Rp 1,16 M"},
+				{"source":"Laporan_Margin_2026.pdf","location":"Hal. 13","excerpt":"Tarif angkutan laut naik 24%"}
+			]},
+			{"id":"next","type":"timeline","label":"Langkah lanjut","values":[
+				{"label":"Bandingkan ongkir Medan","status":"done","detail":"Q3 vs Q4"},
+				{"label":"Siapkan ringkasan eksekutif","status":"current","detail":"1 halaman"},
+				{"label":"Cek anomali stok","status":"pending","detail":"Kalimantan"}
+			]}
+		]
+	}`)
+	res := Validate(raw)
+	if !res.OK {
+		t.Fatalf("valid narrative UI block rejected: %s", res.Reason)
+	}
+	if len(res.Spec.Components) != 3 {
+		t.Fatalf("components = %d, want 3", len(res.Spec.Components))
+	}
+}
+
+func TestValidateNarrativeComponentsFailClosed(t *testing.T) {
+	cases := []struct {
+		name    string
+		spec    string
+		wantKey string
+	}{
+		{
+			"callout empty source",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_c1","summary":"Gap.","components":[{"id":"c1","type":"callout","tone":"warning","source":"   "}]}`,
+			"requires source",
+		},
+		{
+			"callout invalid tone",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_c2","summary":"Gap.","components":[{"id":"c1","type":"callout","tone":"loud","source":"Missing data"}]}`,
+			"tone",
+		},
+		{
+			"callout oversized source",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_c3","summary":"Gap.","components":[{"id":"c1","type":"callout","source":"` + strings.Repeat("a", 2001) + `"}]}`,
+			"exceeds",
+		},
+		{
+			"evidence_strip empty values",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_e1","summary":"Evidence.","components":[{"id":"e1","type":"evidence_strip","values":[]}]}`,
+			"at least one source",
+		},
+		{
+			"evidence_strip missing source",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_e2","summary":"Evidence.","components":[{"id":"e1","type":"evidence_strip","values":[{"location":"Hal. 1"}]}]}`,
+			"source",
+		},
+		{
+			"evidence_strip exceeds quota",
+			quotaNarrative("evidence_strip", 25),
+			"exceed",
+		},
+		{
+			"timeline empty values",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_t1","summary":"Steps.","components":[{"id":"t1","type":"timeline","values":[]}]}`,
+			"at least one step",
+		},
+		{
+			"timeline missing label",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_t2","summary":"Steps.","components":[{"id":"t1","type":"timeline","values":[{"detail":"No title"}]}]}`,
+			"label",
+		},
+		{
+			"timeline invalid status",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_t3","summary":"Steps.","components":[{"id":"t1","type":"timeline","values":[{"label":"Step 1","status":"bogus"}]}]}`,
+			"status",
+		},
+		{
+			"timeline exceeds quota",
+			quotaNarrative("timeline", 25),
+			"exceed",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := Validate(json.RawMessage(tc.spec))
+			if res.OK {
+				t.Fatal("invalid narrative spec was accepted")
+			}
+			if res.Reason == "" || len(res.Reason) > 120 {
+				t.Fatalf("unexpected fail reason: %q", res.Reason)
+			}
+			if !strings.Contains(strings.ToLower(res.Reason), tc.wantKey) {
+				t.Fatalf("reason %q does not mention %q", res.Reason, tc.wantKey)
+			}
+		})
+	}
+}
+
+func quotaNarrative(kind string, count int) string {
+	items := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		if kind == "evidence_strip" {
+			items = append(items, `{"source":"doc`+itoa(i)+`.pdf"}`)
+		} else {
+			items = append(items, `{"label":"Step `+itoa(i)+`"}`)
+		}
+	}
+	return `{"schemaVersion":"sasmita.ui/v1","blockId":"uib_nq","summary":"Quota.","components":[{"id":"n1","type":"` + kind + `","values":[` + strings.Join(items, ",") + `]}]}`
 }

@@ -37,4 +37,13 @@ var skillDocs = map[string]string{
 	"toggle": `toggle: requires "bind" to a declared boolean state key. ` +
 		`It flips a view-local flag with no model call; persist the committed value debounced. ` +
 		`Do not silently turn a toggle into a tool action.`,
+	"callout": `callout: highlights a data gap, conflict, or assumption inline. ` +
+		`Requires non-empty "source" body text (max 2000 bytes), optional "label" heading, and ` +
+		`optional "tone" ("info", "warning", "critical"). Never invent missing numbers; keep prose concise.`,
+	"evidence_strip": `evidence_strip: compact clickable citation cards linking claims to sources. ` +
+		`Requires "values" array (1-24 items) of {source, location?, excerpt?, artifactId?} objects. ` +
+		`State file/report name in "source" and page or sheet in "location".`,
+	"timeline": `timeline: ordered horizontal or vertical sequence of steps. ` +
+		`Requires "values" array (1-24 items) of {label, detail?, status?, meta?} objects where ` +
+		`"status" is "done", "current", or "pending". Keep labels short and sequential.`,
 }

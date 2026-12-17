@@ -274,3 +274,166 @@ test('invalid spec falls back to text while preserving the answer', async ({ pag
   await expect(page.getByTestId('ui-block')).toHaveCount(0);
   await expect(page.getByTestId('assistant-answer')).toContainText('jawaban ini tetap tersimpan');
 });
+
+/** #246: Tier 1 narrative components render with 1px borders, citations, timeline, and reload. */
+test('renders callout, evidence_strip and timeline inline and survives reload', async ({
+  page,
+}) => {
+  await page.goto('/?fake=1&ui=narrative');
+  await page.getByTestId('composer-input').fill('Analisis celah margin Q4');
+  await page.getByTestId('send-button').click();
+
+  const block = page.getByTestId('ui-block');
+  await expect(block).toBeVisible();
+
+  const callout = block.getByTestId('ui-callout');
+  await expect(callout).toBeVisible();
+  await expect(callout).toHaveAttribute('data-tone', 'warning');
+  await expect(callout).toContainText('Celah data');
+  await expect(callout).toContainText('Sheet Q4 tidak mencantumkan kolom subsidi ongkir');
+
+  // DESIGN.md: callout uses a 1px perimeter border, never a thick >1px left/right accent bar.
+  const borders = await callout.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth];
+  });
+  expect(borders).toEqual(['1px', '1px', '1px', '1px']);
+
+  const strip = block.getByTestId('ui-evidence-strip');
+  await expect(strip).toBeVisible();
+  const evidenceItems = strip.getByTestId('ui-evidence-item');
+  await expect(evidenceItems).toHaveCount(2);
+  await expect(evidenceItems.nth(0)).toContainText('penjualan_nusantara.xlsx');
+  await expect(evidenceItems.nth(0)).toContainText('Sheet Q4');
+  await expect(evidenceItems.nth(1)).toContainText('Hal. 13');
+
+  // Clicking a citation selects/highlights it cleanly (keyboard + pointer accessible).
+  await evidenceItems.nth(1).click();
+  await expect(evidenceItems.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(evidenceItems.nth(0)).toHaveAttribute('aria-pressed', 'false');
+
+  const timeline = block.getByTestId('ui-timeline');
+  await expect(timeline).toBeVisible();
+  const steps = timeline.getByTestId('ui-timeline-step');
+  await expect(steps).toHaveCount(3);
+  await expect(steps.nth(0)).toHaveAttribute('data-status', 'done');
+  await expect(steps.nth(1)).toHaveAttribute('data-status', 'current');
+  await expect(steps.nth(2)).toHaveAttribute('data-status', 'pending');
+
+  // Reload from Canonical history re-renders all three components identically.
+  await page.reload();
+  const reloaded = page.getByTestId('ui-block');
+  await expect(reloaded.getByTestId('ui-callout')).toBeVisible();
+  await expect(reloaded.getByTestId('ui-evidence-item')).toHaveCount(2);
+  await expect(reloaded.getByTestId('ui-timeline-step')).toHaveCount(3);
+
+  // Dark/Light and ID/EN toggles keep narrative components rendered cleanly.
+  await page.getByTestId('toggle-theme').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.getByTestId('toggle-language').click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(reloaded.getByTestId('ui-callout')).toBeVisible();
+  await expect(reloaded.getByTestId('ui-evidence-item')).toHaveCount(2);
+  await expect(reloaded.getByTestId('ui-timeline-step')).toHaveCount(3);
+
+  // #246 narrative blocks can also expand into the workbench and close back inline.
+  await reloaded.getByTestId('ui-block-expand').click();
+  const panel = page.getByTestId('artifact-panel');
+  await expect(panel.getByTestId('ui-callout')).toBeVisible();
+  await expect(panel.getByTestId('ui-evidence-item')).toHaveCount(2);
+  await expect(panel.getByTestId('ui-timeline-step')).toHaveCount(3);
+  await panel.getByTestId('artifact-close').click();
+  await expect(panel).toHaveCount(0);
+});
+
+/** #245: Expanding a Tier 1 UI block opens the right workbench, collapses sidebar to rail, and syncs edits across inline, workbench, and reload. */
+test('UI block expands into right workbench, collapses sidebar to rail, and syncs state across reload', async ({
+  page,
+}) => {
+  await page.goto('/?fake=1&ui=1');
+  await page.getByTestId('composer-input').fill('Analisis rounding explorer');
+  await page.getByTestId('send-button').click();
+
+  await expect(page.getByTestId('assistant-answer')).toContainText('Lihat visual berikut.');
+  const sidebar = page.getByTestId('sidebar');
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+
+  const inlineBlock = page.getByTestId('thread').getByTestId('ui-block');
+  const expandBtn = inlineBlock.getByTestId('ui-block-expand');
+  await expect(expandBtn).toBeVisible();
+  await expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+  await expandBtn.click();
+
+  // Workbench panel opens on the right and sidebar collapses to the 64px rail.
+  const panel = page.getByTestId('artifact-panel');
+  await expect(panel).toBeVisible();
+  await expect(expandBtn).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel).toHaveAttribute('data-kind', 'ui-block');
+  await expect(sidebar).toHaveAttribute('data-state', 'rail');
+  await expect(async () => {
+    const sidebarBox = await sidebar.boundingBox();
+    expect(sidebarBox?.width).toBeCloseTo(64, 0);
+  }).toPass();
+
+  const workbenchBlock = panel.getByTestId('ui-block');
+  await expect(workbenchBlock).toBeVisible();
+  await expect(workbenchBlock.getByTestId('ui-chart-point')).toHaveCount(3);
+
+  // Edit view-local controls inside the workbench: slider, tab, and toggle sync inline immediately.
+  // Let each debounced UI state commit flush (`data-commit-state="saved"`) so Canonical history keeps all three.
+  await workbenchBlock.getByTestId('ui-slider').evaluate((el: HTMLInputElement) => {
+    el.value = '3';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(workbenchBlock.getByTestId('ui-chart-point')).toHaveCount(1);
+  await expect(inlineBlock.getByTestId('ui-chart-point')).toHaveCount(1);
+  await expect(workbenchBlock).toHaveAttribute('data-commit-state', 'saved');
+
+  await workbenchBlock.getByTestId('ui-tab-sample').click();
+  await expect(inlineBlock.getByTestId('ui-chart')).toContainText('(sample)');
+  await expect(workbenchBlock).toHaveAttribute('data-commit-state', 'saved');
+
+  await workbenchBlock.getByTestId('ui-toggle').check();
+  await expect(inlineBlock.getByTestId('ui-local-note')).toBeVisible();
+  await expect(workbenchBlock).toHaveAttribute('data-commit-state', 'saved');
+
+  // Reload from Canonical history preserves every persisted control edit.
+  await page.reload();
+  const reloadedInline = page.getByTestId('thread').getByTestId('ui-block');
+  await expect(reloadedInline.getByTestId('ui-chart-point')).toHaveCount(1);
+  await expect(reloadedInline.getByTestId('ui-chart')).toContainText('(sample)');
+  await expect(reloadedInline.getByTestId('ui-local-note')).toBeVisible();
+
+  // Re-open workbench with keyboard and test Escape (DISMISS_TOP) fullscreen -> side -> closed.
+  const reloadedExpand = reloadedInline.getByTestId('ui-block-expand');
+  await reloadedExpand.focus();
+  await page.keyboard.press('Enter');
+  await expect(panel).toBeVisible();
+  await expect(sidebar).toHaveAttribute('data-state', 'rail');
+  await expect(panel.getByTestId('ui-block').getByTestId('ui-chart-point')).toHaveCount(1);
+
+  await panel.getByTestId('artifact-fullscreen').click();
+  await expect(panel).toHaveAttribute('data-state', 'fullscreen');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveAttribute('data-state', 'side');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+
+  // Close button and reduced-motion also expand and return inline cleanly.
+  // Closing immediately after an edit (before 300ms debounce) still flushes to Canonical history.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await reloadedExpand.click();
+  await expect(panel).toBeVisible();
+  await expect(sidebar).toHaveAttribute('data-state', 'rail');
+  await panel.getByTestId('ui-block').getByTestId('ui-toggle').uncheck();
+  await panel.getByTestId('artifact-close').click();
+  await expect(panel).toHaveCount(0);
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded');
+  await expect(reloadedInline.getByTestId('ui-local-note')).toHaveCount(0);
+
+  await page.reload();
+  await expect(
+    page.getByTestId('thread').getByTestId('ui-block').getByTestId('ui-local-note'),
+  ).toHaveCount(0);
+});

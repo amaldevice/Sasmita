@@ -8,6 +8,7 @@ import replay from '../fixtures/run-events.json';
 import toolReplay from '../fixtures/tool-events.json';
 import uiDataFixture from '../fixtures/ui-data.json';
 import uiFallbackReplay from '../fixtures/ui-fallback.json';
+import uiNarrativeReplay from '../fixtures/ui-narrative.json';
 import uiReplay from '../fixtures/ui-blocks.json';
 import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
@@ -1433,6 +1434,16 @@ export class FakeIPC implements IPC {
       timestamp: new Date().toISOString(),
       payload: { version: 1, schemaVersion: 'sasmita.ui/v1', blockId, patch },
     });
+    for (const detail of Object.values(this.state.details)) {
+      for (const message of detail.messages) {
+        if (message.runId !== runId) continue;
+        for (const block of message.blocks ?? []) {
+          if (block.blockId === blockId && block.spec) {
+            block.spec.state = { ...(block.spec.state ?? {}), ...patch };
+          }
+        }
+      }
+    }
     this.save();
   }
 
@@ -2156,9 +2167,11 @@ export class FakeIPC implements IPC {
                             ? toolReplay
                             : params.get('ui') === 'fallback'
                               ? uiFallbackReplay
-                              : params.get('ui') === '1'
-                                ? uiReplay
-                                : replay
+                              : params.get('ui') === 'narrative'
+                                ? uiNarrativeReplay
+                                : params.get('ui') === '1'
+                                  ? uiReplay
+                                  : replay
     ) as RunEvent[];
     return (async () => {
       for (const recorded of stream) {

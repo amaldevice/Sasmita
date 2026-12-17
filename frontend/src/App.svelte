@@ -309,6 +309,7 @@
   let format = $derived(shell.format);
   let collapsed = $derived(shell.sidebar.collapsed);
   let panelArtifact = $derived(shell.panel.artifact);
+  let panelUIBlock = $derived(findUIBlock(shell.panel.uiBlockId));
   let panelState = $derived(shell.panel.status === 'fullscreen' ? 'fullscreen' : 'side');
   let menuOpen = $derived(shell.menu === 'conversation');
   let lightbox = $derived(shell.lightbox);
@@ -415,6 +416,8 @@
   let artifactsByRun = $state<Record<string, string[]>>({});
   let activatedArtifactId = $state('');
   let inlineLiveIds = $state<Record<string, boolean>>({});
+  let uiStateByBlock = $state<Record<string, Record<string, unknown>>>({});
+  let uiHydratedByRun = $state<Record<string, boolean>>({});
   const artifactIPC = createArtifactIPC();
   let modeId = $state('chat');
   let modelId = $state('');
@@ -1178,6 +1181,8 @@
     if (id !== selectedId) return;
     detail = loaded;
     stickToBottom = true;
+    uiStateByBlock = {};
+    uiHydratedByRun = {};
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
     // A conversation keeps its own lifecycle and run UI, so switching only
     // projects what that chat already has; it never resets or hydrates over it.
@@ -1228,16 +1233,36 @@
     }
     if (event.type === 'tool.artifact' || event.type === 'artifact.rejected') {
       recordArtifactOutput(event.runId, event.payload);
+      return;
+    }
+    if (event.type === 'ui.state') {
+      const payload = (event.payload ?? {}) as { blockId?: unknown; patch?: unknown };
+      if (
+        typeof payload.blockId === 'string' &&
+        payload.patch &&
+        typeof payload.patch === 'object'
+      ) {
+        applyUIStatePatch(payload.blockId, payload.patch as Record<string, unknown>);
+      }
     }
   }
 
   async function hydrateSources(conversationId = selectedId): Promise<void> {
     if (!ipc || !detail || detail.conversation.id !== conversationId) return;
     for (const message of detail.messages) {
+      if (selectedId !== conversationId) return;
       if (message.role !== 'assistant' || !message.runId) continue;
-      if (sourcesByRun[message.runId] && artifactsByRun[message.runId]) continue;
+      if (
+        sourcesByRun[message.runId] &&
+        artifactsByRun[message.runId] &&
+        uiHydratedByRun[message.runId]
+      ) {
+        continue;
+      }
       const snapshot = await ipc.getRunSnapshot(message.runId);
+      if (selectedId !== conversationId) return;
       for (const event of snapshot.events) recordSnapshotEvent(event);
+      uiHydratedByRun = { ...uiHydratedByRun, [message.runId]: true };
     }
   }
 
@@ -1326,6 +1351,8 @@
     selectedId = loaded.conversation.id;
     detail = loaded;
     stickToBottom = true;
+    uiStateByBlock = {};
+    uiHydratedByRun = {};
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
     // A brand-new chat owns no run history, so no interrupted banner or report
     // card from the previous chat may linger.
@@ -1610,9 +1637,49 @@
 
   // A committed view-local change is persisted as a small event, never sent to
   // the model. The debounce lives in UIBlock; this is only the typed IPC call.
+  function applyUIStatePatch(blockId: string, patch: Record<string, unknown>): void {
+    uiStateByBlock = {
+      ...uiStateByBlock,
+      [blockId]: { ...(uiStateByBlock[blockId] ?? {}), ...patch },
+    };
+  }
+
+  function resolvedUIBlock(block: import('./lib/types').UIBlock): import('./lib/types').UIBlock {
+    if (!block.spec) return block;
+    const overrides = uiStateByBlock[block.blockId];
+    if (!overrides) return block;
+    return {
+      ...block,
+      spec: { ...block.spec, state: { ...(block.spec.state ?? {}), ...overrides } },
+    };
+  }
+
+  function findUIBlock(blockId: string | null): import('./lib/types').UIBlock | null {
+    if (!blockId) return null;
+    const live = run.blocks.find((item) => item.blockId === blockId);
+    if (live) return resolvedUIBlock(live);
+    for (const message of detail?.messages ?? []) {
+      const saved = message.blocks?.find((item) => item.blockId === blockId);
+      if (saved) return resolvedUIBlock(saved);
+    }
+    return null;
+  }
+
+  function owningRunId(blockId: string): string | undefined {
+    if (run.runId && run.blocks.some((item) => item.blockId === blockId)) {
+      return run.runId;
+    }
+    const owner = detail?.messages.find(
+      (message) => message.runId && message.blocks?.some((item) => item.blockId === blockId),
+    );
+    if (owner?.runId) return owner.runId;
+    return run.runId || runs.find((record) => record.conversationId === selectedId)?.runId;
+  }
+
   function saveUIState(blockId: string, patch: Record<string, unknown>) {
+    applyUIStatePatch(blockId, patch);
     if (!ipc) return;
-    const runId = run.runId || runs.find((record) => record.conversationId === selectedId)?.runId;
+    const runId = owningRunId(blockId);
     if (!runId) return;
     void ipc.saveUIState(runId, blockId, patch).catch(() => {});
   }
@@ -2289,7 +2356,15 @@
                 {#if message.blocks && message.blocks.length > 0}
                   <div class="visual-grid" data-testid="visual-grid" data-format={format}>
                     {#each message.blocks as block (block.blockId)}
-                      <UIBlock {block} {getUIData} onStateCommit={saveUIState} />
+                      <UIBlock
+                        block={resolvedUIBlock(block)}
+                        {getUIData}
+                        expanded={panelUIBlock?.blockId === block.blockId}
+                        onStateDraft={applyUIStatePatch}
+                        onStateCommit={saveUIState}
+                        onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
+                        onOpenArtifact={(id) => void openArtifactById(id)}
+                      />
                     {/each}
                   </div>
                 {/if}
@@ -2445,7 +2520,15 @@
               {#if run.blocks.length > 0}
                 <div class="visual-grid" data-testid="visual-grid" data-format={format}>
                   {#each run.blocks as block (block.blockId)}
-                    <UIBlock {block} {getUIData} onStateCommit={saveUIState} />
+                    <UIBlock
+                      block={resolvedUIBlock(block)}
+                      {getUIData}
+                      expanded={panelUIBlock?.blockId === block.blockId}
+                      onStateDraft={applyUIStatePatch}
+                      onStateCommit={saveUIState}
+                      onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
+                      onOpenArtifact={(id) => void openArtifactById(id)}
+                    />
                   {/each}
                 </div>
               {/if}
@@ -3184,18 +3267,26 @@
     </div>
   {/if}
 
-  {#if panelArtifact}
+  {#if panelArtifact || panelUIBlock}
     <aside
       class="artifact-panel"
       data-testid="artifact-panel"
       data-state={panelState}
-      aria-label={panelArtifact.title}
+      data-kind={panelArtifact ? 'artifact' : 'ui-block'}
+      aria-label={panelArtifact
+        ? panelArtifact.title
+        : panelUIBlock?.spec?.title || panelUIBlock?.spec?.summary || i18n.t('openInWorkbench')}
     >
       <div class="panel-bar">
-        <span class="panel-icon"><Icon name="grid" size={16} /></span>
-        <span class="panel-title">{panelArtifact.title}</span>
+        <span class="panel-icon"><Icon name={panelArtifact ? 'grid' : 'canvas'} size={16} /></span>
+        <span class="panel-title">
+          {panelArtifact
+            ? panelArtifact.title
+            : panelUIBlock?.spec?.title || panelUIBlock?.spec?.summary || ''}
+        </span>
         <span class="grow"></span>
         <button
+          type="button"
           class="icon-button"
           data-testid="artifact-fullscreen"
           aria-pressed={panelState === 'fullscreen'}
@@ -3207,15 +3298,27 @@
           ><Icon name={panelState === 'fullscreen' ? 'shrink' : 'expand'} size={16} /></button
         >
         <button
+          type="button"
           class="icon-button"
           data-testid="artifact-close"
-          aria-label={i18n.t('close')}
-          title={i18n.t('close')}
+          aria-label={panelUIBlock ? i18n.t('closeWorkbench') : i18n.t('close')}
+          title={`${panelUIBlock ? i18n.t('closeWorkbench') : i18n.t('close')} (Esc)`}
           onclick={closePanel}><Icon name="close" size={17} /></button
         >
       </div>
       <div class="panel-body">
-        <ArtifactFrame artifact={panelArtifact} onRecover={(id) => void recoverArtifact(id)} />
+        {#if panelArtifact}
+          <ArtifactFrame artifact={panelArtifact} onRecover={(id) => void recoverArtifact(id)} />
+        {:else if panelUIBlock}
+          <UIBlock
+            block={panelUIBlock}
+            inWorkbench={true}
+            {getUIData}
+            onStateDraft={applyUIStatePatch}
+            onStateCommit={saveUIState}
+            onOpenArtifact={(id) => void openArtifactById(id)}
+          />
+        {/if}
       </div>
     </aside>
   {/if}

@@ -17,6 +17,9 @@ const (
 	MaxTableRows            = 200
 	MaxChartPointsPerSeries = 5000
 	MaxGridCells            = 4096
+	MaxCalloutBytes         = 2000
+	MaxEvidenceItems        = 24
+	MaxTimelineItems        = 24
 	MaxPatchBytes           = 32 << 10
 )
 
@@ -60,6 +63,7 @@ type DataRef struct {
 type Component struct {
 	ID      string            `json:"id"`
 	Type    string            `json:"type"`
+	Tone    string            `json:"tone,omitempty"`
 	Label   string            `json:"label,omitempty"`
 	Bind    string            `json:"bind,omitempty"`
 	DataRef string            `json:"dataRef,omitempty"`

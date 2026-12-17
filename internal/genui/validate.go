@@ -8,16 +8,17 @@ import (
 )
 
 var (
-	idPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	bindPattern  = regexp.MustCompile(`^state\.[A-Za-z0-9_-]{1,64}$`)
-	dataPattern  = regexp.MustCompile(`^data\.[A-Za-z0-9_-]{1,64}$`)
-	artifactURI  = regexp.MustCompile(`^artifact://[A-Za-z0-9_-]{1,128}$`)
+	idPattern   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	bindPattern = regexp.MustCompile(`^state\.[A-Za-z0-9_-]{1,64}$`)
+	dataPattern = regexp.MustCompile(`^data\.[A-Za-z0-9_-]{1,64}$`)
+	artifactURI = regexp.MustCompile(`^artifact://[A-Za-z0-9_-]{1,128}$`)
 )
 
 // approvedComponents is the entire Tier 1 catalog. Anything else fails closed.
 var approvedComponents = map[string]bool{
 	"chart": true, "table": true, "mermaid": true, "kpi": true, "math": true,
 	"slider": true, "tabs": true, "toggle": true,
+	"callout": true, "evidence_strip": true, "timeline": true,
 }
 
 var controlComponents = map[string]bool{
@@ -126,6 +127,9 @@ func Validate(raw json.RawMessage) Result {
 			}
 		}
 
+		if narrativeReason := validateNarrative(c); narrativeReason != "" {
+			return fail(narrativeReason)
+		}
 		if quotaReason := checkQuotas(c); quotaReason != "" {
 			return fail(quotaReason)
 		}
@@ -134,6 +138,65 @@ func Validate(raw json.RawMessage) Result {
 		return fail(fmt.Sprintf("too many interactive controls (max %d)", MaxControls))
 	}
 	return Result{OK: true, Spec: spec}
+}
+
+func validateNarrative(c *Component) string {
+	switch c.Type {
+	case "callout":
+		if strings.TrimSpace(c.Source) == "" {
+			return "callout requires source text"
+		}
+		if len(c.Source) > MaxCalloutBytes {
+			return fmt.Sprintf("callout source exceeds %d bytes", MaxCalloutBytes)
+		}
+		if c.Tone != "" && c.Tone != "info" && c.Tone != "warning" && c.Tone != "critical" {
+			return "callout tone must be info, warning, or critical"
+		}
+	case "evidence_strip":
+		if len(c.Values) == 0 {
+			return "evidence_strip requires at least one source item"
+		}
+		if len(c.Values) > MaxEvidenceItems {
+			return fmt.Sprintf("evidence_strip items exceed %d", MaxEvidenceItems)
+		}
+		for _, raw := range c.Values {
+			var item struct {
+				Source string `json:"source"`
+				Title  string `json:"title"`
+				Label  string `json:"label"`
+			}
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return "evidence_strip items must be objects"
+			}
+			if strings.TrimSpace(item.Source) == "" && strings.TrimSpace(item.Title) == "" && strings.TrimSpace(item.Label) == "" {
+				return "evidence_strip item missing source"
+			}
+		}
+	case "timeline":
+		if len(c.Values) == 0 {
+			return "timeline requires at least one step"
+		}
+		if len(c.Values) > MaxTimelineItems {
+			return fmt.Sprintf("timeline items exceed %d", MaxTimelineItems)
+		}
+		for _, raw := range c.Values {
+			var step struct {
+				Label  string `json:"label"`
+				Title  string `json:"title"`
+				Status string `json:"status"`
+			}
+			if err := json.Unmarshal(raw, &step); err != nil {
+				return "timeline steps must be objects"
+			}
+			if strings.TrimSpace(step.Label) == "" && strings.TrimSpace(step.Title) == "" {
+				return "timeline step missing label"
+			}
+			if step.Status != "" && step.Status != "done" && step.Status != "current" && step.Status != "pending" {
+				return "timeline step status must be done, current, or pending"
+			}
+		}
+	}
+	return ""
 }
 
 func checkQuotas(c *Component) string {
