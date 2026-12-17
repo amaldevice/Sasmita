@@ -90,6 +90,45 @@ test('panel status and artifact never contradict, and close is idempotent', () =
   expect(again.panel.artifact).toBeNull();
 });
 
+test('UI block workbench panel collapses sidebar to rail, restores memory, and stays exclusive with artifacts', () => {
+  let s = reduceShell(initialShellState(), { type: 'OPEN_UI_PANEL', blockId: 'uib_demo' });
+  expect(s.panel).toMatchObject({
+    status: 'side',
+    artifact: null,
+    uiBlockId: 'uib_demo',
+    collapsedBeforePanel: false,
+  });
+  expect(s.sidebar.collapsed).toBe(true);
+
+  // Fullscreen toggle and two-step Escape follow the same lifecycle.
+  s = reduceShell(s, { type: 'TOGGLE_FULLSCREEN' });
+  expect(s.panel.status).toBe('fullscreen');
+  s = reduceShell(s, { type: 'DISMISS_TOP' });
+  expect(s.panel.status).toBe('side');
+
+  // Switching from a UI block directly to an artifact preserves the initial pre-panel sidebar memory.
+  s = reduceShell(s, { type: 'OPEN_PANEL', artifact });
+  expect(s.panel).toMatchObject({
+    status: 'side',
+    artifact,
+    uiBlockId: null,
+    collapsedBeforePanel: false,
+  });
+
+  // Closing restores the expanded sidebar.
+  s = reduceShell(s, { type: 'DISMISS_TOP' });
+  expect(s.panel).toMatchObject({ status: 'closed', artifact: null, uiBlockId: null });
+  expect(s.sidebar.collapsed).toBe(false);
+
+  // Opening from an already-collapsed rail keeps it collapsed after close.
+  s = reduceShell(s, { type: 'TOGGLE_SIDEBAR' });
+  s = reduceShell(s, { type: 'OPEN_UI_PANEL', blockId: 'uib_narrative' });
+  expect(s.sidebar.collapsed).toBe(true);
+  s = reduceShell(s, { type: 'CLOSE_PANEL' });
+  expect(s.sidebar.collapsed).toBe(true);
+  expect(s.panel.uiBlockId).toBeNull();
+});
+
 test('navigating closes the panel and restores the sidebar memory exactly once', () => {
   let s = reduceShell(initialShellState(), { type: 'TOGGLE_SIDEBAR' });
   expect(s.sidebar.collapsed).toBe(true);

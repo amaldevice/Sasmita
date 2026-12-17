@@ -80,16 +80,73 @@ func TestRenderUIInvalidSpecReturnsFailClosedReason(t *testing.T) {
 	}
 }
 
+func TestRenderUINarrativeValidAndInvalid(t *testing.T) {
+	store := NewStore()
+	tool := NewRenderTool(store)
+
+	valid := json.RawMessage(`{
+		"schemaVersion":"sasmita.ui/v1",
+		"blockId":"uib_nar_exec",
+		"summary":"Gap warning and two steps.",
+		"components":[
+			{"id":"c1","type":"callout","tone":"critical","source":"Conflicting margin totals."},
+			{"id":"t1","type":"timeline","values":[{"title":"Reconcile rows","status":"current"}]}
+		]
+	}`)
+	out, err := tool.Execute(context.Background(), valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var okEnv struct {
+		Kind    string `json:"kind"`
+		BlockID string `json:"blockId"`
+	}
+	if err := json.Unmarshal([]byte(out), &okEnv); err != nil {
+		t.Fatal(err)
+	}
+	if okEnv.Kind != "ui_block" || okEnv.BlockID != "uib_nar_exec" {
+		t.Fatalf("valid narrative env = %+v", okEnv)
+	}
+
+	invalid := json.RawMessage(`{
+		"schemaVersion":"sasmita.ui/v1",
+		"blockId":"uib_nar_bad",
+		"summary":"Malformed item.",
+		"components":[{"id":"e1","type":"evidence_strip","values":["not-an-object"]}]
+	}`)
+	out, err = tool.Execute(context.Background(), invalid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var badEnv struct {
+		Kind    string `json:"kind"`
+		Reason  string `json:"reason"`
+		BlockID string `json:"blockId"`
+	}
+	if err := json.Unmarshal([]byte(out), &badEnv); err != nil {
+		t.Fatal(err)
+	}
+	if badEnv.Kind != "ui_fallback" || badEnv.BlockID != "" || !strings.Contains(badEnv.Reason, "objects") {
+		t.Fatalf("invalid narrative env = %+v", badEnv)
+	}
+}
+
 func TestLoadSkillReturnsPerComponentDocs(t *testing.T) {
 	tool := NewSkillTool()
 	if tool.Spec().Name != "load_skill" {
 		t.Fatalf("spec = %+v", tool.Spec())
 	}
-	for _, component := range []string{"chart", "table", "mermaid", "kpi", "math", "slider", "tabs", "toggle"} {
+	for _, component := range []string{"chart", "table", "mermaid", "kpi", "math", "slider", "tabs", "toggle", "callout", "evidence_strip", "timeline"} {
 		args, _ := json.Marshal(map[string]string{"component": component})
 		doc, err := tool.Execute(context.Background(), args)
-		if err != nil || !strings.Contains(doc, component) || len(doc) < 80 {
+		if err != nil || strings.HasPrefix(doc, "unknown") || !strings.Contains(doc, component) || len(doc) < 80 {
 			t.Fatalf("skill %q = %q (err %v)", component, doc, err)
+		}
+	}
+	skillSchema := string(tool.Spec().InputSchema)
+	for _, component := range []string{"callout", "evidence_strip", "timeline"} {
+		if !strings.Contains(skillSchema, component) {
+			t.Fatalf("load_skill schema missing %q: %s", component, skillSchema)
 		}
 	}
 	args, _ := json.Marshal(map[string]string{"component": "iframe"})

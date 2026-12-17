@@ -17,6 +17,7 @@ export type ConversationEditKind = 'none' | 'renaming' | 'moving' | 'deleting';
 export interface ShellPanel {
   status: PanelStatus;
   artifact: ArtifactRecord | null;
+  uiBlockId: string | null;
   collapsedBeforePanel: boolean;
 }
 
@@ -54,6 +55,7 @@ export type ShellAction =
   | { type: 'TOGGLE_MENU' }
   | { type: 'CLOSE_MENU' }
   | { type: 'OPEN_PANEL'; artifact: ArtifactRecord }
+  | { type: 'OPEN_UI_PANEL'; blockId: string }
   | { type: 'CLOSE_PANEL' }
   | { type: 'TOGGLE_FULLSCREEN' }
   | { type: 'TOGGLE_SETTINGS'; panel: SettingsPanel }
@@ -78,7 +80,26 @@ export type ShellAction =
   | { type: 'RESET_FOR_CONVERSATION' };
 
 function blankPanel(): ShellPanel {
-  return { status: 'closed', artifact: null, collapsedBeforePanel: false };
+  return { status: 'closed', artifact: null, uiBlockId: null, collapsedBeforePanel: false };
+}
+
+function openSidePanel(
+  state: ShellState,
+  content: { artifact: ArtifactRecord | null; uiBlockId: string | null },
+): ShellState {
+  return {
+    ...state,
+    panel: {
+      status: 'side',
+      artifact: content.artifact,
+      uiBlockId: content.uiBlockId,
+      collapsedBeforePanel:
+        state.panel.status === 'closed'
+          ? state.sidebar.collapsed
+          : state.panel.collapsedBeforePanel,
+    },
+    sidebar: { collapsed: true },
+  };
 }
 
 function blankOverlay(): ShellOverlay {
@@ -148,18 +169,9 @@ export function reduceShell(state: ShellState, action: ShellAction): ShellState 
     case 'CLOSE_MENU':
       return state.menu === 'none' ? state : { ...state, menu: 'none' };
     case 'OPEN_PANEL':
-      return {
-        ...state,
-        panel: {
-          status: 'side',
-          artifact: action.artifact,
-          collapsedBeforePanel:
-            state.panel.status === 'closed'
-              ? state.sidebar.collapsed
-              : state.panel.collapsedBeforePanel,
-        },
-        sidebar: { collapsed: true },
-      };
+      return openSidePanel(state, { artifact: action.artifact, uiBlockId: null });
+    case 'OPEN_UI_PANEL':
+      return openSidePanel(state, { artifact: null, uiBlockId: action.blockId });
     case 'CLOSE_PANEL': {
       const sidebar = closePanel(state.panel, state.sidebar);
       return { ...state, panel: blankPanel(), sidebar };
@@ -250,6 +262,14 @@ export function reduceShell(state: ShellState, action: ShellAction): ShellState 
     case 'CLEAR_NOTICE':
       return { ...state, notice: '', refusal: null };
     case 'RESET_FOR_CONVERSATION':
-      return { ...state, conversationEdit: blankEdit(), menu: 'none', notice: '', refusal: null };
+      return {
+        ...state,
+        panel: state.panel.uiBlockId ? blankPanel() : state.panel,
+        sidebar: state.panel.uiBlockId ? closePanel(state.panel, state.sidebar) : state.sidebar,
+        conversationEdit: blankEdit(),
+        menu: 'none',
+        notice: '',
+        refusal: null,
+      };
   }
 }

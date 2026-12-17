@@ -1,0 +1,89 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-11-26T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-11-26T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "ui.block",
+    "timestamp": "2026-11-26T10:00:00.400Z",
+    "payload": {
+      "version": 1,
+      "schemaVersion": "sasmita.ui/v1",
+      "blockId": "uib_narrative",
+      "spec": {
+        "schemaVersion": "sasmita.ui/v1",
+        "blockId": "uib_narrative",
+        "kind": "static",
+        "title": "Evaluasi margin Q4",
+        "summary": "Celah data ongkir, dua sitasi sumber, dan tiga langkah tindak lanjut.",
+        "components": [
+          {
+            "id": "gap",
+            "type": "callout",
+            "tone": "warning",
+            "label": "Celah data",
+            "source": "Sheet Q4 tidak mencantumkan kolom subsidi ongkir Desember untuk cabang Medan."
+          },
+          {
+            "id": "sources",
+            "type": "evidence_strip",
+            "label": "Bukti sumber",
+            "values": [
+              {
+                "source": "penjualan_nusantara.xlsx",
+                "location": "Sheet Q4",
+                "excerpt": "Sumatera Q4 Rp 1,16 M · Margin bersih 14,8%"
+              },
+              {
+                "source": "Laporan_Margin_2026.pdf",
+                "location": "Hal. 13",
+                "excerpt": "Tarif angkutan laut Desember naik 24% di rute barat."
+              }
+            ]
+          },
+          {
+            "id": "steps",
+            "type": "timeline",
+            "label": "Langkah lanjutan",
+            "values": [
+              { "label": "Bandingkan ongkir Medan Q3 vs Q4", "status": "done", "meta": "Tahap 1" },
+              {
+                "label": "Siapkan ringkasan eksekutif 1 halaman",
+                "status": "current",
+                "detail": "Fokus deviasi margin Sumatera",
+                "meta": "Tahap 2"
+              },
+              { "label": "Cek anomali stok Kalimantan", "status": "pending", "meta": "Tahap 3" }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "model.text_delta",
+    "timestamp": "2026-11-26T10:00:00.700Z",
+    "payload": { "version": 1, "text": "Ringkasan naratif Q4 siap ditinjau." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "run.completed",
+    "timestamp": "2026-11-26T10:00:00.900Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]
