@@ -1,0 +1,33 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-12-18T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-12-18T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-18T10:00:00.080Z",
+    "payload": {
+      "version": 1,
+      "text": "Ringkasan teks tetap terbaca:\n\n```openui-lang\nroot = UnknownWidget(\"Rusak\", [bad_ref])\n```\nCatatan penutup tetap tampil."
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "run.completed",
+    "timestamp": "2026-12-18T10:00:00.200Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

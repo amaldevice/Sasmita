@@ -126,16 +126,37 @@ func limitedSupportDefinitions(defs []model.ToolDefinition) []model.ToolDefiniti
 	return out
 }
 
+func isACPRequest(req Request, fallback model.ModelProvider) bool {
+	if req.ProviderKind == model.ProviderACP {
+		return true
+	}
+	provider := req.Provider
+	if provider == nil {
+		provider = fallback
+	}
+	if aware, ok := provider.(model.ProviderKindAware); ok {
+		return aware.ProviderKind() == model.ProviderACP
+	}
+	return false
+}
+
 func (e *engine) Run(ctx context.Context, req Request, emit func(domain.AgentSignal)) (Result, error) {
 	definitions := e.builder.Tools
 	systemPrompt := ""
 	if req.LimitedSupport {
-		// S3 fallback: no meta-tools and no visual-first instruction. Other
-		// built-ins stay available; only the gated features are removed.
+		// S3 fallback: no meta-tools, no visual-first instruction, and no
+		// OpenUI Lang instructions (#253).
 		definitions = limitedSupportDefinitions(definitions)
 		systemPrompt = ctxlayout.BasicSystemPrompt
-	} else if e.cfg.Discovery != nil {
-		definitions = e.cfg.Discovery.Definitions(req.ConversationID)
+	} else {
+		if e.cfg.Discovery != nil {
+			definitions = e.cfg.Discovery.Definitions(req.ConversationID)
+		}
+		if isACPRequest(req, e.cfg.Provider) {
+			if prompt := genui.OpenUIInlinePrompt(); prompt != "" {
+				systemPrompt = ctxlayout.BasicSystemPrompt + "\n\n" + prompt
+			}
+		}
 	}
 	loop := &loopAgent{
 		engine: e, req: req, emit: emit,
