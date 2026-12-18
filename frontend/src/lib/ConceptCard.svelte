@@ -102,6 +102,8 @@
   }
   .term {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--text);
     font-size: 14px;
     font-weight: 600;
@@ -127,6 +129,7 @@
   }
   .summary {
     margin: 0;
+    overflow-wrap: anywhere;
     color: var(--mute);
     font-size: 13px;
     line-height: 1.5;
@@ -145,6 +148,7 @@
   }
   .question {
     margin: 0;
+    overflow-wrap: anywhere;
     color: var(--text);
     font-size: 13px;
     line-height: 1.45;
@@ -162,6 +166,7 @@
     color: var(--text);
     font-size: 12.5px;
     text-align: left;
+    overflow-wrap: anywhere;
     transition:
       border-color 140ms var(--ease-out),
       background-color 140ms var(--ease-out);
@@ -182,6 +187,7 @@
   }
   .feedback {
     margin: 0;
+    overflow-wrap: anywhere;
     font-size: 12px;
     line-height: 1.45;
   }

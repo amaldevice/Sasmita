@@ -15,6 +15,7 @@ import uiQuoteCheckReplay from '../fixtures/ui-quotecheck.json';
 import uiNarrativeReplay from '../fixtures/ui-narrative.json';
 import openUIStreamReplay from '../fixtures/openui-stream.json';
 import openUIInvalidReplay from '../fixtures/openui-invalid.json';
+import uiBreakReplay from '../fixtures/ui-break.json';
 import uiReplay from '../fixtures/ui-blocks.json';
 import visualFailReplay from '../fixtures/visual-fail.json';
 import visualReplay from '../fixtures/visual-first.json';
@@ -2189,11 +2190,13 @@ export class FakeIPC implements IPC {
                                         ? openUIStreamReplay
                                         : params.get('ui') === 'openui-invalid'
                                           ? openUIInvalidReplay
-                                          : params.get('ui') === 'narrative'
-                                            ? uiNarrativeReplay
-                                            : params.get('ui') === '1'
-                                              ? uiReplay
-                                              : replay
+                                          : params.get('ui') === 'break'
+                                            ? uiBreakReplay
+                                            : params.get('ui') === 'narrative'
+                                              ? uiNarrativeReplay
+                                              : params.get('ui') === '1'
+                                                ? uiReplay
+                                                : replay
     ) as RunEvent[];
     return (async () => {
       for (const recorded of stream) {

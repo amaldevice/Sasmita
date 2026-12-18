@@ -68,7 +68,7 @@
         <div class="head">
           <span class="file">
             <Icon name="file" size={14} />
-            <span class="source-name">{source}</span>
+            <span class="source-name" title={source}>{source}</span>
           </span>
           {#if location}<span class="loc num">{location}</span>{/if}
         </div>
@@ -95,6 +95,8 @@
     gap: 10px;
   }
   .item {
+    min-width: 0;
+    max-width: 100%;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -119,12 +121,15 @@
   }
   .head {
     width: 100%;
+    min-width: 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 4px 8px;
   }
   .file {
+    flex: 1 1 auto;
     min-width: 0;
     display: inline-flex;
     align-items: center;
@@ -133,19 +138,26 @@
     font-family: var(--mono);
     font-size: 12px;
   }
+  .file > :global(svg) {
+    flex: none;
+  }
   .source-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .loc {
-    flex: none;
+    flex: 0 1 auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     color: var(--mute);
     font-family: var(--mono);
     font-size: 11px;
   }
   .excerpt {
     margin: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     color: var(--mute);
     font-size: 12px;
     line-height: 1.45;

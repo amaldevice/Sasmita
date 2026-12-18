@@ -127,9 +127,11 @@
   }
   .card-title {
     font-weight: 500;
+    overflow-wrap: anywhere;
   }
   .card-detail {
     color: var(--faint);
     font-size: 13.5px;
+    overflow-wrap: anywhere;
   }
 </style>

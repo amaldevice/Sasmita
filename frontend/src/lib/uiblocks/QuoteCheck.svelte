@@ -138,14 +138,19 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: 10px;
+    min-width: 0;
   }
   .claim {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
     color: var(--text);
     font-size: 13px;
     line-height: 1.45;
   }
   .badge {
     flex: none;
+    white-space: nowrap;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -166,33 +171,38 @@
     color: var(--attn);
   }
   .source-row {
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 8px;
+    gap: 4px 8px;
     font-size: 12px;
     color: var(--mute);
   }
   .source-name {
     color: var(--text);
     font-weight: 500;
+    overflow-wrap: anywhere;
   }
   .loc {
     color: var(--faint);
     font-family: var(--mono);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
   }
   .url-ref {
     color: var(--accent);
     text-decoration: underline;
     text-underline-offset: 2px;
+    overflow-wrap: anywhere;
   }
   .excerpt {
     margin: 0;
     padding-left: 9px;
     border-left: 1px solid var(--line-strong);
     color: var(--mute);
+    overflow-wrap: anywhere;
     font-size: 12px;
     line-height: 1.45;
   }
