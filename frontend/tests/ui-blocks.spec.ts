@@ -597,31 +597,30 @@ for (const fixture of ['narrative', 'actions', 'map', 'quotecheck', '1', 'break'
     const blocks = page.getByTestId('thread').getByTestId('ui-block');
     await expect(blocks.first()).toBeVisible();
 
-    const violations = await page.evaluate(() => {
-      const isCarded = (el: Element): boolean => {
-        const cs = getComputedStyle(el);
-        const widths = [
-          cs.borderTopWidth,
-          cs.borderRightWidth,
-          cs.borderBottomWidth,
-          cs.borderLeftWidth,
-        ].map((w) => parseFloat(w));
-        if (!widths.every((w) => w >= 1)) return false;
-        const bg = cs.backgroundColor;
-        return bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
-      };
-      const isControl = (el: Element): boolean =>
-        ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'].includes(el.tagName);
-      const exempt = (el: Element): boolean =>
-        isControl(el) ||
-        el.closest('.leaflet-container') !== null ||
-        /(^|\s)(badge|dot|map-pin)(\s|$)/.test(el.className.toString());
-      const describe = (el: Element): string =>
-        `${el.tagName.toLowerCase()}.${el.className.toString().split(' ').join('.')}[data-testid=${el.getAttribute('data-testid') ?? ''}]`;
-      const found: string[] = [];
-      document
-        .querySelectorAll('[data-testid="thread"] [data-testid="ui-block"]')
-        .forEach((block) => {
+    const scan = (selector: string) =>
+      page.evaluate((sel) => {
+        const isCarded = (el: Element): boolean => {
+          const cs = getComputedStyle(el);
+          const widths = [
+            cs.borderTopWidth,
+            cs.borderRightWidth,
+            cs.borderBottomWidth,
+            cs.borderLeftWidth,
+          ].map((w) => parseFloat(w));
+          if (!widths.every((w) => w >= 1)) return false;
+          const bg = cs.backgroundColor;
+          return bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
+        };
+        const isControl = (el: Element): boolean =>
+          ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName);
+        const exempt = (el: Element): boolean =>
+          isControl(el) ||
+          el.closest('.leaflet-container') !== null ||
+          /(^|\s)(badge|dot|map-pin)(\s|$)/.test(el.className.toString());
+        const describe = (el: Element): string =>
+          `${el.tagName.toLowerCase()}.${el.className.toString().split(' ').join('.')}[data-testid=${el.getAttribute('data-testid') ?? ''}]`;
+        const found: string[] = [];
+        document.querySelectorAll(sel).forEach((block) => {
           block.querySelectorAll('*').forEach((el) => {
             if (!isCarded(el) || exempt(el)) return;
             let anc: Element | null = el.parentElement;
@@ -637,9 +636,16 @@ for (const fixture of ['narrative', 'actions', 'map', 'quotecheck', '1', 'break'
             }
           });
         });
-      return found;
-    });
-    expect(violations).toEqual([]);
+        return found;
+      }, selector);
+    expect(await scan('[data-testid="thread"] [data-testid="ui-block"]')).toEqual([]);
+
+    // The workbench instance must be nesting-free too.
+    await blocks.first().getByTestId('ui-block-expand').click();
+    const panelBlock = page.getByTestId('artifact-panel').getByTestId('ui-block');
+    await expect(panelBlock).toBeVisible();
+    expect(await scan('[data-testid="artifact-panel"] [data-testid="ui-block"]')).toEqual([]);
+    await page.getByTestId('artifact-panel').getByTestId('artifact-close').click();
   });
 }
 
@@ -704,6 +710,32 @@ test('docked block closes panel from thread trigger and restores focus (ID/EN, l
   await expect(page.getByTestId('sidebar')).toHaveAttribute('data-state', 'expanded');
   await expect(trigger).toBeFocused();
   await expect(inlineBlock.getByTestId('ui-chart-point')).toHaveCount(3);
+});
+
+/** #262: focus returns to the thread trigger after artifact-close and after Esc. */
+test('focus returns to thread trigger after panel close button and after Escape', async ({
+  page,
+}) => {
+  await page.goto('/?fake=1&ui=1');
+  await page.getByTestId('composer-input').fill('Analisis rounding explorer');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('assistant-answer')).toContainText('Lihat visual berikut.');
+
+  const inlineBlock = page.getByTestId('thread').getByTestId('ui-block');
+  const trigger = inlineBlock.getByTestId('ui-block-expand');
+  const panel = page.getByTestId('artifact-panel');
+
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await panel.getByTestId('artifact-close').click();
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });
 
 /** #262: a docked map block runs exactly one Leaflet instance (in the panel). */

@@ -1131,6 +1131,8 @@
   // #262: docking/undocking a UI block shrinks/grows it in the thread.
   // WebKit has no scroll anchoring, so keep the block head at the same
   // viewport offset by correcting threadEl.scrollTop after the swap.
+  // The stick-to-bottom effect only reacts to stream/message changes, so
+  // this correction never forces a scroll-to-bottom on dock/undock.
   function threadBlockEl(blockId: string): HTMLElement | null {
     if (!threadEl) return null;
     for (const el of threadEl.querySelectorAll<HTMLElement>('[data-block-id]')) {
@@ -1139,33 +1141,39 @@
     return null;
   }
 
-  async function settleThreadAnchor(blockId: string, before: number | null): Promise<void> {
+  function captureBlockHeadTop(blockId: string): number | null {
+    return threadBlockEl(blockId)?.getBoundingClientRect().top ?? null;
+  }
+
+  async function settleThreadAnchor(blockId: string, headTopBefore: number | null): Promise<void> {
     await tick();
-    if (!threadEl || before === null) return;
+    if (!threadEl || headTopBefore === null) return;
     const el = threadBlockEl(blockId);
     if (!el) return;
-    threadEl.scrollTop += el.getBoundingClientRect().top - before;
+    threadEl.scrollTop += el.getBoundingClientRect().top - headTopBefore;
   }
 
   function focusBlockTrigger(blockId: string): void {
     threadBlockEl(blockId)?.querySelector<HTMLElement>('[data-testid="ui-block-expand"]')?.focus();
   }
 
+  async function restoreDockedBlock(blockId: string, headTopBefore: number | null) {
+    await settleThreadAnchor(blockId, headTopBefore);
+    focusBlockTrigger(blockId);
+  }
+
   async function openUIBlockInWorkbench(blockId: string): Promise<void> {
-    const before = threadBlockEl(blockId)?.getBoundingClientRect().top ?? null;
+    const headTopBefore = captureBlockHeadTop(blockId);
     dispatch({ type: 'OPEN_UI_PANEL', blockId });
-    await settleThreadAnchor(blockId, before);
+    await settleThreadAnchor(blockId, headTopBefore);
   }
 
   async function closePanel() {
     const closingBlockId = panelUIBlock?.blockId ?? null;
-    const before = closingBlockId
-      ? (threadBlockEl(closingBlockId)?.getBoundingClientRect().top ?? null)
-      : null;
+    const headTopBefore = closingBlockId ? captureBlockHeadTop(closingBlockId) : null;
     dispatch({ type: 'CLOSE_PANEL' });
     if (!closingBlockId) return;
-    await settleThreadAnchor(closingBlockId, before);
-    focusBlockTrigger(closingBlockId);
+    await restoreDockedBlock(closingBlockId, headTopBefore);
   }
 
   function focusOnMount(node: HTMLElement) {
@@ -1205,14 +1213,10 @@
       event.preventDefault();
       // #262: if Escape closes a UI-block panel, restore scroll anchor + focus.
       const closingBlockId = panelUIBlock?.blockId ?? null;
-      const before = closingBlockId
-        ? (threadBlockEl(closingBlockId)?.getBoundingClientRect().top ?? null)
-        : null;
+      const headTopBefore = closingBlockId ? captureBlockHeadTop(closingBlockId) : null;
       dispatch({ type: 'DISMISS_TOP' });
       if (closingBlockId && shell.panel.uiBlockId !== closingBlockId) {
-        void settleThreadAnchor(closingBlockId, before).then(() =>
-          focusBlockTrigger(closingBlockId),
-        );
+        void restoreDockedBlock(closingBlockId, headTopBefore);
       }
       return;
     }

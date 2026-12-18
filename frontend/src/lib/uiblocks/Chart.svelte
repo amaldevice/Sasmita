@@ -19,9 +19,8 @@
     selectedKey = null,
     onSelect,
   }: Props = $props();
-  const top = $derived(Math.max(1, ...points.map(rowValue)));
-
-  // Line variant (#261): domain always spans zero so negatives plot below it.
+  // Domain always spans zero so negatives plot below the zero line (#261);
+  // the bar variant scales to the same maxDomain.
   const values = $derived(points.map(rowValue));
   const minDomain = $derived(values.length > 0 ? Math.min(0, ...values) : 0);
   const maxDomain = $derived(Math.max(1, ...values));
@@ -29,9 +28,12 @@
   function xAt(index: number): number {
     return points.length <= 1 ? 50 : (index / (points.length - 1)) * 100;
   }
+  // Plot inset inside the 100x40 viewBox so edge strokes are not clipped.
+  const PLOT_TOP = 2;
+  const PLOT_BOTTOM = 38;
   function yAt(value: number): number {
     const ratio = (value - minDomain) / (maxDomain - minDomain);
-    return 38 - ratio * 36;
+    return PLOT_BOTTOM - ratio * (PLOT_BOTTOM - PLOT_TOP);
   }
   const polylinePoints = $derived(
     values.map((value, index) => `${xAt(index)},${yAt(value)}`).join(' '),
@@ -45,43 +47,41 @@
 
 <div class="chart" data-testid="ui-chart" data-variant={variant}>
   {#if label}<div class="caption">{label}</div>{/if}
-  {#if variant === 'line'}
-    {#if points.length === 0}
-      <p class="empty">{i18n.t('noDataPoints')}</p>
-    {:else}
-      <svg
-        class="line-chart"
-        viewBox="0 0 100 40"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={label || undefined}
-      >
-        <line class="zero-line" x1="0" x2="100" y1={zeroY} y2={zeroY} />
-        {#if points.length > 1}
-          <polyline class="trend" points={polylinePoints} vector-effect="non-scaling-stroke" />
-        {/if}
-        {#each points as point, index (index)}
-          <path
-            class="dot"
-            d={`M ${xAt(index)} ${yAt(rowValue(point))} h 0`}
-            vector-effect="non-scaling-stroke"
-            ><title>{rowLabel(point)}: {displayValue(rowValue(point))}</title></path
-          >
-        {/each}
-      </svg>
-      <ul class="vh-list">
-        {#each points as point, index (index)}
-          <li>{rowLabel(point)}: {displayValue(rowValue(point))}</li>
-        {/each}
-      </ul>
-      <div class="x-labels">
-        <span>{rowLabel(points[0])}</span>
+  {#if points.length === 0}
+    <p class="empty">{i18n.t('noDataPoints')}</p>
+  {:else if variant === 'line'}
+    <svg
+      class="line-chart"
+      viewBox="0 0 100 40"
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={label || undefined}
+    >
+      <line class="zero-line" x1="0" x2="100" y1={zeroY} y2={zeroY} />
+      {#if points.length > 1}
+        <polyline class="trend" points={polylinePoints} vector-effect="non-scaling-stroke" />
+      {/if}
+      {#each points as point, index (index)}
+        <path
+          class="dot"
+          d={`M ${xAt(index)} ${yAt(rowValue(point))} h 0`}
+          vector-effect="non-scaling-stroke"
+          ><title>{rowLabel(point)}: {displayValue(rowValue(point))}</title></path
+        >
+      {/each}
+    </svg>
+    <ul class="vh-list">
+      {#each points as point, index (index)}
+        <li>{rowLabel(point)}: {displayValue(rowValue(point))}</li>
+      {/each}
+    </ul>
+    <div class="x-labels">
+      <span>{rowLabel(points[0])}</span>
+      <span class="x-last">
         {#if points.length > 1}<span>{rowLabel(points[points.length - 1])}</span>{/if}
-      </div>
-      <div class="last-value">
         <span class="value num">{displayValue(rowValue(points[points.length - 1]))}</span>
-      </div>
-    {/if}
+      </span>
+    </div>
   {:else}
     {#each points as point, index (index)}
       {@const key = itemKey(point)}
@@ -99,7 +99,7 @@
         >
           <span class="name">{name}</span>
           <span class="track"
-            ><span class="bar" style:width={`${Math.max(2, (rowValue(point) / top) * 100)}%`}
+            ><span class="bar" style:width={`${Math.max(2, (rowValue(point) / maxDomain) * 100)}%`}
             ></span></span
           >
           <span class="value num">{val}</span>
@@ -108,14 +108,13 @@
         <div class="row" data-testid="ui-chart-point">
           <span class="name">{name}</span>
           <span class="track"
-            ><span class="bar" style:width={`${Math.max(2, (rowValue(point) / top) * 100)}%`}
+            ><span class="bar" style:width={`${Math.max(2, (rowValue(point) / maxDomain) * 100)}%`}
             ></span></span
           >
           <span class="value num">{val}</span>
         </div>
       {/if}
     {/each}
-    {#if points.length === 0}<p class="empty">{i18n.t('noDataPoints')}</p>{/if}
   {/if}
 </div>
 
@@ -209,8 +208,10 @@
     font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
-  .last-value {
-    text-align: right;
+  .x-last {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
   }
   .vh-list {
     position: absolute;
