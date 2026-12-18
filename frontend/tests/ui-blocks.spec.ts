@@ -649,6 +649,37 @@ for (const fixture of ['narrative', 'actions', 'map', 'quotecheck', '1', 'break'
   });
 }
 
+/** #260 follow-up: stacked Quiet Inline blocks share one hairline, spaced evenly. */
+test('stacked ui-blocks in one answer share a single hairline', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/?fake=1&ui=stacked');
+  await page.getByTestId('composer-input').fill('Dua blok');
+  await page.getByTestId('send-button').click();
+
+  const blocks = page.getByTestId('thread').getByTestId('ui-block');
+  await expect(blocks).toHaveCount(2);
+  const seam = await blocks.evaluateAll((els) => {
+    const [a, b] = els.map((el) => ({
+      rect: el.getBoundingClientRect(),
+      style: getComputedStyle(el),
+      head: (el.querySelector('.block-head') as HTMLElement).getBoundingClientRect(),
+      last: (el.lastElementChild as HTMLElement).getBoundingClientRect(),
+    }));
+    return {
+      firstBottom: a.style.borderBottomWidth,
+      secondTop: b.style.borderTopWidth,
+      gap: b.rect.top - a.rect.bottom,
+      above: a.rect.bottom - a.last.bottom,
+      below: b.head.top - b.rect.top,
+    };
+  });
+  expect(seam.firstBottom).toBe('1px');
+  expect(seam.secondTop).toBe('0px');
+  expect(Math.abs(seam.gap)).toBeLessThanOrEqual(1);
+  // Space above the shared line matches the space below it.
+  expect(Math.abs(seam.above - seam.below)).toBeLessThanOrEqual(2);
+});
+
 /** #260: follow-ups are quiet accent links — no frame, no wash, still clickable. */
 test('follow-ups render as borderless accent links', async ({ page }) => {
   await page.goto('/?fake=1&ui=actions');

@@ -3988,6 +3988,15 @@
   .visual-grid[data-format='twoBelow'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  /* Quiet Inline (#260): blocks stacked in one column share one hairline.
+     The -12px cancels the grid gap so the line sits evenly between them. */
+  .visual-grid:not([data-format='twoBelow']) > :global(.block:has(+ .block)) {
+    margin-bottom: 0;
+  }
+  .visual-grid:not([data-format='twoBelow']) > :global(.block + .block) {
+    margin-top: -12px;
+    border-top: none;
+  }
   .visual-skeleton {
     display: flex;
     flex-direction: column;

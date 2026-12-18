@@ -55,7 +55,7 @@
       viewBox="0 0 100 40"
       preserveAspectRatio="none"
       role="img"
-      aria-label={label || undefined}
+      aria-label={label || i18n.t('lineChart')}
     >
       <line class="zero-line" x1="0" x2="100" y1={zeroY} y2={zeroY} />
       {#if points.length > 1}
@@ -178,9 +178,13 @@
     font-size: 13px;
   }
   .line-chart {
-    width: 100%;
+    /* Round-cap dots (3px radius) sit on x=0 and x=100; paint them past the
+       SVG box and inset the box 4px so they stay inside the chart. */
+    width: calc(100% - 8px);
     height: 120px;
+    margin-inline: 4px;
     display: block;
+    overflow: visible;
   }
   .trend {
     fill: none;

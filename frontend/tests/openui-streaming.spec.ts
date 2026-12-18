@@ -162,6 +162,28 @@ test('OpenUI Chart line variant plots five points with the negative below zero',
   // Mar (index 2, value -3.2) plots below the zero line (larger SVG y).
   expect(geometry.zeroY).not.toBeNull();
   expect(geometry.points[2][1]).toBeGreaterThan(geometry.zeroY as number);
+
+  // Edge dots (round-cap, 3px radius) must not be clipped by the SVG box:
+  // the svg paints overflow and every dot centre sits ≥3px inside the chart.
+  const edges = await chart.evaluate((el) => {
+    const svg = el.querySelector('svg') as SVGSVGElement;
+    const box = el.getBoundingClientRect();
+    const xs = [...el.querySelectorAll<SVGPathElement>('svg path.dot')].map((dot) => {
+      const b = dot.getBBox();
+      const m = dot.getScreenCTM() as DOMMatrix;
+      return new DOMPoint(b.x, b.y).matrixTransform(m).x;
+    });
+    return {
+      overflow: getComputedStyle(svg).overflow,
+      label: svg.getAttribute('aria-label'),
+      left: Math.min(...xs) - box.left,
+      right: box.right - Math.max(...xs),
+    };
+  });
+  expect(edges.overflow).toBe('visible');
+  expect(edges.left).toBeGreaterThanOrEqual(3);
+  expect(edges.right).toBeGreaterThanOrEqual(3);
+  expect(edges.label).toBe('Margin per wilayah (%)');
   expect(pageErrors).toHaveLength(0);
 });
 
