@@ -2612,6 +2612,7 @@
                       text={run.answer}
                       sources={run.sources}
                       enableConcepts={readingView === 'baca'}
+                      streaming={true}
                       onCite={(n) => citeSource(livePanelKey, n)}
                       onArtifact={(id) => void openArtifactById(id)}
                     />

@@ -1,0 +1,43 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-12-18T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-12-18T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-18T10:00:00.050Z",
+    "payload": {
+      "version": 1,
+      "text": "Berikut ringkasan margin Q4 dari agen:\n\n```openui-lang\nroot = UIBlock(\"Margin Wilayah Q4\", \"Stream progresif OpenUI\", [k1, c1])\nk1 = KPI(\"Jawa & Bali\", \"24.6%\")\n"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-18T10:00:00.250Z",
+    "payload": {
+      "version": 1,
+      "text": "c1 = Chart(\"Margin per wilayah (%)\", \"bar\", [{\"label\": \"Jawa\", \"value\": 24.6}, {\"label\": \"Sumatera\", \"value\": 14.8}])\n```\nSemua wilayah teraudit."
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "run.completed",
+    "timestamp": "2026-12-18T10:00:00.400Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]
