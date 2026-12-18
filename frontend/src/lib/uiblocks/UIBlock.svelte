@@ -472,16 +472,18 @@
 <style>
   .block {
     max-width: 760px;
-    margin: 0 0 20px;
-    padding: 16px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--surface);
+    margin: 16px 0 20px;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
   }
   .block.workbench {
     flex: none;
     max-width: none;
     margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
   }
   .block-head {
     display: flex;

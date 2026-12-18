@@ -64,10 +64,8 @@
 <style>
   .provenance {
     margin-top: 14px;
-    padding: 10px 12px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--ground);
+    padding: 10px 0 0;
+    border-top: 1px solid var(--line);
     display: flex;
     flex-direction: column;
     gap: 8px;

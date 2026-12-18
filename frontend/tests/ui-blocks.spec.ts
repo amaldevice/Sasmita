@@ -508,3 +508,154 @@ test('guided_form submits structured parameter Turn and respects ID/EN, light th
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(form).toBeVisible();
 });
+
+/** #260 Quiet Inline: thread block is hairline-only; workbench block has no border/background of its own. */
+test('Quiet Inline: ui-block in thread is hairline-only and in workbench is borderless', async ({
+  page,
+}) => {
+  await page.goto('/?fake=1&ui=narrative');
+  await page.getByTestId('composer-input').fill('Analisis celah margin Q4');
+  await page.getByTestId('send-button').click();
+
+  const block = page.getByTestId('thread').getByTestId('ui-block');
+  await expect(block).toBeVisible();
+
+  const threadStyles = await block.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      top: cs.borderTopWidth,
+      right: cs.borderRightWidth,
+      bottom: cs.borderBottomWidth,
+      left: cs.borderLeftWidth,
+      background: cs.backgroundColor,
+      radius: cs.borderTopLeftRadius,
+    };
+  });
+  expect(threadStyles).toEqual({
+    top: '1px',
+    right: '0px',
+    bottom: '1px',
+    left: '0px',
+    background: 'rgba(0, 0, 0, 0)',
+    radius: '0px',
+  });
+
+  // Workbench instance: .panel-body already provides padding and surface.
+  await block.getByTestId('ui-block-expand').click();
+  const workbenchBlock = page.getByTestId('artifact-panel').getByTestId('ui-block');
+  await expect(workbenchBlock).toBeVisible();
+  const workbenchStyles = await workbenchBlock.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      top: cs.borderTopWidth,
+      right: cs.borderRightWidth,
+      bottom: cs.borderBottomWidth,
+      left: cs.borderLeftWidth,
+      background: cs.backgroundColor,
+    };
+  });
+  expect(workbenchStyles).toEqual({
+    top: '0px',
+    right: '0px',
+    bottom: '0px',
+    left: '0px',
+    background: 'rgba(0, 0, 0, 0)',
+  });
+  await page.getByTestId('artifact-panel').getByTestId('artifact-close').click();
+
+  // Light theme: the --line hairline stays visible on the light --ground.
+  await page.getByTestId('toggle-theme').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  const lightStyles = await block.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { top: cs.borderTopWidth, color: cs.borderTopColor };
+  });
+  expect(lightStyles.top).toBe('1px');
+  expect(lightStyles.color).toBe('rgb(229, 220, 220)');
+});
+
+/**
+ * #260: no nested cards. Inside a ui-block, no element may have a >=1px border
+ * on all four sides plus a non-transparent background while also having such an
+ * ancestor. Controls (button/input/select/textarea), leaflet internals, and
+ * tiny badge/dot markers are not cards (issue point 5).
+ */
+for (const fixture of ['narrative', 'actions', 'map', 'quotecheck', '1', 'break']) {
+  test(`no nested cards inside ui-block (${fixture})`, async ({ page }) => {
+    await page.goto(`/?fake=1&ui=${fixture}`);
+    await page.getByTestId('composer-input').fill('Tampilkan visual');
+    await page.getByTestId('send-button').click();
+
+    const blocks = page.getByTestId('thread').getByTestId('ui-block');
+    await expect(blocks.first()).toBeVisible();
+
+    const violations = await page.evaluate(() => {
+      const isCarded = (el: Element): boolean => {
+        const cs = getComputedStyle(el);
+        const widths = [
+          cs.borderTopWidth,
+          cs.borderRightWidth,
+          cs.borderBottomWidth,
+          cs.borderLeftWidth,
+        ].map((w) => parseFloat(w));
+        if (!widths.every((w) => w >= 1)) return false;
+        const bg = cs.backgroundColor;
+        return bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
+      };
+      const isControl = (el: Element): boolean =>
+        ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'A'].includes(el.tagName);
+      const exempt = (el: Element): boolean =>
+        isControl(el) ||
+        el.closest('.leaflet-container') !== null ||
+        /(^|\s)(badge|dot|map-pin)(\s|$)/.test(el.className.toString());
+      const describe = (el: Element): string =>
+        `${el.tagName.toLowerCase()}.${el.className.toString().split(' ').join('.')}[data-testid=${el.getAttribute('data-testid') ?? ''}]`;
+      const found: string[] = [];
+      document
+        .querySelectorAll('[data-testid="thread"] [data-testid="ui-block"]')
+        .forEach((block) => {
+          block.querySelectorAll('*').forEach((el) => {
+            if (!isCarded(el) || exempt(el)) return;
+            let anc: Element | null = el.parentElement;
+            while (anc && anc !== block) {
+              if (isCarded(anc) && !exempt(anc)) {
+                found.push(`${describe(el)} inside ${describe(anc)}`);
+                break;
+              }
+              anc = anc.parentElement;
+            }
+            if (anc === block && isCarded(block)) {
+              found.push(`${describe(el)} inside ui-block`);
+            }
+          });
+        });
+      return found;
+    });
+    expect(violations).toEqual([]);
+  });
+}
+
+/** #260: follow-ups are quiet accent links — no frame, no wash, still clickable. */
+test('follow-ups render as borderless accent links', async ({ page }) => {
+  await page.goto('/?fake=1&ui=actions');
+  await page.getByTestId('composer-input').fill('Mulai audit Q4');
+  await page.getByTestId('send-button').click();
+
+  const chip = page.getByTestId('thread').getByTestId('ui-follow-up-chip').first();
+  await expect(chip).toBeVisible();
+  await expect(chip).toBeEnabled();
+  const styles = await chip.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      top: cs.borderTopWidth,
+      background: cs.backgroundColor,
+      color: cs.color,
+      fontSize: cs.fontSize,
+    };
+  });
+  expect(styles.top).toBe('0px');
+  expect(styles.background).toBe('rgba(0, 0, 0, 0)');
+  expect(styles.color).toBe('rgb(179, 155, 255)');
+  expect(styles.fontSize).toBe('13px');
+  await expect(chip).toBeEnabled();
+});

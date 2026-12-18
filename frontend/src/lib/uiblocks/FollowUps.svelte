@@ -72,6 +72,9 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+    margin-top: 14px;
   }
   .head {
     display: flex;
@@ -95,27 +98,28 @@
   .chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px 16px;
   }
   .chip {
     max-width: 100%;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 7px 11px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--ground);
-    color: var(--text);
+    gap: 5px;
+    padding: 3px 0;
+    border: none;
+    background: transparent;
+    color: var(--accent);
     font-size: 13px;
     text-align: left;
-    transition:
-      border-color 140ms var(--ease-out),
-      background-color 140ms var(--ease-out);
+    white-space: nowrap;
+    transition: opacity 140ms var(--ease-out);
   }
   .chip-label {
     min-width: 0;
     overflow-wrap: anywhere;
+    /* A worst-case unbreakable label (#260 break-ui) must wrap inside the
+       quiet link instead of forcing horizontal overflow. */
+    white-space: normal;
   }
   .chip-arrow {
     flex: none;
@@ -123,12 +127,16 @@
   }
   @media (hover: hover) and (pointer: fine) {
     .chip:hover:not(:disabled) {
-      border-color: var(--accent);
-      background: var(--violet-wash);
+      opacity: 0.8;
+      background: transparent;
+      text-decoration: underline;
+      text-underline-offset: 4px;
     }
   }
   .chip:disabled {
-    opacity: 0.56;
+    color: var(--faint);
+    opacity: 1;
+    text-decoration: none;
     cursor: default;
   }
   @media (prefers-reduced-motion: reduce) {
