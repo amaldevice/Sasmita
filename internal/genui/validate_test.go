@@ -419,3 +419,27 @@ func TestValidateActionComponentsFailClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestWithProvenanceAttachesMetadataWithoutMutatingValidSpec(t *testing.T) {
+	raw := json.RawMessage(`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_sql","summary":"Sales.",` +
+		`"provenance":{"source":"forged.csv","sql":"SELECT 1","rowCount":999},` +
+		`"components":[{"id":"tbl","type":"table","values":[{"month":"Jan","total":120}]}]}`)
+	zero := 0
+	enriched := WithProvenance(raw, Provenance{
+		Source:   "sales.csv",
+		Sheet:    "sales",
+		SQL:      "SELECT month, SUM(total) AS total FROM sales GROUP BY month ORDER BY month",
+		RowCount: &zero,
+	})
+	res := Validate(enriched)
+	if !res.OK {
+		t.Fatalf("enriched spec rejected: %s", res.Reason)
+	}
+	if res.Spec.Provenance == nil || res.Spec.Provenance.RowCount == nil {
+		t.Fatal("provenance or rowCount missing after Validate")
+	}
+	if res.Spec.Provenance.Source != "sales.csv" || res.Spec.Provenance.Sheet != "sales" ||
+		*res.Spec.Provenance.RowCount != 0 || !strings.Contains(res.Spec.Provenance.SQL, "SELECT month") {
+		t.Fatalf("unexpected provenance: %+v", res.Spec.Provenance)
+	}
+}

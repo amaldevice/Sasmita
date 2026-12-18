@@ -1,11 +1,24 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
   import Mark from './Mark.svelte';
+  import PromptTemplates from './PromptTemplates.svelte';
   import { i18n } from './i18n.svelte';
+  import type { Mode } from './modes';
   import { onboardingCopy, type ExamplePrompt } from './onboarding';
 
-  let { prompts, onsuggest }: { prompts: ExamplePrompt[]; onsuggest: (text: string) => void } =
-    $props();
+  let {
+    prompts,
+    modes = [],
+    activeModeId = 'chat',
+    onsuggest,
+    onTemplateSelect,
+  }: {
+    prompts: ExamplePrompt[];
+    modes?: Mode[];
+    activeModeId?: string;
+    onsuggest: (text: string) => void;
+    onTemplateSelect?: (text: string, modeId: string) => void;
+  } = $props();
 
   const copy = $derived(onboardingCopy[i18n.locale]);
   const icons: Record<string, string> = {
@@ -43,6 +56,8 @@
       </button>
     {/each}
   </div>
+
+  <PromptTemplates {modes} {activeModeId} onselect={onTemplateSelect} />
 </div>
 
 <style>

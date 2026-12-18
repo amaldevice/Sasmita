@@ -58,9 +58,33 @@
         "kind": "static",
         "title": "Total per bulan",
         "summary": "Dihitung dari sales.csv dengan satu SELECT.",
-        "state": {},
+        "state": { "threshold": 400 },
         "data": {},
+        "provenance": {
+          "source": "sales.csv",
+          "sheet": "sales",
+          "sql": "SELECT month, SUM(total) AS total FROM sales GROUP BY month ORDER BY month",
+          "rowCount": 3
+        },
         "components": [
+          {
+            "id": "max-total",
+            "type": "slider",
+            "label": "Batas total",
+            "bind": "state.threshold",
+            "min": 0,
+            "max": 400,
+            "step": 25
+          },
+          {
+            "id": "summary-kpi",
+            "type": "kpi",
+            "label": "Ringkasan",
+            "values": [
+              { "label": "Total gabungan", "value": "495" },
+              { "label": "Tertinggi", "value": "Feb · 300" }
+            ]
+          },
           {
             "id": "totals",
             "type": "table",

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import type { UIData, UIBlock } from '../types';
-  import { bindingKey, dataKey, displayValue, withState } from '../uiblocks';
+  import type { ProvenanceSelection, UIData, UIBlock } from '../types';
+  import { bindingKey, dataKey, displayValue, rowLabel, rowValue, withState } from '../uiblocks';
   import { i18n } from '../i18n.svelte';
   import { initialCommitState, reduceCommit, type CommitState } from './commitState';
   import Icon from '../Icon.svelte';
@@ -13,6 +13,7 @@
   import Kpi from './Kpi.svelte';
   import Math from './Math.svelte';
   import Mermaid from './Mermaid.svelte';
+  import ProvenanceInspector from './ProvenanceInspector.svelte';
   import Table from './Table.svelte';
   import Timeline from './Timeline.svelte';
 
@@ -25,6 +26,8 @@
     expanded?: boolean;
     actionsDisabled?: boolean;
     historicalTurn?: boolean;
+    selectedDatum?: ProvenanceSelection | null;
+    onSelectDatum?: (blockId: string, selection: ProvenanceSelection | null) => void;
     onExpand?: () => void;
     onOpenArtifact?: (artifactId: string) => void;
     onContinueTurn?: (prompt: string) => Promise<void> | void;
@@ -38,6 +41,8 @@
     expanded = false,
     actionsDisabled = false,
     historicalTurn = false,
+    selectedDatum = undefined,
+    onSelectDatum,
     onExpand,
     onOpenArtifact,
     onContinueTurn,
@@ -52,14 +57,77 @@
   const initialId = untrack(() => block.blockId);
   let currentId = initialId;
   let commitState = $state<CommitState>(initialCommitState(initialId));
+  let localSelectedDatum = $state<ProvenanceSelection | null>(null);
+  const activeSelection = $derived(
+    selectedDatum !== undefined ? selectedDatum : localSelectedDatum,
+  );
 
-  const chartComponent = $derived(block.spec?.components.find((c) => c.type === 'chart'));
+  const provenance = $derived(block.spec?.provenance ?? null);
   const threshold = $derived(Number(uiState.threshold ?? Number.MAX_SAFE_INTEGER));
   const resolution = $derived(String(uiState.resolution ?? ''));
   const showErrors = $derived(Boolean(uiState.showErrors));
-  const chartPoints = $derived(
-    (chartComponent?.values ?? []).filter((point) => Number(point.value ?? 0) <= threshold),
+  const hasThresholdFilter = $derived(
+    block.spec?.state !== undefined && 'threshold' in (block.spec.state ?? {}),
   );
+
+  function chartPointsFor(component: {
+    dataRef?: string;
+    values?: Record<string, unknown>[];
+  }): Record<string, unknown>[] {
+    const sourcePoints = component.dataRef ? dataRows : (component.values ?? []);
+    if (!hasThresholdFilter) return sourcePoints;
+    return sourcePoints.filter((point) => rowValue(point) <= threshold);
+  }
+
+  function rowMetricValue(row: Record<string, unknown>): number | null {
+    const num = row.value ?? row.total ?? row.y ?? row.count;
+    if (typeof num === 'number') return num;
+    const firstNum = Object.values(row).find((v) => typeof v === 'number');
+    return typeof firstNum === 'number' ? firstNum : null;
+  }
+
+  function filteredTableRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+    if (!provenance || !hasThresholdFilter) return rows;
+    return rows.filter((row) => {
+      const value = rowMetricValue(row);
+      return value === null || value <= threshold;
+    });
+  }
+
+  function updateSelection(next: ProvenanceSelection | null): void {
+    localSelectedDatum = next;
+    onSelectDatum?.(block.blockId, next);
+  }
+
+  function selectDatum(item: ProvenanceSelection): void {
+    const next = activeSelection?.key === item.key ? null : item;
+    updateSelection(next);
+  }
+
+  $effect(() => {
+    const sel = activeSelection;
+    const spec = block.spec;
+    if (!sel || !provenance || !spec || sel.kind === 'kpi' || !hasThresholdFilter) return;
+    const visibleKeys = new Set<string>();
+    for (const c of spec.components) {
+      if (c.type === 'chart') {
+        if (c.dataRef && dataRows.length === 0) return;
+        for (const p of chartPointsFor(c)) {
+          visibleKeys.add(`chart:${rowLabel(p)}:${rowValue(p)}`);
+        }
+      } else if (c.type === 'table') {
+        if (c.dataRef && dataRows.length === 0) return;
+        const rows = filteredTableRows(c.dataRef ? dataRows : (c.values ?? []));
+        const firstCol = rows.length > 0 ? Object.keys(rows[0])[0] : '';
+        rows.forEach((r, idx) => {
+          visibleKeys.add(`table:${firstCol ? displayValue(r[firstCol]) : `#${idx + 1}`}`);
+        });
+      }
+    }
+    if (!visibleKeys.has(sel.key)) {
+      untrack(() => updateSelection(null));
+    }
+  });
 
   function cancelPending(): void {
     if (timer) clearTimeout(timer);
@@ -75,6 +143,7 @@
       commitState = reduceCommit(commitState, { type: 'RESET', blockId: currentId });
       uiState = { ...(incoming ?? {}) };
       dataRows = [];
+      localSelectedDatum = null;
       return;
     }
     if (!incoming || commitState.phase === 'dirty') return;
@@ -236,17 +305,30 @@
         {#if component.type === 'chart'}
           <Chart
             label={`${component.label ?? ''}${resolution ? ` (${resolution})` : ''}`}
-            points={chartPoints}
+            points={chartPointsFor(component)}
+            selectable={Boolean(provenance)}
+            selectedKey={activeSelection?.key ?? null}
+            onSelect={selectDatum}
           />
         {:else if component.type === 'table'}
+          {@const rows = filteredTableRows(component.dataRef ? dataRows : (component.values ?? []))}
           <Table
             label={component.label}
-            rows={component.dataRef ? dataRows : (component.values ?? [])}
+            {rows}
+            selectable={Boolean(provenance)}
+            selectedKey={activeSelection?.key ?? null}
+            onSelect={selectDatum}
           />
         {:else if component.type === 'mermaid'}
           <Mermaid label={component.label} source={component.source} />
         {:else if component.type === 'kpi'}
-          <Kpi label={component.label} metrics={component.values ?? []} />
+          <Kpi
+            label={component.label}
+            metrics={component.values ?? []}
+            selectable={Boolean(provenance)}
+            selectedKey={activeSelection?.key ?? null}
+            onSelect={selectDatum}
+          />
         {:else if component.type === 'math'}
           <Math label={component.label} source={component.source} />
         {:else if component.type === 'callout'}
@@ -276,6 +358,14 @@
         {/if}
       {/each}
     </div>
+
+    {#if provenance}
+      {@const primaryTable = block.spec.components.find((c) => c.type === 'table')}
+      {@const visibleRows = primaryTable
+        ? filteredTableRows(primaryTable.dataRef ? dataRows : (primaryTable.values ?? [])).length
+        : null}
+      <ProvenanceInspector {provenance} selected={activeSelection} {visibleRows} />
+    {/if}
 
     {#if showErrors}<p class="note" data-testid="ui-local-note">{i18n.t('localErrors')}</p>{/if}
   </article>

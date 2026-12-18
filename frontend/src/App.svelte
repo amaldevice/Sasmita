@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Activity from './lib/Activity.svelte';
   import ApprovalCard from './lib/ApprovalCard.svelte';
   import AnswerText from './lib/AnswerText.svelte';
@@ -417,11 +417,15 @@
   let activatedArtifactId = $state('');
   let inlineLiveIds = $state<Record<string, boolean>>({});
   let uiStateByBlock = $state<Record<string, Record<string, unknown>>>({});
+  let uiSelectionByBlock = $state<Record<string, import('./lib/types').ProvenanceSelection | null>>(
+    {},
+  );
   let uiHydratedByRun = $state<Record<string, boolean>>({});
   const artifactIPC = createArtifactIPC();
   let modeId = $state('chat');
   let modelId = $state('');
   let providerId = $state('');
+  let composerRef = $state<ReturnType<typeof Composer> | null>(null);
   // Export reports the folder it wrote to; the Markdown lives there with links.
   let exportPath = $state('');
   // Injected once at mount. Reactive so Settings can open the Mode editor
@@ -1182,6 +1186,7 @@
     detail = loaded;
     stickToBottom = true;
     uiStateByBlock = {};
+    uiSelectionByBlock = {};
     uiHydratedByRun = {};
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
     // A conversation keeps its own lifecycle and run UI, so switching only
@@ -1352,6 +1357,7 @@
     detail = loaded;
     stickToBottom = true;
     uiStateByBlock = {};
+    uiSelectionByBlock = {};
     uiHydratedByRun = {};
     dispatch({ type: 'RESET_FOR_CONVERSATION' });
     // A brand-new chat owns no run history, so no interrupted banner or report
@@ -1380,6 +1386,14 @@
   function selectChoice(kind: 'mode' | 'model', value: string) {
     if (kind === 'mode') modeId = value;
     else modelId = value;
+  }
+
+  function fillTemplate(text: string, templateModeId: string): void {
+    draft = text;
+    if (templateModeId && templateModeId !== modeId) {
+      modeId = templateModeId;
+    }
+    void tick().then(() => composerRef?.focusInput());
   }
 
   // Go returns stable rejection codes; the UI owns the plain-language copy.
@@ -1637,6 +1651,13 @@
 
   // A committed view-local change is persisted as a small event, never sent to
   // the model. The debounce lives in UIBlock; this is only the typed IPC call.
+  function selectUIDatum(
+    blockId: string,
+    selection: import('./lib/types').ProvenanceSelection | null,
+  ): void {
+    uiSelectionByBlock = { ...uiSelectionByBlock, [blockId]: selection };
+  }
+
   function applyUIStatePatch(blockId: string, patch: Record<string, unknown>): void {
     uiStateByBlock = {
       ...uiStateByBlock,
@@ -2339,7 +2360,13 @@
           data-format={format}
         >
           {#if isEmpty}
-            <EmptyState prompts={examplePrompts} onsuggest={(text) => void send(text)} />
+            <EmptyState
+              prompts={examplePrompts}
+              {modes}
+              activeModeId={modeId}
+              onsuggest={(text) => void send(text)}
+              onTemplateSelect={fillTemplate}
+            />
           {/if}
 
           {#each threadMessages as message (message.id)}
@@ -2369,6 +2396,8 @@
                         expanded={panelUIBlock?.blockId === block.blockId}
                         actionsDisabled={run.streaming || isSendBusy(lifecycle)}
                         historicalTurn={isHistoricalBlock(block.blockId)}
+                        selectedDatum={uiSelectionByBlock[block.blockId] ?? null}
+                        onSelectDatum={selectUIDatum}
                         onStateDraft={applyUIStatePatch}
                         onStateCommit={saveUIState}
                         onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
@@ -2536,6 +2565,8 @@
                       {getUIData}
                       expanded={panelUIBlock?.blockId === block.blockId}
                       actionsDisabled={run.streaming || isSendBusy(lifecycle)}
+                      selectedDatum={uiSelectionByBlock[block.blockId] ?? null}
+                      onSelectDatum={selectUIDatum}
                       onStateDraft={applyUIStatePatch}
                       onStateCommit={saveUIState}
                       onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
@@ -2642,6 +2673,7 @@
           >
         </div>
         <Composer
+          bind:this={composerRef}
           bind:value={draft}
           onsubmit={send}
           {modes}
@@ -3331,6 +3363,8 @@
               {getUIData}
               actionsDisabled={run.streaming || isSendBusy(lifecycle)}
               historicalTurn={isHistoricalBlock(panelUIBlock.blockId)}
+              selectedDatum={uiSelectionByBlock[panelUIBlock.blockId] ?? null}
+              onSelectDatum={selectUIDatum}
               onStateDraft={applyUIStatePatch}
               onStateCommit={saveUIState}
               onOpenArtifact={(id) => void openArtifactById(id)}

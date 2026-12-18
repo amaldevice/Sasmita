@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/amaldevice/sasmita/internal/domain"
 	"github.com/amaldevice/sasmita/internal/genui"
 	"github.com/amaldevice/sasmita/internal/model/adapters/anthropic"
+	"github.com/amaldevice/sasmita/internal/modes"
 	"github.com/amaldevice/sasmita/internal/persistence/migrations"
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 	"github.com/amaldevice/sasmita/internal/persistence/sqlite"
@@ -218,5 +221,108 @@ func TestSeam1UIStatePatchPersistsAndValidates(t *testing.T) {
 	}
 	if genui.SchemaVersion != "sasmita.ui/v1" {
 		t.Fatal("schema version constant drifted")
+	}
+}
+
+// Seam 1 (#250): query_table provenance (exact SQL, source file/sheet, row count)
+// is recorded by the host onto the rendered UI block and preserved across reload.
+func TestSeam1QueryTableProvenancePersistsWithUIBlock(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "sales.csv")
+	if err := os.WriteFile(csvPath, []byte("month,total\nJan,120\nFeb,300\nMar,75\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const wantSQL = "SELECT month, SUM(total) AS total FROM sales GROUP BY month ORDER BY month"
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch calls.Add(1) {
+		case 1:
+			qtArgs, _ := json.Marshal(map[string]any{
+				"name": "query_table",
+				"args": map[string]any{"path": csvPath, "sql": wantSQL},
+			})
+			fmt.Fprint(w, toolSSE("Querying table. ", "tu-qt", "call_tool", string(qtArgs)))
+		case 2:
+			uiSpec := `{"schemaVersion":"sasmita.ui/v1","blockId":"uib_sales","kind":"static","title":"Total per bulan","summary":"Sales totals.",` +
+				`"components":[{"id":"totals","type":"table","label":"Total","values":[{"month":"Jan","total":120},{"month":"Feb","total":300},{"month":"Mar","total":75}]}]}`
+			fmt.Fprint(w, toolSSE("Rendering table. ", "tu-ui", "render_ui", uiSpec))
+		default:
+			fmt.Fprint(w, anthropicStreamWithBlocks(`[{"type":"text","text":"Februari tertinggi."}]`,
+				`{"input_tokens":10,"output_tokens":5}`, "Februari tertinggi."))
+		}
+	}))
+	defer srv.Close()
+
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "sasmita.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	store := repositories.New(db)
+	now := time.Now()
+	if err := store.CreateProject(ctx, &domain.Project{ID: "p1", Name: "Work", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	svc := appsvc.New(store, appsvc.Config{
+		Provider:      anthropic.Adapter{BaseURL: srv.URL, ProviderID: "anthropic"},
+		DefaultModel:  "gpt-test",
+		CoalesceSize:  8,
+		NewID:         newIDGenerator(),
+		EnableTools:   true,
+		AttachedFiles: []string{csvPath},
+		ArtifactsDir:  t.TempDir(),
+	})
+	conv, err := svc.CreateConversation(ctx, "p1", "Analis", modes.ModeAnalisData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := svc.StartRun(ctx, domain.StartRunRequest{
+		ConversationID: conv.ID,
+		Text:           "Hitung total per bulan",
+		ModelRef:       "gpt-test",
+		ModeID:         modes.ModeAnalisData,
+		Attachments:    []string{csvPath},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := drain(t, h)
+	var blockEv *domain.RunEvent
+	for i := range events {
+		if events[i].Type == domain.EventUIBlock {
+			blockEv = &events[i]
+		}
+	}
+	if blockEv == nil {
+		t.Fatalf("missing ui.block event: %+v", events)
+	}
+	var evPayload struct {
+		Spec struct {
+			Provenance *genui.Provenance `json:"provenance"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(blockEv.Payload, &evPayload); err != nil {
+		t.Fatal(err)
+	}
+	prov := evPayload.Spec.Provenance
+	if prov == nil || prov.SQL != wantSQL || prov.Source != "sales.csv" || prov.Sheet != "sales" ||
+		prov.RowCount == nil || *prov.RowCount != 3 {
+		t.Fatalf("event provenance = %+v, want sql=%q source=sales.csv sheet=sales rowCount=3", prov, wantSQL)
+	}
+
+	detail, err := svc.GetConversation(ctx, conv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, _ := json.Marshal(detail.Messages)
+	if !strings.Contains(string(canonical), wantSQL) || !strings.Contains(string(canonical), `"source":"sales.csv"`) {
+		t.Fatalf("provenance missing from reloaded Canonical history: %s", canonical)
 	}
 }
