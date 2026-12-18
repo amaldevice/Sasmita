@@ -24,6 +24,8 @@ const (
 	MaxFollowUpActions      = 4
 	MaxFormFields           = 8
 	MaxActionTextBytes      = 500
+	MaxMapMarkers           = 50
+	MaxQuoteCheckItems      = 24
 	MaxPatchBytes           = 32 << 10
 )
 

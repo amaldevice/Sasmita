@@ -5,15 +5,26 @@
   interface Props {
     label?: string;
     items?: Record<string, unknown>[];
+    selectedIndex?: number | null;
+    onSelect?: (index: number | null) => void;
     onOpenArtifact?: (artifactId: string) => void;
   }
-  let { label = '', items = [], onOpenArtifact }: Props = $props();
+  let {
+    label = '',
+    items = [],
+    selectedIndex: externalSelected = undefined,
+    onSelect,
+    onOpenArtifact,
+  }: Props = $props();
 
-  let selectedIndex = $state<number | null>(null);
+  let internalSelected = $state<number | null>(null);
+  const selectedIndex = $derived(
+    externalSelected !== undefined ? externalSelected : internalSelected,
+  );
 
   $effect(() => {
     void items;
-    selectedIndex = null;
+    internalSelected = null;
   });
 
   function itemSource(item: Record<string, unknown>): string {
@@ -30,7 +41,8 @@
 
   function selectItem(index: number, item: Record<string, unknown>): void {
     const nextSelected = selectedIndex === index ? null : index;
-    selectedIndex = nextSelected;
+    internalSelected = nextSelected;
+    onSelect?.(nextSelected);
     const artifactId = item.artifactId;
     if (nextSelected !== null && typeof artifactId === 'string' && artifactId && onOpenArtifact) {
       onOpenArtifact(artifactId);

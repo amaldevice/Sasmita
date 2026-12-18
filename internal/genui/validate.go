@@ -3,6 +3,8 @@ package genui
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -20,6 +22,7 @@ var approvedComponents = map[string]bool{
 	"slider": true, "tabs": true, "toggle": true,
 	"callout": true, "evidence_strip": true, "timeline": true,
 	"follow_ups": true, "guided_form": true,
+	"map": true, "quote_check": true,
 }
 
 var controlComponents = map[string]bool{
@@ -284,6 +287,71 @@ func validateNarrative(c *Component) string {
 				return fmt.Sprintf("unsupported guided_form field kind %q", field.Kind)
 			}
 		}
+	case "map":
+		if len(c.Values) == 0 || len(c.Values) > MaxMapMarkers {
+			return fmt.Sprintf("map requires 1 to %d markers", MaxMapMarkers)
+		}
+		for _, raw := range c.Values {
+			var marker struct {
+				Label string   `json:"label"`
+				Title string   `json:"title"`
+				Lat   *float64 `json:"lat"`
+				Lng   *float64 `json:"lng"`
+				Lon   *float64 `json:"lon"`
+			}
+			if err := json.Unmarshal(raw, &marker); err != nil {
+				return "map markers must be objects"
+			}
+			if strings.TrimSpace(marker.Label) == "" && strings.TrimSpace(marker.Title) == "" {
+				return "map marker missing label"
+			}
+			lng := marker.Lng
+			if lng == nil {
+				lng = marker.Lon
+			}
+			if marker.Lat == nil || lng == nil {
+				return "map marker missing coordinates"
+			}
+			if math.IsNaN(*marker.Lat) || math.IsInf(*marker.Lat, 0) || *marker.Lat < -90 || *marker.Lat > 90 {
+				return "map latitude out of range (-90..90)"
+			}
+			if math.IsNaN(*lng) || math.IsInf(*lng, 0) || *lng < -180 || *lng > 180 {
+				return "map longitude out of range (-180..180)"
+			}
+		}
+	case "quote_check":
+		if len(c.Values) == 0 || len(c.Values) > MaxQuoteCheckItems {
+			return fmt.Sprintf("quote_check requires 1 to %d claims", MaxQuoteCheckItems)
+		}
+		for _, raw := range c.Values {
+			var item struct {
+				Claim  string `json:"claim"`
+				Status string `json:"status"`
+				Source string `json:"source"`
+				URL    string `json:"url"`
+			}
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return "quote_check items must be objects"
+			}
+			if strings.TrimSpace(item.Claim) == "" {
+				return "quote_check item missing claim"
+			}
+			if len(item.Claim) > MaxCalloutBytes {
+				return fmt.Sprintf("quote_check claim exceeds %d bytes", MaxCalloutBytes)
+			}
+			if item.Status != "" && item.Status != "verified" && item.Status != "needs_check" {
+				return "quote_check status must be verified or needs_check"
+			}
+			if strings.TrimSpace(item.Source) == "" && strings.TrimSpace(item.URL) == "" {
+				return "quote_check item missing source or url"
+			}
+			if strings.TrimSpace(item.URL) != "" {
+				u, err := url.Parse(strings.TrimSpace(item.URL))
+				if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+					return "quote_check url must be a valid http(s) URL"
+				}
+			}
+		}
 	}
 	return ""
 }
@@ -401,6 +469,50 @@ func WithProvenance(raw json.RawMessage, prov Provenance) json.RawMessage {
 		return raw
 	}
 	doc["provenance"] = prov
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// EnforceQuoteCheckSources downgrades any `quote_check` claim whose external
+// URL was not observed in `allowedURLs` so hallucinated URLs cannot stay verified.
+func EnforceQuoteCheckSources(raw json.RawMessage, allowedURLs map[string]bool) json.RawMessage {
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return raw
+	}
+	components, ok := doc["components"].([]any)
+	if !ok {
+		return raw
+	}
+	changed := false
+	for _, rawComp := range components {
+		comp, ok := rawComp.(map[string]any)
+		if !ok || comp["type"] != "quote_check" {
+			continue
+		}
+		values, ok := comp["values"].([]any)
+		if !ok {
+			continue
+		}
+		for _, rawItem := range values {
+			item, ok := rawItem.(map[string]any)
+			if !ok {
+				continue
+			}
+			urlStr, _ := item["url"].(string)
+			urlStr = strings.TrimSpace(urlStr)
+			if urlStr != "" && !allowedURLs[urlStr] && item["status"] == "verified" {
+				item["status"] = "needs_check"
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
 	out, err := json.Marshal(doc)
 	if err != nil {
 		return raw

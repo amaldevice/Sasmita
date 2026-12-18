@@ -49,6 +49,7 @@ type loopAgent struct {
 	isACP      bool
 	acp        *domain.ACPCheckpoint
 	provenance *genui.Provenance
+	searchURLs map[string]bool
 }
 
 type artifactRevision struct {
@@ -677,6 +678,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		if effective.Name == "query_table" {
 			l.recordQueryProvenance(effective.Input, out.Output)
 		}
+		if effective.Name == "websearch" {
+			l.recordSearchURLs(out.Output)
+		}
 		if effective.Name == "render_ui" {
 			l.emitUIBlock(out.Output, emit)
 		}
@@ -719,6 +723,25 @@ func (l *loopAgent) turnUsageOf() *model.Usage {
 		return nil
 	}
 	return l.inFlight.Usage
+}
+
+func (l *loopAgent) recordSearchURLs(output string) {
+	var parsed struct {
+		Results []struct {
+			URL string `json:"url"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(output), &parsed); err != nil {
+		return
+	}
+	if l.searchURLs == nil {
+		l.searchURLs = make(map[string]bool, len(parsed.Results))
+	}
+	for _, item := range parsed.Results {
+		if u := strings.TrimSpace(item.URL); u != "" {
+			l.searchURLs[u] = true
+		}
+	}
 }
 
 func (l *loopAgent) recordQueryProvenance(input json.RawMessage, output string) {
@@ -815,6 +838,7 @@ func (l *loopAgent) emitUIBlock(output string, emit func(domain.AgentSignal)) {
 				spec = genui.WithProvenance(spec, *l.provenance)
 				l.provenance = nil
 			}
+			spec = genui.EnforceQuoteCheckSources(spec, l.searchURLs)
 			block.Spec = spec
 		} else {
 			block.Reason = "UI block spec expired"

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, untrack, type Component } from 'svelte';
   import type { ProvenanceSelection, UIData, UIBlock } from '../types';
   import { bindingKey, dataKey, displayValue, rowLabel, rowValue, withState } from '../uiblocks';
   import { i18n } from '../i18n.svelte';
@@ -14,8 +14,16 @@
   import Math from './Math.svelte';
   import Mermaid from './Mermaid.svelte';
   import ProvenanceInspector from './ProvenanceInspector.svelte';
+  import QuoteCheck, { type QuoteCheckItem } from './QuoteCheck.svelte';
   import Table from './Table.svelte';
   import Timeline from './Timeline.svelte';
+
+  type MapComponentType = Component<{
+    label?: string;
+    markers?: Record<string, unknown>[];
+    activeStepKey?: string | null;
+    onSelectStep?: (stepKey: string) => void;
+  }>;
 
   interface Props {
     block: UIBlock;
@@ -30,6 +38,7 @@
     onSelectDatum?: (blockId: string, selection: ProvenanceSelection | null) => void;
     onExpand?: () => void;
     onOpenArtifact?: (artifactId: string) => void;
+    onCiteUrl?: (url: string) => void;
     onContinueTurn?: (prompt: string) => Promise<void> | void;
   }
   let {
@@ -45,6 +54,7 @@
     onSelectDatum,
     onExpand,
     onOpenArtifact,
+    onCiteUrl,
     onContinueTurn,
   }: Props = $props();
 
@@ -58,11 +68,16 @@
   let currentId = initialId;
   let commitState = $state<CommitState>(initialCommitState(initialId));
   let localSelectedDatum = $state<ProvenanceSelection | null>(null);
+  let MapViewComp = $state<MapComponentType | null>(null);
+  let activeMapStepKey = $state<string | null>(null);
+  let selectedQuoteIndex = $state<number | null>(null);
+  let selectedEvidenceIndex = $state<number | null>(null);
   const activeSelection = $derived(
     selectedDatum !== undefined ? selectedDatum : localSelectedDatum,
   );
 
   const provenance = $derived(block.spec?.provenance ?? null);
+  const hasMapComponent = $derived(Boolean(block.spec?.components.some((c) => c.type === 'map')));
   const threshold = $derived(Number(uiState.threshold ?? Number.MAX_SAFE_INTEGER));
   const resolution = $derived(String(uiState.resolution ?? ''));
   const showErrors = $derived(Boolean(uiState.showErrors));
@@ -129,6 +144,58 @@
     }
   });
 
+  $effect(() => {
+    if (!hasMapComponent || MapViewComp) return;
+    let cancelled = false;
+    void import('./MapView.svelte').then((mod) => {
+      if (!cancelled) MapViewComp = mod.default;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function selectQuoteItem(item: QuoteCheckItem, index: number): void {
+    selectedQuoteIndex = selectedQuoteIndex === index ? null : index;
+    if (selectedQuoteIndex === null) {
+      selectedEvidenceIndex = null;
+      return;
+    }
+    const evidenceComp = block.spec?.components.find((c) => c.type === 'evidence_strip');
+    const evItems = evidenceComp?.values ?? [];
+    if (typeof item.evidenceIndex === 'number' && evItems[item.evidenceIndex]) {
+      selectedEvidenceIndex = item.evidenceIndex;
+    } else if (evItems.length > 0 && item.source) {
+      const idx = evItems.findIndex(
+        (ev) => String(ev.source ?? ev.title ?? ev.label ?? '') === item.source,
+      );
+      selectedEvidenceIndex = idx >= 0 ? idx : null;
+    } else {
+      selectedEvidenceIndex = null;
+    }
+    if (item.url && onCiteUrl) {
+      onCiteUrl(item.url);
+    }
+  }
+
+  function selectEvidenceItem(index: number | null): void {
+    selectedEvidenceIndex = index;
+    if (index === null) {
+      selectedQuoteIndex = null;
+      return;
+    }
+    const quoteComp = block.spec?.components.find((c) => c.type === 'quote_check');
+    const quoteItems = quoteComp?.values ?? [];
+    const evComp = block.spec?.components.find((c) => c.type === 'evidence_strip');
+    const evItem = evComp?.values?.[index];
+    const evSource = evItem ? String(evItem.source ?? evItem.title ?? evItem.label ?? '') : '';
+    const quoteIdx = quoteItems.findIndex((q) => {
+      if (typeof q.evidenceIndex === 'number' && q.evidenceIndex === index) return true;
+      return evSource !== '' && String(q.source ?? '') === evSource;
+    });
+    selectedQuoteIndex = quoteIdx >= 0 ? quoteIdx : null;
+  }
+
   function cancelPending(): void {
     if (timer) clearTimeout(timer);
     timer = undefined;
@@ -144,6 +211,9 @@
       uiState = { ...(incoming ?? {}) };
       dataRows = [];
       localSelectedDatum = null;
+      activeMapStepKey = null;
+      selectedQuoteIndex = null;
+      selectedEvidenceIndex = null;
       return;
     }
     if (!incoming || commitState.phase === 'dirty') return;
@@ -334,9 +404,37 @@
         {:else if component.type === 'callout'}
           <Callout label={component.label} source={component.source} tone={component.tone} />
         {:else if component.type === 'evidence_strip'}
-          <EvidenceStrip label={component.label} items={component.values ?? []} {onOpenArtifact} />
+          <EvidenceStrip
+            label={component.label}
+            items={component.values ?? []}
+            selectedIndex={selectedEvidenceIndex}
+            onSelect={selectEvidenceItem}
+            {onOpenArtifact}
+          />
         {:else if component.type === 'timeline'}
-          <Timeline label={component.label} steps={component.values ?? []} />
+          <Timeline
+            label={component.label}
+            steps={component.values ?? []}
+            selectable={hasMapComponent}
+            selectedKey={activeMapStepKey}
+            onSelectStep={(key) => (activeMapStepKey = key)}
+          />
+        {:else if component.type === 'map'}
+          {#if MapViewComp}
+            <MapViewComp
+              label={component.label}
+              markers={component.values ?? []}
+              activeStepKey={activeMapStepKey}
+              onSelectStep={(key) => (activeMapStepKey = key)}
+            />
+          {/if}
+        {:else if component.type === 'quote_check'}
+          <QuoteCheck
+            label={component.label}
+            items={component.values ?? []}
+            selectedIndex={selectedQuoteIndex}
+            onSelectItem={selectQuoteItem}
+          />
         {:else if component.type === 'follow_ups'}
           <FollowUps
             label={component.label}
