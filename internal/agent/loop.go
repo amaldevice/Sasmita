@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/amaldevice/sasmita/internal/artifacts"
 	ctxlayout "github.com/amaldevice/sasmita/internal/context"
 	"github.com/amaldevice/sasmita/internal/domain"
+	"github.com/amaldevice/sasmita/internal/genui"
 	"github.com/amaldevice/sasmita/internal/model"
 	"github.com/amaldevice/sasmita/internal/tools"
 )
@@ -44,8 +46,9 @@ type loopAgent struct {
 	// append the final-turn note or re-emit the budget event.
 	budgetNoted bool
 	// ACP separate checkpoint (#232); nil for native runs.
-	isACP bool
-	acp   *domain.ACPCheckpoint
+	isACP      bool
+	acp        *domain.ACPCheckpoint
+	provenance *genui.Provenance
 }
 
 type artifactRevision struct {
@@ -671,6 +674,9 @@ func (l *loopAgent) dispatchCalls(ctx context.Context, calls []model.ToolCall, b
 		} else {
 			emit(domain.AgentSignal{Kind: domain.AgentToolExecuted, Tool: activity})
 		}
+		if effective.Name == "query_table" {
+			l.recordQueryProvenance(effective.Input, out.Output)
+		}
 		if effective.Name == "render_ui" {
 			l.emitUIBlock(out.Output, emit)
 		}
@@ -715,6 +721,80 @@ func (l *loopAgent) turnUsageOf() *model.Usage {
 	return l.inFlight.Usage
 }
 
+func (l *loopAgent) recordQueryProvenance(input json.RawMessage, output string) {
+	var in struct {
+		Path string `json:"path"`
+		SQL  string `json:"sql"`
+	}
+	_ = json.Unmarshal(input, &in)
+
+	var res struct {
+		Path   string `json:"path"`
+		Schema *struct {
+			Table string `json:"table"`
+		} `json:"schema"`
+		Schemas []struct {
+			Table string `json:"table"`
+		} `json:"schemas"`
+		SQL   string            `json:"sql"`
+		Total int               `json:"total"`
+		Rows  []json.RawMessage `json:"rows"`
+	}
+	parsedOutput := json.Unmarshal([]byte(output), &res) == nil
+
+	if l.provenance == nil {
+		l.provenance = &genui.Provenance{}
+	}
+	sourcePath := strings.TrimSpace(res.Path)
+	if sourcePath == "" {
+		sourcePath = strings.TrimSpace(in.Path)
+	}
+	sqlText := strings.TrimSpace(res.SQL)
+	if sqlText == "" {
+		sqlText = strings.TrimSpace(in.SQL)
+	}
+	if sourcePath != "" {
+		l.provenance.Source = filepath.Base(sourcePath)
+		if res.Schema != nil && res.Schema.Table != "" {
+			l.provenance.Sheet = res.Schema.Table
+		} else if len(res.Schemas) > 0 && res.Schemas[0].Table != "" {
+			l.provenance.Sheet = res.Schemas[0].Table
+		} else if sqlText == "" {
+			l.provenance.Sheet = ""
+		}
+		if sqlText == "" {
+			l.provenance.SQL = ""
+			l.provenance.RowCount = nil
+		}
+	}
+	if sqlText != "" {
+		l.provenance.SQL = sqlText
+		if parsedOutput {
+			count := res.Total
+			if count == 0 {
+				count = len(res.Rows)
+			}
+			l.provenance.RowCount = &count
+		} else {
+			l.provenance.RowCount = nil
+		}
+	}
+}
+
+func specHasDataComponent(raw json.RawMessage) bool {
+	var spec genui.Spec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return false
+	}
+	for _, component := range spec.Components {
+		switch component.Type {
+		case "chart", "table", "kpi":
+			return true
+		}
+	}
+	return false
+}
+
 // emitUIBlock turns the small render_ui acknowledgement into a signal carrying
 // the host-side spec. The spec never travelled back through the model request.
 func (l *loopAgent) emitUIBlock(output string, emit func(domain.AgentSignal)) {
@@ -731,6 +811,10 @@ func (l *loopAgent) emitUIBlock(output string, emit func(domain.AgentSignal)) {
 		if l.engine.cfg.GenUI == nil {
 			block.Reason = "UI block store is not configured"
 		} else if spec, ok := l.engine.cfg.GenUI.Get(ack.BlockID); ok {
+			if l.provenance != nil && specHasDataComponent(spec) {
+				spec = genui.WithProvenance(spec, *l.provenance)
+				l.provenance = nil
+			}
 			block.Spec = spec
 		} else {
 			block.Reason = "UI block spec expired"

@@ -389,3 +389,21 @@ func FallbackText(title, reason string) string {
 	}
 	return title + " — UI block unavailable: " + reason
 }
+
+// WithProvenance attaches host-verified query_table provenance onto a valid spec JSON
+// payload without perturbing the rest of its fields, overwriting any model-supplied key.
+func WithProvenance(raw json.RawMessage, prov Provenance) json.RawMessage {
+	if prov.SQL == "" && prov.Source == "" {
+		return raw
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return raw
+	}
+	doc["provenance"] = prov
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	return out
+}

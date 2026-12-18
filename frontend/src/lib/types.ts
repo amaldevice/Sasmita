@@ -142,6 +142,20 @@ export interface UIComponent {
   columns?: number;
 }
 
+export interface UIProvenance {
+  source?: string;
+  sheet?: string;
+  sql?: string;
+  rowCount?: number;
+}
+
+export interface ProvenanceSelection {
+  kind: 'kpi' | 'chart' | 'table';
+  key: string;
+  label: string;
+  value: string;
+}
+
 export interface UIBlockSpec {
   schemaVersion: string;
   blockId: string;
@@ -152,6 +166,7 @@ export interface UIBlockSpec {
   state?: Record<string, unknown>;
   data?: Record<string, { source?: string; encoding?: string; sha256?: string }>;
   components: UIComponent[];
+  provenance?: UIProvenance;
 }
 
 export interface UIBlock {

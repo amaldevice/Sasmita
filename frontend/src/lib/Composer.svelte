@@ -61,6 +61,23 @@
 
   const ready = $derived(value.trim().length > 0);
   const hasMedia = $derived(attachments.some((item) => item.kind !== 'document'));
+  let inputEl = $state<HTMLTextAreaElement | null>(null);
+
+  function fitInput(): void {
+    if (!inputEl) return;
+    inputEl.style.height = 'auto';
+    inputEl.style.height = `${Math.min(inputEl.scrollHeight, 220)}px`;
+  }
+
+  $effect(() => {
+    void value;
+    fitInput();
+  });
+
+  export function focusInput(): void {
+    fitInput();
+    inputEl?.focus();
+  }
 
   // "/" popover state. The query is derived from the trailing slash token;
   // Esc dismisses it until the text changes again.
@@ -137,13 +154,9 @@
   }
 
   function autosize(node: HTMLTextAreaElement) {
-    const fit = () => {
-      node.style.height = 'auto';
-      node.style.height = `${Math.min(node.scrollHeight, 220)}px`;
-    };
-    fit();
-    node.addEventListener('input', fit);
-    return () => node.removeEventListener('input', fit);
+    fitInput();
+    node.addEventListener('input', fitInput);
+    return () => node.removeEventListener('input', fitInput);
   }
 
   let dragging = $state(false);
@@ -316,6 +329,7 @@
     </div>
   {/if}
   <textarea
+    bind:this={inputEl}
     data-testid="composer-input"
     bind:value
     rows="1"

@@ -41,6 +41,15 @@ type Spec struct {
 	Data          map[string]DataRef         `json:"data,omitempty"`
 	Components    []Component                `json:"components"`
 	Actions       []Action                   `json:"actions,omitempty"`
+	Provenance    *Provenance                `json:"provenance,omitempty"`
+}
+
+// Provenance holds host-recorded query_table metadata for Analis Data UI blocks.
+type Provenance struct {
+	Source   string `json:"source,omitempty"`
+	Sheet    string `json:"sheet,omitempty"`
+	SQL      string `json:"sql,omitempty"`
+	RowCount *int   `json:"rowCount,omitempty"`
 }
 
 // Action is reserved for future typed backend handlers. Tier 1 blocks are
