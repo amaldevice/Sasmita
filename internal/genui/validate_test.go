@@ -443,3 +443,119 @@ func TestWithProvenanceAttachesMetadataWithoutMutatingValidSpec(t *testing.T) {
 		t.Fatalf("unexpected provenance: %+v", res.Spec.Provenance)
 	}
 }
+
+func TestValidateAcceptsMapAndQuoteCheck(t *testing.T) {
+	raw := json.RawMessage(`{
+		"schemaVersion":"sasmita.ui/v1",
+		"blockId":"uib_map_qc",
+		"summary":"Supply chain hubs and verified policy quotes.",
+		"components":[
+			{
+				"id":"route-map",
+				"type":"map",
+				"label":"Rute distribusi",
+				"values":[
+					{"id":"jkt","label":"Jakarta Hub","lat":-6.2088,"lng":106.8456,"stepId":"s1"},
+					{"id":"mdn","label":"Medan Hub","lat":3.5952,"lng":98.6722,"stepId":"s2"}
+				]
+			},
+			{
+				"id":"checks",
+				"type":"quote_check",
+				"label":"Verifikasi kutipan",
+				"values":[
+					{"claim":"Tarif laut naik 24%","status":"verified","source":"Laporan_Margin_2026.pdf","location":"Hal. 13","quote":"Tarif angkutan laut Desember naik 24%"},
+					{"claim":"Standar SLA 48 jam","status":"needs_check","url":"https://example.com/sla","source":"Regulasi Logistik"}
+				]
+			}
+		]
+	}`)
+	if res := Validate(raw); !res.OK {
+		t.Fatalf("valid map/quote_check spec rejected: %s", res.Reason)
+	}
+}
+
+func TestValidateMapAndQuoteCheckFailClosed(t *testing.T) {
+	cases := []struct {
+		name    string
+		spec    string
+		wantKey string
+	}{
+		{
+			"map empty markers",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_m1","summary":"Map.","components":[{"id":"m","type":"map","values":[]}]}`,
+			"marker",
+		},
+		{
+			"map out of range latitude",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_m2","summary":"Map.","components":[{"id":"m","type":"map","values":[{"label":"Bad","lat":95.1,"lng":100}]}]}`,
+			"latitude",
+		},
+		{
+			"map out of range longitude",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_m3","summary":"Map.","components":[{"id":"m","type":"map","values":[{"label":"Bad","lat":0,"lng":-185}]}]}`,
+			"longitude",
+		},
+		{
+			"map missing coordinates",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_m4","summary":"Map.","components":[{"id":"m","type":"map","values":[{"label":"NoPos","lat":0}]}]}`,
+			"coordinates",
+		},
+		{
+			"quote_check missing source and url",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_q1","summary":"QC.","components":[{"id":"q","type":"quote_check","values":[{"claim":"Something","status":"verified"}]}]}`,
+			"source",
+		},
+		{
+			"quote_check rejects unsafe url",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_q2","summary":"QC.","components":[{"id":"q","type":"quote_check","values":[{"claim":"Bad link","status":"verified","url":"javascript:alert(1)"}]}]}`,
+			"url",
+		},
+		{
+			"quote_check invalid status",
+			`{"schemaVersion":"sasmita.ui/v1","blockId":"uib_q3","summary":"QC.","components":[{"id":"q","type":"quote_check","values":[{"claim":"X","status":"invented","source":"doc.pdf"}]}]}`,
+			"status",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := Validate(json.RawMessage(tc.spec))
+			if res.OK {
+				t.Fatal("invalid spec was accepted")
+			}
+			if res.Reason == "" || len(res.Reason) > 120 || !strings.Contains(strings.ToLower(res.Reason), tc.wantKey) {
+				t.Fatalf("reason = %q, want keyword %q", res.Reason, tc.wantKey)
+			}
+		})
+	}
+}
+
+func TestEnforceQuoteCheckSourcesDowngradesUnreturnedURL(t *testing.T) {
+	raw := json.RawMessage(`{
+		"schemaVersion":"sasmita.ui/v1","blockId":"uib_qchk","summary":"Quotes.",
+		"components":[{"id":"q","type":"quote_check","values":[
+			{"claim":"Real result","status":"verified","url":"https://real.example/doc","source":"Real"},
+			{"claim":"Hallucinated","status":"verified","url":"https://fake.example/nope","source":"Fake"}
+		]}]
+	}`)
+	allowed := map[string]bool{"https://real.example/doc": true}
+	out := EnforceQuoteCheckSources(raw, allowed)
+	res := Validate(out)
+	if !res.OK {
+		t.Fatal(res.Reason)
+	}
+	var items []struct {
+		Claim  string `json:"claim"`
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(json.RawMessage(`[`+strings.Join(func() []string {
+		s := make([]string, len(res.Spec.Components[0].Values))
+		for i, v := range res.Spec.Components[0].Values {
+			s[i] = string(v)
+		}
+		return s
+	}(), ",")+`]`), &items)
+	if items[0].Status != "verified" || items[1].Status != "needs_check" {
+		t.Fatalf("items = %+v, want [verified, needs_check]", items)
+	}
+}

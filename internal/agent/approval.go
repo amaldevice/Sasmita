@@ -95,7 +95,8 @@ type agentCheckpoint struct {
 	TurnBudgetNoted bool `json:"turnBudgetNoted,omitempty"`
 	// Revisions carries the bounded revision budget across the pause, so a
 	// resume or restart cannot reset an artifact's attempts to zero (#144).
-	Revisions map[string]*artifactRevision `json:"revisions,omitempty"`
+	Revisions  map[string]*artifactRevision `json:"revisions,omitempty"`
+	SearchURLs map[string]bool              `json:"searchURLs,omitempty"`
 }
 
 func checkpointKey(id string) string { return "approval." + id }
@@ -119,7 +120,7 @@ func (l *loopAgent) saveCheckpoint(ctx context.Context) error {
 	raw, err := json.Marshal(agentCheckpoint{
 		Version: checkpointVersion, Turn: l.inFlight,
 		TurnsUsed: l.turnsUsed, Revisions: l.revisions,
-		TurnBudgetNoted: l.budgetNoted,
+		TurnBudgetNoted: l.budgetNoted, SearchURLs: l.searchURLs,
 	})
 	if err != nil {
 		return fmt.Errorf("checkpoint marshal: %w", err)
@@ -164,6 +165,9 @@ func (l *loopAgent) restoreCheckpoint(ctx context.Context) {
 	}
 	if len(state.Revisions) > 0 {
 		l.revisions = state.Revisions
+	}
+	if len(state.SearchURLs) > 0 {
+		l.searchURLs = state.SearchURLs
 	}
 	l.turnsUsed = state.TurnsUsed
 	l.budgetNoted = state.TurnBudgetNoted

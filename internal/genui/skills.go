@@ -52,4 +52,10 @@ var skillDocs = map[string]string{
 	"guided_form": `guided_form: compact inline preflight form before starting the next Turn. ` +
 		`Requires "values" array (1-8 fields) of {id, label, kind?, options?, min?, max?, step?, placeholder?, default?} ` +
 		`where "kind" is "select" (2-12 options), "text", "number", or "toggle". Optional "source" sets prompt prefix.`,
+	"map": `map: Leaflet marker map without WebGL, synchronized with timeline steps. ` +
+		`Requires "values" array (1-50 markers) of {label, lat, lng, id?, stepId?, detail?} where ` +
+		`lat is -90..90 and lng is -180..180. External map tiles require explicit egress approval; offline vector renders by default.`,
+	"quote_check": `quote_check: claim verification table for Riset Mode linked to evidence_strip and Search results. ` +
+		`Requires "values" array (1-24 items) of {claim, status ("verified" | "needs_check"), source, location?, url?, quote?, evidenceIndex?}. ` +
+		`Never fabricate URLs; unreturned websearch URLs are downgraded to needs_check.`,
 }

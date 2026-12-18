@@ -5,12 +5,25 @@
   interface Props {
     label?: string;
     steps?: Record<string, unknown>[];
+    selectable?: boolean;
+    selectedKey?: string | null;
+    onSelectStep?: (stepKey: string) => void;
   }
-  let { label = '', steps = [] }: Props = $props();
+  let {
+    label = '',
+    steps = [],
+    selectable = false,
+    selectedKey = null,
+    onSelectStep,
+  }: Props = $props();
 
   function stepStatus(step: Record<string, unknown>): 'done' | 'current' | 'pending' {
     if (step.status === 'done' || step.status === 'current') return step.status;
     return 'pending';
+  }
+
+  function stepKey(step: Record<string, unknown>, index: number): string {
+    return typeof step.id === 'string' && step.id ? step.id : String(index);
   }
 </script>
 
@@ -19,13 +32,17 @@
   <ol class="steps">
     {#each steps as step, index (index)}
       {@const status = stepStatus(step)}
+      {@const key = stepKey(step, index)}
+      {@const selected = selectable && selectedKey === key}
       {@const heading = displayValue(step.label ?? step.title ?? '') || rowLabel(step)}
       {@const detail = displayValue(step.detail ?? step.summary ?? '')}
       {@const meta = displayValue(step.meta ?? step.time ?? '')}
       <li
         class="step"
+        class:selected
         data-testid="ui-timeline-step"
         data-status={status}
+        data-selected={selected ? 'true' : undefined}
         aria-current={status === 'current' ? 'step' : undefined}
       >
         <div class="rail" aria-hidden="true">
@@ -35,11 +52,26 @@
           {#if index < steps.length - 1}<span class="connector"></span>{/if}
         </div>
         <div class="content">
-          <div class="row">
-            <span class="title">{heading}</span>
-            {#if meta}<span class="meta num">{meta}</span>{/if}
-          </div>
-          {#if detail}<p class="detail">{detail}</p>{/if}
+          {#if selectable}
+            <button
+              type="button"
+              class="step-btn"
+              aria-pressed={selected}
+              onclick={() => onSelectStep?.(key)}
+            >
+              <div class="row">
+                <span class="title">{heading}</span>
+                {#if meta}<span class="meta num">{meta}</span>{/if}
+              </div>
+              {#if detail}<p class="detail">{detail}</p>{/if}
+            </button>
+          {:else}
+            <div class="row">
+              <span class="title">{heading}</span>
+              {#if meta}<span class="meta num">{meta}</span>{/if}
+            </div>
+            {#if detail}<p class="detail">{detail}</p>{/if}
+          {/if}
         </div>
       </li>
     {/each}
@@ -140,5 +172,21 @@
     color: var(--mute);
     font-size: 12px;
     line-height: 1.45;
+  }
+  .step-btn {
+    width: 100%;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    text-align: left;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .step-btn:hover {
+      background: var(--raise);
+    }
+  }
+  .step.selected .step-btn {
+    border-color: var(--accent);
+    background: var(--violet-wash);
   }
 </style>

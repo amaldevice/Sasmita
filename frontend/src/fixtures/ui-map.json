@@ -1,0 +1,88 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-11-26T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-11-26T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "ui.block",
+    "timestamp": "2026-11-26T10:00:00.400Z",
+    "payload": {
+      "version": 1,
+      "schemaVersion": "sasmita.ui/v1",
+      "blockId": "uib_map",
+      "spec": {
+        "schemaVersion": "sasmita.ui/v1",
+        "blockId": "uib_map",
+        "kind": "interactive",
+        "title": "Rute distribusi Sumatera",
+        "summary": "Dua hub logistik tersinkron dengan urutan inspeksi lapangan.",
+        "components": [
+          {
+            "id": "hub-map",
+            "type": "map",
+            "label": "Peta hub logistik",
+            "values": [
+              {
+                "id": "jkt",
+                "label": "Jakarta Hub",
+                "lat": -6.2088,
+                "lng": 106.8456,
+                "stepId": "step-1",
+                "detail": "Titik keberangkatan kontainer Q4"
+              },
+              {
+                "id": "mdn",
+                "label": "Medan Hub",
+                "lat": 3.5952,
+                "lng": 98.6722,
+                "stepId": "step-2",
+                "detail": "Celah pencatatan subsidi ongkir Desember"
+              }
+            ]
+          },
+          {
+            "id": "route-steps",
+            "type": "timeline",
+            "label": "Urutan verifikasi",
+            "values": [
+              { "id": "step-1", "label": "Audit manifes Jakarta Hub", "status": "done", "meta": "Tahap 1" },
+              {
+                "id": "step-2",
+                "label": "Periksa tarif cabang Medan Hub",
+                "status": "current",
+                "detail": "Selisih ongkir Desember",
+                "meta": "Tahap 2"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "model.text_delta",
+    "timestamp": "2026-11-26T10:00:00.700Z",
+    "payload": { "version": 1, "text": "Peta rute dan langkah verifikasi siap ditinjau." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "run.completed",
+    "timestamp": "2026-11-26T10:00:00.900Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

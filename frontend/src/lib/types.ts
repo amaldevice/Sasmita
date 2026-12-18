@@ -126,7 +126,9 @@ export interface UIComponent {
     | 'evidence_strip'
     | 'timeline'
     | 'follow_ups'
-    | 'guided_form';
+    | 'guided_form'
+    | 'map'
+    | 'quote_check';
   tone?: 'info' | 'warning' | 'critical' | string;
   label?: string;
   bind?: string;

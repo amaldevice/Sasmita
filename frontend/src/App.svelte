@@ -369,6 +369,11 @@
   function citeSource(key: string, n: number): void {
     sourcePanels = reduceSourcePanels(sourcePanels, { type: 'cite', key, n });
   }
+
+  function citeSourceByUrl(key: string, sources: SearchSource[], targetUrl: string): void {
+    const hit = sources.find((item) => item.url === targetUrl);
+    if (hit) citeSource(key, hit.n);
+  }
   // Ticket #136: the thread follows streaming output while the reader stays at
   // the bottom; scrolling up pins the view so new text does not yank it away.
   const STICK_THRESHOLD_PX = 72;
@@ -1697,6 +1702,23 @@
     return run.runId || runs.find((record) => record.conversationId === selectedId)?.runId;
   }
 
+  function citeSourceForBlock(blockId: string, url: string): void {
+    const owner = detail?.messages.find((message) =>
+      message.blocks?.some((item) => item.blockId === blockId),
+    );
+    if (owner && !streamedVisible) {
+      citeSourceByUrl(owner.id, sourcesByRun[owner.runId ?? ''] ?? [], url);
+      return;
+    }
+    if (run.blocks.some((item) => item.blockId === blockId)) {
+      citeSourceByUrl(`live:${selectedId}`, run.sources, url);
+      return;
+    }
+    if (owner) {
+      citeSourceByUrl(owner.id, sourcesByRun[owner.runId ?? ''] ?? [], url);
+    }
+  }
+
   function isHistoricalBlock(blockId: string): boolean {
     const index = threadMessages.findIndex((item) =>
       item.blocks?.some((b) => b.blockId === blockId),
@@ -2402,6 +2424,8 @@
                         onStateCommit={saveUIState}
                         onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
                         onOpenArtifact={(id) => void openArtifactById(id)}
+                        onCiteUrl={(url) =>
+                          citeSourceByUrl(message.id, sourcesByRun[message.runId ?? ''] ?? [], url)}
                         onContinueTurn={(prompt) => send(prompt)}
                       />
                     {/each}
@@ -2571,6 +2595,7 @@
                       onStateCommit={saveUIState}
                       onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
                       onOpenArtifact={(id) => void openArtifactById(id)}
+                      onCiteUrl={(url) => citeSourceByUrl(livePanelKey, run.sources, url)}
                       onContinueTurn={(prompt) => send(prompt)}
                     />
                   {/each}
@@ -3368,6 +3393,7 @@
               onStateDraft={applyUIStatePatch}
               onStateCommit={saveUIState}
               onOpenArtifact={(id) => void openArtifactById(id)}
+              onCiteUrl={(url) => citeSourceForBlock(panelUIBlock.blockId, url)}
               onContinueTurn={(prompt) => send(prompt)}
             />
           {/key}

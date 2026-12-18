@@ -1,0 +1,110 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-11-26T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-11-26T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "tool.executed",
+    "timestamp": "2026-11-26T10:00:00.250Z",
+    "payload": {
+      "version": 1,
+      "callId": "call-ws-1",
+      "name": "websearch",
+      "executed": true,
+      "output": "{\"results\":[{\"title\":\"Portal Regulasi Tarif Logistik\",\"url\":\"https://regulasi.example/tarif\",\"excerpt\":\"Batas tarif angkutan laut regional tahun 2026.\"}]}",
+      "status": "executed"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "ui.block",
+    "timestamp": "2026-11-26T10:00:00.450Z",
+    "payload": {
+      "version": 1,
+      "schemaVersion": "sasmita.ui/v1",
+      "blockId": "uib_quotecheck",
+      "spec": {
+        "schemaVersion": "sasmita.ui/v1",
+        "blockId": "uib_quotecheck",
+        "kind": "static",
+        "title": "Audit kutipan regulasi & laporan",
+        "summary": "Perbandingan klaim terhadap dokumen internal dan Search result.",
+        "components": [
+          {
+            "id": "quotes",
+            "type": "quote_check",
+            "label": "Status verifikasi kutipan",
+            "values": [
+              {
+                "claim": "Tarif angkutan laut rute barat naik 24% pada Desember.",
+                "status": "verified",
+                "source": "Laporan_Margin_2026.pdf",
+                "location": "Hal. 13",
+                "quote": "Tarif angkutan laut Desember naik 24% di rute barat.",
+                "evidenceIndex": 0
+              },
+              {
+                "claim": "Penyesuaian batas atas tarif regional berlaku mulai Q4.",
+                "status": "verified",
+                "source": "Portal Regulasi Tarif Logistik",
+                "url": "https://regulasi.example/tarif",
+                "quote": "Batas tarif angkutan laut regional tahun 2026."
+              },
+              {
+                "claim": "Estimasi penghematan rute Kalimantan mencapai 18%.",
+                "status": "needs_check",
+                "source": "Catatan_Internal.docx",
+                "location": "Bag. 2",
+                "quote": "Angka 18% belum dikonfirmasi dari realisasi gudang."
+              }
+            ]
+          },
+          {
+            "id": "evidence",
+            "type": "evidence_strip",
+            "label": "Sumber terikat",
+            "values": [
+              {
+                "source": "Laporan_Margin_2026.pdf",
+                "location": "Hal. 13",
+                "excerpt": "Tarif angkutan laut Desember naik 24% di rute barat."
+              },
+              {
+                "source": "Catatan_Internal.docx",
+                "location": "Bag. 2",
+                "excerpt": "Angka 18% belum dikonfirmasi dari realisasi gudang."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "model.text_delta",
+    "timestamp": "2026-11-26T10:00:00.700Z",
+    "payload": { "version": 1, "text": "Dua klaim terverifikasi sumber, satu klaim perlu cek manual [1]." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 6,
+    "type": "run.completed",
+    "timestamp": "2026-11-26T10:00:00.900Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]
