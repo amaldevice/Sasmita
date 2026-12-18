@@ -1,0 +1,141 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-12-18T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-12-18T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "tool.executed",
+    "timestamp": "2026-12-18T10:00:00.200Z",
+    "payload": {
+      "version": 1,
+      "callId": "call-ws-break",
+      "name": "websearch",
+      "executed": true,
+      "output": "{\"results\":[{\"title\":\"Northwind Compliance Appendix\",\"url\":\"https://documentation.northwind-industries-holdings.example.com/compliance/2026/q4/shipping-surcharge-appendix-v2\",\"excerpt\":\"Tarif batas atas.\"}]}",
+      "status": "executed"
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "ui.block",
+    "timestamp": "2026-12-18T10:00:00.400Z",
+    "payload": {
+      "version": 1,
+      "schemaVersion": "sasmita.ui/v1",
+      "blockId": "uib_break",
+      "spec": {
+        "schemaVersion": "sasmita.ui/v1",
+        "blockId": "uib_break",
+        "kind": "static",
+        "title": "Uji batas ekstrem UI Tier 1",
+        "summary": "Dataset terburuk dengan nama berkas tanpa spasi, URL panjang, dan label majemuk.",
+        "components": [
+          {
+            "id": "b-callout",
+            "type": "callout",
+            "label": "Peringatan_Inkonsistensi_Data_Cabang_Medan_Q4_2026",
+            "source": "Laporan_Konsolidasi_Keuangan_Tahunan_Regional_Sumatera_2026_Final_Rev4_Reviewed.xlsx tidak memuat rincian subsidi Desember; angka bersih memakai estimasi rata-rata kuartal sebelumnya.",
+            "tone": "warning"
+          },
+          {
+            "id": "b-evidence",
+            "type": "evidence_strip",
+            "label": "Sumber terikat ekstrem",
+            "values": [
+              {
+                "source": "Laporan_Konsolidasi_Keuangan_Tahunan_Regional_Sumatera_2026_Final_Rev4_Reviewed.xlsx",
+                "location": "Sheet_Rekonsiliasi_Q4_Branch_Medan",
+                "excerpt": "TotalSelisihBiayaAngkutanLautAntarPulau_2026_Q4=Rp1.160.000.000"
+              },
+              {
+                "source": "J",
+                "excerpt": "Minimal 1-huruf sumber tanpa lokasi."
+              }
+            ]
+          },
+          {
+            "id": "b-quote",
+            "type": "quote_check",
+            "label": "Verifikasi kutipan ekstrem",
+            "values": [
+              {
+                "claim": "Klaim_Audit_Regulasi_Tarif_Surcharge_Ekspedisi_Nusantara_Q4_2026_Tanpa_Pemisah_Kata melampaui batas wajar.",
+                "status": "verified",
+                "source": "Northwind Compliance Appendix — Aleksandr Wiśniewski-Kowalczyk",
+                "location": "Lampiran_Regulasi_2026_Rev3",
+                "url": "https://documentation.northwind-industries-holdings.example.com/compliance/2026/q4/shipping-surcharge-appendix-v2"
+              }
+            ]
+          },
+          {
+            "id": "b-timeline",
+            "type": "timeline",
+            "label": "Urutan verifikasi panjang",
+            "values": [
+              {
+                "id": "hub-extreme",
+                "label": "Gudang_LogistikHub_ĐàNẵng_📦_WilayahBarat_2026_AuditLengkap",
+                "detail": "Rincian rekonsiliasi kontainer tanpa-spasi-panjang-untuk-menguji-wrapping-di-kontainer-360px",
+                "status": "current",
+                "meta": "TAHAP_AUDIT_001_Q4"
+              }
+            ]
+          },
+          {
+            "id": "b-map",
+            "type": "map",
+            "label": "Peta label panjang",
+            "values": [
+              {
+                "id": "pin-extreme",
+                "stepId": "hub-extreme",
+                "label": "Gudang_LogistikHub_ĐàNẵng_📦_WilayahBarat_2026",
+                "lat": 3.5952,
+                "lng": 98.6722,
+                "detail": "Koordinat verifikasi https://maps.example.test/hub/Gudang_LogistikHub_WilayahBarat_2026"
+              }
+            ]
+          },
+          {
+            "id": "b-follow",
+            "type": "follow_ups",
+            "label": "Tindak lanjut ekstrem",
+            "values": [
+              {
+                "label": "Bandingkan selisih subsidi ongkos kirim cabang Medan Q3 vs Q4 secara terperinci melalui Laporan_Konsolidasi_Keuangan_Tahunan_Regional_Sumatera_2026_Final_Rev4_Reviewed.xlsx",
+                "prompt": "Bandingkan selisih ongkir cabang Medan Q3 vs Q4."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 5,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-18T10:00:00.600Z",
+    "payload": { "version": 1, "text": "Semua permukaan dirender tanpa overflow horizontal." }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 6,
+    "type": "run.completed",
+    "timestamp": "2026-12-18T10:00:00.800Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

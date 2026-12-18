@@ -160,6 +160,7 @@
       btn.setAttribute('data-testid', `map-marker-${m.id}`);
       btn.setAttribute('aria-label', m.label);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.title = m.label;
       btn.textContent = m.label;
       L.DomEvent.disableClickPropagation(btn);
       btn.onclick = (event) => {
@@ -396,6 +397,9 @@
   }
   .canvas :global(.map-pin) {
     transform: translate(-50%, -100%);
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding: 3px 8px;
     border: 1px solid var(--line-strong);
     border-radius: 999px;
@@ -424,6 +428,11 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
+    min-width: 0;
+  }
+  .detail-head strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .coords {
     color: var(--mute);
@@ -433,6 +442,7 @@
   }
   .detail-copy {
     margin: 3px 0 0;
+    overflow-wrap: anywhere;
     color: var(--mute);
     line-height: 1.45;
   }

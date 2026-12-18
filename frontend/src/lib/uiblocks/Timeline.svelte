@@ -148,12 +148,17 @@
     padding-bottom: 0;
   }
   .row {
+    min-width: 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    gap: 4px 12px;
   }
   .title {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
     color: var(--text);
     font-size: 13px;
     line-height: 1.45;
@@ -162,19 +167,23 @@
     color: var(--mute);
   }
   .meta {
-    flex: none;
+    flex: 0 1 auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     color: var(--faint);
     font-family: var(--mono);
     font-size: 11px;
   }
   .detail {
     margin: 2px 0 0;
+    overflow-wrap: anywhere;
     color: var(--mute);
     font-size: 12px;
     line-height: 1.45;
   }
   .step-btn {
     width: 100%;
+    min-width: 0;
     padding: 4px 8px;
     border: 1px solid transparent;
     border-radius: 7px;

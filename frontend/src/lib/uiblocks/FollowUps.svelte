@@ -60,8 +60,8 @@
         title={detail || chipPrompt(item)}
         onclick={() => void activate(item)}
       >
-        <span>{text}</span>
-        <Icon name="right" size={13} />
+        <span class="chip-label">{text}</span>
+        <span class="chip-arrow"><Icon name="right" size={13} /></span>
       </button>
     {/each}
   </div>
@@ -75,11 +75,15 @@
   }
   .head {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 10px;
+    gap: 4px 10px;
+    min-width: 0;
   }
   .caption {
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--text);
     font-size: 13px;
     font-weight: 500;
@@ -94,6 +98,7 @@
     gap: 8px;
   }
   .chip {
+    max-width: 100%;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -107,6 +112,14 @@
     transition:
       border-color 140ms var(--ease-out),
       background-color 140ms var(--ease-out);
+  }
+  .chip-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .chip-arrow {
+    flex: none;
+    display: inline-flex;
   }
   @media (hover: hover) and (pointer: fine) {
     .chip:hover:not(:disabled) {

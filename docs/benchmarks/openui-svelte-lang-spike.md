@@ -56,6 +56,25 @@ Proyeksi total chat packaged MyGo saat OpenUI aktif (`~117.8 MB` baseline + `+10
 
 > **Catatan kejujuran:** Pengukuran RSS packaged `Sasmita.app` menggunakan kondisi idle dengan database kosong (WebKit XPC process sharing macOS membuat atribusi XPC bersifat inferensial), sedangkan delta aktif OpenUI diukur melalui production preview bundle pada Chromium. Tingkat kepatuhan generasi OpenUI Lang oleh model ACP nyata tanpa OpenUI Gateway (mis. Claude CLI / Codex CLI / model lokal) masih memerlukan run live terpisah seperti gate S3 (`docs/benchmarks/s3-tool-visual.md`).
 
+### 4. Pengukuran Waktu Startup `Sasmita.app` (`≤2 s` Target)
+
+3 sampel peluncuran binary packaged `build/darwin-arm64/Sasmita.app/Contents/MacOS/Sasmita` dengan database terisolasi (`polling` `ps` 50 ms hingga proses `Sasmita` dan `WebKit.WebContent` XPC aktif > 2 MB):
+
+| Run | Startup → WebContent Ready | `Sasmita` RSS | `WebContent` RSS | Sum RSS | Target |
+|---|---:|---:|---:|---:|---|
+| 1 (launch pertama pasca-build) | `1.607 ms` (`1,61 s`) | `111.488 KB` | `9.504 KB` | `118,2 MB` | `≤2 s` / `≤150 MB` |
+| 2 | `560 ms` (`0,56 s`) | `111.568 KB` | `6.496 KB` | `115,3 MB` | `≤2 s` / `≤150 MB` |
+| 3 | `329 ms` (`0,33 s`) | `118.320 KB` | `11.920 KB` | `127,2 MB` | `≤2 s` / `≤150 MB` |
+
+Seluruh run berada di bawah batas `2 s` (median **`560 ms`**). Caveat: metrik mengukur kesiapan proses `Sasmita` + XPC `WebContent` pada sistem lokal tanpa autentikasi UI penuh.
+
+### 5. Stress Test UI Ekstrem (`break-ui`, Epic `#244`)
+
+Fixture skenario terburuk ([ui-break.json](../../frontend/src/fixtures/ui-break.json)) diuji lewat [break-ui.spec.ts](../../frontend/tests/break-ui.spec.ts) pada viewport sempit (`440px` sidebar terlipat ≈ kontainer `~352px`) maupun desktop (`1280px` inline & Split Workbench):
+
+- Berkas panjang tanpa spasi + sheet name (`EvidenceStrip`, `Callout`), URL panjang + klaim tanpa spasi + badge status (`QuoteCheck`), teks multi-aksara + emoji (`Timeline`, `MapView`), dan label action panjang (`FollowUps`, `ConceptCard`, `EmptyState`).
+- Verifikasi otomatis memastikan `0` horizontal overflow (`scrollWidth <= clientWidth + 2`), badge tidak keluar kartu, tooltip `title` utuh pada elemen terpotong (`ellipsis`), dan `0` page error.
+
 ## Rekomendasi: **GO (Scoped)**
 
 **Keputusan: GO dengan batasan ruang lingkup yang sudah diimplementasikan:**
