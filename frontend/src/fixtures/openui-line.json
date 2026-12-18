@@ -1,0 +1,33 @@
+[
+  {
+    "runId": "RUN_ID",
+    "seq": 1,
+    "type": "run.queued",
+    "timestamp": "2026-12-18T10:00:00.000Z",
+    "payload": { "version": 1, "status": "queued" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 2,
+    "type": "run.started",
+    "timestamp": "2026-12-18T10:00:00.010Z",
+    "payload": { "version": 1, "status": "running" }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 3,
+    "type": "model.text_delta",
+    "timestamp": "2026-12-18T10:00:00.050Z",
+    "payload": {
+      "version": 1,
+      "text": "Berikut tren margin wilayah dari agen:\n\n```openui-lang\nroot = UIBlock(\"Tren Margin Wilayah\", \"Grafik garis margin lima bulan\", [c1])\nc1 = Chart(\"Margin per wilayah (%)\", \"line\", [{\"label\": \"Jan\", \"value\": 12.4}, {\"label\": \"Feb\", \"value\": 9.8}, {\"label\": \"Mar\", \"value\": -3.2}, {\"label\": \"Apr\", \"value\": 14.1}, {\"label\": \"Mei\", \"value\": 18.6}])\n```\nMargin kembali positif setelah Maret."
+    }
+  },
+  {
+    "runId": "RUN_ID",
+    "seq": 4,
+    "type": "run.completed",
+    "timestamp": "2026-12-18T10:00:00.400Z",
+    "payload": { "version": 1, "status": "completed" }
+  }
+]

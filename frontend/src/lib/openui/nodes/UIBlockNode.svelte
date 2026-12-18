@@ -22,24 +22,25 @@
 
 <style>
   .openui-block {
-    margin: 12px 0;
-    padding: 14px 16px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-card);
-    background: var(--surface);
+    max-width: 760px;
+    margin: 16px 0 20px;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
   }
   .openui-head {
-    margin-bottom: 10px;
+    margin-bottom: 14px;
   }
   .openui-title {
-    margin: 0;
-    font-size: 14px;
+    margin: 0 0 4px;
+    font-size: 17px;
     font-weight: 600;
     color: var(--text);
   }
   .openui-summary {
-    margin: 3px 0 0;
-    font-size: 12.5px;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
     color: var(--mute);
   }
   .openui-body {

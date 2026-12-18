@@ -7,9 +7,9 @@
     props: {
       label: string;
       variant?: 'bar' | 'line';
-      points?: { label: string; value: number; series?: string }[];
+      points?: { label: string; value: number }[];
     };
   } = $props();
 </script>
 
-<Chart label={props.label} points={props.points ?? []} />
+<Chart label={props.label} variant={props.variant ?? 'bar'} points={props.points ?? []} />

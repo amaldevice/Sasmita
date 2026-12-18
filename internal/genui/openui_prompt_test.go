@@ -29,4 +29,8 @@ func TestOpenUIInlinePromptCoversTier1Components(t *testing.T) {
 			t.Fatalf("OpenUIInlinePrompt missing %q", needle)
 		}
 	}
+	// #261: multi-series is not rendered; the prompt must not advertise it.
+	if strings.Contains(prompt, "series") {
+		t.Fatal("OpenUIInlinePrompt advertises Chart series, which is not rendered")
+	}
 }
