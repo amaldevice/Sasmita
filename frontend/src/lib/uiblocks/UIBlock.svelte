@@ -37,6 +37,7 @@
     selectedDatum?: ProvenanceSelection | null;
     onSelectDatum?: (blockId: string, selection: ProvenanceSelection | null) => void;
     onExpand?: () => void;
+    onCollapse?: () => void;
     onOpenArtifact?: (artifactId: string) => void;
     onCiteUrl?: (url: string) => void;
     onContinueTurn?: (prompt: string) => Promise<void> | void;
@@ -53,6 +54,7 @@
     selectedDatum = undefined,
     onSelectDatum,
     onExpand,
+    onCollapse,
     onOpenArtifact,
     onCiteUrl,
     onContinueTurn,
@@ -75,6 +77,11 @@
   const activeSelection = $derived(
     selectedDatum !== undefined ? selectedDatum : localSelectedDatum,
   );
+
+  // #262: in the thread while this block is open in the workbench, render
+  // only the head + a docked notice. This component stays mounted so
+  // uiState/commitState/loadedDataKey survive; heavy children unmount.
+  const docked = $derived(expanded && !inWorkbench);
 
   const provenance = $derived(block.spec?.provenance ?? null);
   const hasMapComponent = $derived(Boolean(block.spec?.components.some((c) => c.type === 'map')));
@@ -267,6 +274,12 @@
 
   onDestroy(flushOnDestroy);
 
+  // #262: docking must not lose an edit still inside the 300ms debounce.
+  $effect(() => {
+    if (!docked) return;
+    untrack(() => flushOnDestroy());
+  });
+
   /** View-local update first, debounced persistence second. Never a model call. */
   function commit(bind: string | undefined, value: unknown): void {
     uiState = withState(uiState, bind, value);
@@ -315,157 +328,163 @@
           class="panel-trigger"
           data-testid="ui-block-expand"
           aria-expanded={expanded}
-          aria-label={i18n.t('openInWorkbench')}
-          title={i18n.t('openInWorkbench')}
-          onclick={onExpand}
+          aria-label={docked ? i18n.t('closeWorkbench') : i18n.t('openInWorkbench')}
+          title={docked ? i18n.t('closeWorkbench') : i18n.t('openInWorkbench')}
+          onclick={docked ? onCollapse : onExpand}
         >
           <Icon name="canvas" size={14} />
         </button>
       {/if}
     </div>
 
-    <div class="controls">
-      {#each block.spec.components.filter( (c) => ['tabs', 'slider', 'toggle'].includes(c.type) ) as component (component.id)}
-        {#if component.type === 'tabs'}
-          <div class="control" data-testid="ui-control-tabs">
-            <span class="label">{component.label}</span>
-            <div class="segmented" role="group" aria-label={component.label}>
-              {#each component.options ?? [] as option (option)}
-                <button
-                  type="button"
-                  class:active={String(valueOf(component.bind) ?? '') === option}
-                  data-testid={`ui-tab-${option}`}
-                  onclick={() => commit(component.bind, option)}>{option}</button
-                >
-              {/each}
+    {#if docked}
+      <p class="docked-note" data-testid="ui-block-docked">{i18n.t('workbenchDocked')}</p>
+    {:else}
+      <div class="controls">
+        {#each block.spec.components.filter( (c) => ['tabs', 'slider', 'toggle'].includes(c.type) ) as component (component.id)}
+          {#if component.type === 'tabs'}
+            <div class="control" data-testid="ui-control-tabs">
+              <span class="label">{component.label}</span>
+              <div class="segmented" role="group" aria-label={component.label}>
+                {#each component.options ?? [] as option (option)}
+                  <button
+                    type="button"
+                    class:active={String(valueOf(component.bind) ?? '') === option}
+                    data-testid={`ui-tab-${option}`}
+                    onclick={() => commit(component.bind, option)}>{option}</button
+                  >
+                {/each}
+              </div>
             </div>
-          </div>
-        {:else if component.type === 'slider'}
-          <label class="control" data-testid="ui-control-slider">
-            <span class="label"
-              >{component.label}
-              <span class="num">{displayValue(valueOf(component.bind))}</span></span
-            >
-            <input
-              type="range"
-              data-testid="ui-slider"
-              min={component.min ?? 0}
-              max={component.max ?? 100}
-              step={component.step ?? 1}
-              value={Number(valueOf(component.bind) ?? component.min ?? 0)}
-              oninput={(event) => commit(component.bind, Number(event.currentTarget.value))}
-            />
-          </label>
-        {:else if component.type === 'toggle'}
-          <label class="control" data-testid="ui-control-toggle">
-            <input
-              type="checkbox"
-              data-testid="ui-toggle"
-              checked={Boolean(valueOf(component.bind))}
-              onchange={(event) => commit(component.bind, event.currentTarget.checked)}
-            />
-            <span class="label">{component.label}</span>
-          </label>
-        {/if}
-      {/each}
-    </div>
+          {:else if component.type === 'slider'}
+            <label class="control" data-testid="ui-control-slider">
+              <span class="label"
+                >{component.label}
+                <span class="num">{displayValue(valueOf(component.bind))}</span></span
+              >
+              <input
+                type="range"
+                data-testid="ui-slider"
+                min={component.min ?? 0}
+                max={component.max ?? 100}
+                step={component.step ?? 1}
+                value={Number(valueOf(component.bind) ?? component.min ?? 0)}
+                oninput={(event) => commit(component.bind, Number(event.currentTarget.value))}
+              />
+            </label>
+          {:else if component.type === 'toggle'}
+            <label class="control" data-testid="ui-control-toggle">
+              <input
+                type="checkbox"
+                data-testid="ui-toggle"
+                checked={Boolean(valueOf(component.bind))}
+                onchange={(event) => commit(component.bind, event.currentTarget.checked)}
+              />
+              <span class="label">{component.label}</span>
+            </label>
+          {/if}
+        {/each}
+      </div>
 
-    <div class="visuals">
-      {#each block.spec.components.filter((c) => !['tabs', 'slider', 'toggle'].includes(c.type)) as component (`${block.blockId}:${component.id}`)}
-        {#if component.type === 'chart'}
-          <Chart
-            label={`${component.label ?? ''}${resolution ? ` (${resolution})` : ''}`}
-            points={chartPointsFor(component)}
-            selectable={Boolean(provenance)}
-            selectedKey={activeSelection?.key ?? null}
-            onSelect={selectDatum}
-          />
-        {:else if component.type === 'table'}
-          {@const rows = filteredTableRows(component.dataRef ? dataRows : (component.values ?? []))}
-          <Table
-            label={component.label}
-            {rows}
-            selectable={Boolean(provenance)}
-            selectedKey={activeSelection?.key ?? null}
-            onSelect={selectDatum}
-          />
-        {:else if component.type === 'mermaid'}
-          <Mermaid label={component.label} source={component.source} />
-        {:else if component.type === 'kpi'}
-          <Kpi
-            label={component.label}
-            metrics={component.values ?? []}
-            selectable={Boolean(provenance)}
-            selectedKey={activeSelection?.key ?? null}
-            onSelect={selectDatum}
-          />
-        {:else if component.type === 'math'}
-          <Math label={component.label} source={component.source} />
-        {:else if component.type === 'callout'}
-          <Callout label={component.label} source={component.source} tone={component.tone} />
-        {:else if component.type === 'evidence_strip'}
-          <EvidenceStrip
-            label={component.label}
-            items={component.values ?? []}
-            selectedIndex={selectedEvidenceIndex}
-            onSelect={selectEvidenceItem}
-            {onOpenArtifact}
-          />
-        {:else if component.type === 'timeline'}
-          <Timeline
-            label={component.label}
-            steps={component.values ?? []}
-            selectable={hasMapComponent}
-            selectedKey={activeMapStepKey}
-            onSelectStep={(key) => (activeMapStepKey = key)}
-          />
-        {:else if component.type === 'map'}
-          {#if MapViewComp}
-            <MapViewComp
+      <div class="visuals">
+        {#each block.spec.components.filter((c) => !['tabs', 'slider', 'toggle'].includes(c.type)) as component (`${block.blockId}:${component.id}`)}
+          {#if component.type === 'chart'}
+            <Chart
+              label={`${component.label ?? ''}${resolution ? ` (${resolution})` : ''}`}
+              points={chartPointsFor(component)}
+              selectable={Boolean(provenance)}
+              selectedKey={activeSelection?.key ?? null}
+              onSelect={selectDatum}
+            />
+          {:else if component.type === 'table'}
+            {@const rows = filteredTableRows(
+              component.dataRef ? dataRows : (component.values ?? []),
+            )}
+            <Table
               label={component.label}
-              markers={component.values ?? []}
-              activeStepKey={activeMapStepKey}
+              {rows}
+              selectable={Boolean(provenance)}
+              selectedKey={activeSelection?.key ?? null}
+              onSelect={selectDatum}
+            />
+          {:else if component.type === 'mermaid'}
+            <Mermaid label={component.label} source={component.source} />
+          {:else if component.type === 'kpi'}
+            <Kpi
+              label={component.label}
+              metrics={component.values ?? []}
+              selectable={Boolean(provenance)}
+              selectedKey={activeSelection?.key ?? null}
+              onSelect={selectDatum}
+            />
+          {:else if component.type === 'math'}
+            <Math label={component.label} source={component.source} />
+          {:else if component.type === 'callout'}
+            <Callout label={component.label} source={component.source} tone={component.tone} />
+          {:else if component.type === 'evidence_strip'}
+            <EvidenceStrip
+              label={component.label}
+              items={component.values ?? []}
+              selectedIndex={selectedEvidenceIndex}
+              onSelect={selectEvidenceItem}
+              {onOpenArtifact}
+            />
+          {:else if component.type === 'timeline'}
+            <Timeline
+              label={component.label}
+              steps={component.values ?? []}
+              selectable={hasMapComponent}
+              selectedKey={activeMapStepKey}
               onSelectStep={(key) => (activeMapStepKey = key)}
             />
+          {:else if component.type === 'map'}
+            {#if MapViewComp}
+              <MapViewComp
+                label={component.label}
+                markers={component.values ?? []}
+                activeStepKey={activeMapStepKey}
+                onSelectStep={(key) => (activeMapStepKey = key)}
+              />
+            {/if}
+          {:else if component.type === 'quote_check'}
+            <QuoteCheck
+              label={component.label}
+              items={component.values ?? []}
+              selectedIndex={selectedQuoteIndex}
+              onSelectItem={selectQuoteItem}
+            />
+          {:else if component.type === 'follow_ups'}
+            <FollowUps
+              label={component.label}
+              items={component.values ?? []}
+              disabled={actionsDisabled}
+              historical={historicalTurn}
+              onTrigger={onContinueTurn}
+            />
+          {:else if component.type === 'guided_form'}
+            <GuidedForm
+              blockId={block.blockId}
+              label={component.label}
+              source={component.source}
+              fields={component.values ?? []}
+              disabled={actionsDisabled}
+              historical={historicalTurn}
+              onTrigger={onContinueTurn}
+            />
           {/if}
-        {:else if component.type === 'quote_check'}
-          <QuoteCheck
-            label={component.label}
-            items={component.values ?? []}
-            selectedIndex={selectedQuoteIndex}
-            onSelectItem={selectQuoteItem}
-          />
-        {:else if component.type === 'follow_ups'}
-          <FollowUps
-            label={component.label}
-            items={component.values ?? []}
-            disabled={actionsDisabled}
-            historical={historicalTurn}
-            onTrigger={onContinueTurn}
-          />
-        {:else if component.type === 'guided_form'}
-          <GuidedForm
-            blockId={block.blockId}
-            label={component.label}
-            source={component.source}
-            fields={component.values ?? []}
-            disabled={actionsDisabled}
-            historical={historicalTurn}
-            onTrigger={onContinueTurn}
-          />
-        {/if}
-      {/each}
-    </div>
+        {/each}
+      </div>
 
-    {#if provenance}
-      {@const primaryTable = block.spec.components.find((c) => c.type === 'table')}
-      {@const visibleRows = primaryTable
-        ? filteredTableRows(primaryTable.dataRef ? dataRows : (primaryTable.values ?? [])).length
-        : null}
-      <ProvenanceInspector {provenance} selected={activeSelection} {visibleRows} />
+      {#if provenance}
+        {@const primaryTable = block.spec.components.find((c) => c.type === 'table')}
+        {@const visibleRows = primaryTable
+          ? filteredTableRows(primaryTable.dataRef ? dataRows : (primaryTable.values ?? [])).length
+          : null}
+        <ProvenanceInspector {provenance} selected={activeSelection} {visibleRows} />
+      {/if}
+
+      {#if showErrors}<p class="note" data-testid="ui-local-note">{i18n.t('localErrors')}</p>{/if}
     {/if}
-
-    {#if showErrors}<p class="note" data-testid="ui-local-note">{i18n.t('localErrors')}</p>{/if}
   </article>
 {/if}
 
@@ -580,6 +599,12 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+  .docked-note {
+    margin: 0;
+    padding: 6px 0;
+    color: var(--mute);
+    font-size: 13px;
   }
   .note,
   .hint {

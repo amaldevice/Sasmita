@@ -89,6 +89,17 @@ test('OpenUI ui-block matches Tier 1 ui-block container and title size', async (
           titleSize: title ? getComputedStyle(title).fontSize : null,
         };
       }, titleSelector);
+  // The live->persisted swap replaces the block node; retry until styles read.
+  const collectStable = async (selector: string, titleSelector: string) => {
+    let result: Awaited<ReturnType<typeof collect>> | null = null;
+    await expect
+      .poll(async () => {
+        result = await collect(selector, titleSelector);
+        return result.top !== '' && result.titleSize !== null;
+      })
+      .toBe(true);
+    return result!;
+  };
 
   await page.goto('/?fake=1&ui=openui');
   await page.getByTestId('composer-input').fill('Ringkas margin Q4');
@@ -98,7 +109,7 @@ test('OpenUI ui-block matches Tier 1 ui-block container and title size', async (
   await expect(
     page.locator('[data-testid="openui-surface"] [data-testid="ui-chart"]'),
   ).toHaveAttribute('data-variant', 'bar');
-  const openuiStyles = await collect(
+  const openuiStyles = await collectStable(
     '[data-testid="openui-surface"] [data-testid="ui-block"]',
     '.openui-title',
   );
@@ -111,7 +122,7 @@ test('OpenUI ui-block matches Tier 1 ui-block container and title size', async (
   const tier1Block = page.getByTestId('thread').getByTestId('ui-block');
   await expect(tier1Block).toBeVisible();
   await expect(tier1Block.getByTestId('ui-chart')).toHaveAttribute('data-variant', 'bar');
-  const tier1Styles = await collect('[data-testid="thread"] [data-testid="ui-block"]', 'h2');
+  const tier1Styles = await collectStable('[data-testid="thread"] [data-testid="ui-block"]', 'h2');
 
   expect(openuiStyles).toEqual(tier1Styles);
 });

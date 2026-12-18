@@ -1128,8 +1128,44 @@
     await refreshArtifacts();
   }
 
-  function closePanel() {
+  // #262: docking/undocking a UI block shrinks/grows it in the thread.
+  // WebKit has no scroll anchoring, so keep the block head at the same
+  // viewport offset by correcting threadEl.scrollTop after the swap.
+  function threadBlockEl(blockId: string): HTMLElement | null {
+    if (!threadEl) return null;
+    for (const el of threadEl.querySelectorAll<HTMLElement>('[data-block-id]')) {
+      if (el.getAttribute('data-block-id') === blockId) return el;
+    }
+    return null;
+  }
+
+  async function settleThreadAnchor(blockId: string, before: number | null): Promise<void> {
+    await tick();
+    if (!threadEl || before === null) return;
+    const el = threadBlockEl(blockId);
+    if (!el) return;
+    threadEl.scrollTop += el.getBoundingClientRect().top - before;
+  }
+
+  function focusBlockTrigger(blockId: string): void {
+    threadBlockEl(blockId)?.querySelector<HTMLElement>('[data-testid="ui-block-expand"]')?.focus();
+  }
+
+  async function openUIBlockInWorkbench(blockId: string): Promise<void> {
+    const before = threadBlockEl(blockId)?.getBoundingClientRect().top ?? null;
+    dispatch({ type: 'OPEN_UI_PANEL', blockId });
+    await settleThreadAnchor(blockId, before);
+  }
+
+  async function closePanel() {
+    const closingBlockId = panelUIBlock?.blockId ?? null;
+    const before = closingBlockId
+      ? (threadBlockEl(closingBlockId)?.getBoundingClientRect().top ?? null)
+      : null;
     dispatch({ type: 'CLOSE_PANEL' });
+    if (!closingBlockId) return;
+    await settleThreadAnchor(closingBlockId, before);
+    focusBlockTrigger(closingBlockId);
   }
 
   function focusOnMount(node: HTMLElement) {
@@ -1167,7 +1203,17 @@
   function shortcut(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.preventDefault();
+      // #262: if Escape closes a UI-block panel, restore scroll anchor + focus.
+      const closingBlockId = panelUIBlock?.blockId ?? null;
+      const before = closingBlockId
+        ? (threadBlockEl(closingBlockId)?.getBoundingClientRect().top ?? null)
+        : null;
       dispatch({ type: 'DISMISS_TOP' });
+      if (closingBlockId && shell.panel.uiBlockId !== closingBlockId) {
+        void settleThreadAnchor(closingBlockId, before).then(() =>
+          focusBlockTrigger(closingBlockId),
+        );
+      }
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.key === '\\') {
@@ -2422,7 +2468,8 @@
                         onSelectDatum={selectUIDatum}
                         onStateDraft={applyUIStatePatch}
                         onStateCommit={saveUIState}
-                        onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
+                        onExpand={() => void openUIBlockInWorkbench(block.blockId)}
+                        onCollapse={() => void closePanel()}
                         onOpenArtifact={(id) => void openArtifactById(id)}
                         onCiteUrl={(url) =>
                           citeSourceByUrl(message.id, sourcesByRun[message.runId ?? ''] ?? [], url)}
@@ -2593,7 +2640,8 @@
                       onSelectDatum={selectUIDatum}
                       onStateDraft={applyUIStatePatch}
                       onStateCommit={saveUIState}
-                      onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
+                      onExpand={() => void openUIBlockInWorkbench(block.blockId)}
+                      onCollapse={() => void closePanel()}
                       onOpenArtifact={(id) => void openArtifactById(id)}
                       onCiteUrl={(url) => citeSourceByUrl(livePanelKey, run.sources, url)}
                       onContinueTurn={(prompt) => send(prompt)}
