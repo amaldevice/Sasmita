@@ -17,7 +17,7 @@ Arguments marked with ? are optional. Sub-components can be inline or referenced
 
 UIBlock(title: string, summary?: string, children: (KPI | Chart | Table | Callout | Timeline | EvidenceStrip | Mermaid | Math | Map | QuoteCheck)[]) — Tier 1 visual card wrapping one or more Sasmita widgets.
 KPI(label: string, value: string) — Single labeled metric row with value and unit.
-Chart(label: string, variant?: "bar" | "line", points: {label: string, value: number, series?: string}[]) — Compact bar or line chart.
+Chart(label: string, variant?: "bar" | "line", points: {label: string, value: number}[]) — Compact bar or line chart.
 Table(label: string, columns: string[], rows: (string | number)[][]) — Compact data table with column headers and row arrays.
 Callout(source: string, label?: string, tone?: "info" | "warning" | "critical") — Inline note highlighting data gaps, assumptions, or warnings.
 Timeline(label?: string, steps: {label: string, detail?: string, status?: "done" | "current" | "pending"}[]) — Ordered sequence of steps or milestones.

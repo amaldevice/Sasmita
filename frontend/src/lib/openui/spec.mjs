@@ -16,7 +16,6 @@ const chartProps = z.object({
     z.object({
       label: z.string(),
       value: z.number(),
-      series: z.string().optional(),
     }),
   ),
 });

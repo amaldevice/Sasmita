@@ -1128,8 +1128,52 @@
     await refreshArtifacts();
   }
 
-  function closePanel() {
+  // #262: docking/undocking a UI block shrinks/grows it in the thread.
+  // WebKit has no scroll anchoring, so keep the block head at the same
+  // viewport offset by correcting threadEl.scrollTop after the swap.
+  // The stick-to-bottom effect only reacts to stream/message changes, so
+  // this correction never forces a scroll-to-bottom on dock/undock.
+  function threadBlockEl(blockId: string): HTMLElement | null {
+    if (!threadEl) return null;
+    for (const el of threadEl.querySelectorAll<HTMLElement>('[data-block-id]')) {
+      if (el.getAttribute('data-block-id') === blockId) return el;
+    }
+    return null;
+  }
+
+  function captureBlockHeadTop(blockId: string): number | null {
+    return threadBlockEl(blockId)?.getBoundingClientRect().top ?? null;
+  }
+
+  async function settleThreadAnchor(blockId: string, headTopBefore: number | null): Promise<void> {
+    await tick();
+    if (!threadEl || headTopBefore === null) return;
+    const el = threadBlockEl(blockId);
+    if (!el) return;
+    threadEl.scrollTop += el.getBoundingClientRect().top - headTopBefore;
+  }
+
+  function focusBlockTrigger(blockId: string): void {
+    threadBlockEl(blockId)?.querySelector<HTMLElement>('[data-testid="ui-block-expand"]')?.focus();
+  }
+
+  async function restoreDockedBlock(blockId: string, headTopBefore: number | null) {
+    await settleThreadAnchor(blockId, headTopBefore);
+    focusBlockTrigger(blockId);
+  }
+
+  async function openUIBlockInWorkbench(blockId: string): Promise<void> {
+    const headTopBefore = captureBlockHeadTop(blockId);
+    dispatch({ type: 'OPEN_UI_PANEL', blockId });
+    await settleThreadAnchor(blockId, headTopBefore);
+  }
+
+  async function closePanel() {
+    const closingBlockId = panelUIBlock?.blockId ?? null;
+    const headTopBefore = closingBlockId ? captureBlockHeadTop(closingBlockId) : null;
     dispatch({ type: 'CLOSE_PANEL' });
+    if (!closingBlockId) return;
+    await restoreDockedBlock(closingBlockId, headTopBefore);
   }
 
   function focusOnMount(node: HTMLElement) {
@@ -1167,7 +1211,13 @@
   function shortcut(event: KeyboardEvent) {
     if (event.key === 'Escape') {
       event.preventDefault();
+      // #262: if Escape closes a UI-block panel, restore scroll anchor + focus.
+      const closingBlockId = panelUIBlock?.blockId ?? null;
+      const headTopBefore = closingBlockId ? captureBlockHeadTop(closingBlockId) : null;
       dispatch({ type: 'DISMISS_TOP' });
+      if (closingBlockId && shell.panel.uiBlockId !== closingBlockId) {
+        void restoreDockedBlock(closingBlockId, headTopBefore);
+      }
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.key === '\\') {
@@ -2422,7 +2472,8 @@
                         onSelectDatum={selectUIDatum}
                         onStateDraft={applyUIStatePatch}
                         onStateCommit={saveUIState}
-                        onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
+                        onExpand={() => void openUIBlockInWorkbench(block.blockId)}
+                        onCollapse={() => void closePanel()}
                         onOpenArtifact={(id) => void openArtifactById(id)}
                         onCiteUrl={(url) =>
                           citeSourceByUrl(message.id, sourcesByRun[message.runId ?? ''] ?? [], url)}
@@ -2593,7 +2644,8 @@
                       onSelectDatum={selectUIDatum}
                       onStateDraft={applyUIStatePatch}
                       onStateCommit={saveUIState}
-                      onExpand={() => dispatch({ type: 'OPEN_UI_PANEL', blockId: block.blockId })}
+                      onExpand={() => void openUIBlockInWorkbench(block.blockId)}
+                      onCollapse={() => void closePanel()}
                       onOpenArtifact={(id) => void openArtifactById(id)}
                       onCiteUrl={(url) => citeSourceByUrl(livePanelKey, run.sources, url)}
                       onContinueTurn={(prompt) => send(prompt)}
@@ -3935,6 +3987,15 @@
   }
   .visual-grid[data-format='twoBelow'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Quiet Inline (#260): blocks stacked in one column share one hairline.
+     The -12px cancels the grid gap so the line sits evenly between them. */
+  .visual-grid:not([data-format='twoBelow']) > :global(.block:has(+ .block)) {
+    margin-bottom: 0;
+  }
+  .visual-grid:not([data-format='twoBelow']) > :global(.block + .block) {
+    margin-top: -12px;
+    border-top: none;
   }
   .visual-skeleton {
     display: flex;

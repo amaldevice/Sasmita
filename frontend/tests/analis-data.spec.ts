@@ -113,6 +113,12 @@ test('clicks on KPI, chart bar, and table row inspect SQL provenance locally wit
   await expect(workbenchBlock.getByTestId('sql-provenance-selection')).toContainText('Jan');
   await workbenchBlock.getByTestId('ui-table-row').nth(1).click();
   await expect(workbenchBlock.getByTestId('sql-provenance-selection')).toContainText('Mar');
+  // #262: while docked, inline shows only the placeholder, not a second inspector.
+  await expect(inlineBlock.getByTestId('ui-block-docked')).toBeVisible();
+  await expect(inlineBlock.getByTestId('sql-provenance')).toHaveCount(0);
+  // Closing the panel returns the block inline with the workbench selection.
+  await page.getByTestId('artifact-panel').getByTestId('artifact-close').click();
+  await expect(page.getByTestId('artifact-panel')).toHaveCount(0);
   await expect(inspector.getByTestId('sql-provenance-selection')).toContainText('Mar');
 
   // Wait for reload persistence, theme toggle, and English copy.

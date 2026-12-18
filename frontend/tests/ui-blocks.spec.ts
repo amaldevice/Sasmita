@@ -379,22 +379,30 @@ test('UI block expands into right workbench, collapses sidebar to rail, and sync
   await expect(workbenchBlock).toBeVisible();
   await expect(workbenchBlock.getByTestId('ui-chart-point')).toHaveCount(3);
 
-  // Edit view-local controls inside the workbench: slider, tab, and toggle sync inline immediately.
+  // #262: while docked, the inline instance shows only head + placeholder.
+  await expect(inlineBlock.getByTestId('ui-block-docked')).toBeVisible();
+  await expect(inlineBlock.getByTestId('ui-block-docked')).toContainText(
+    'Visual ini sedang dibuka di panel kerja',
+  );
+  await expect(inlineBlock.getByTestId('ui-chart-point')).toHaveCount(0);
+  await expect(expandBtn).toHaveAttribute('aria-label', 'Kembalikan ke chat');
+
+  // Edit view-local controls inside the workbench: slider, tab, and toggle.
   // Let each debounced UI state commit flush (`data-commit-state="saved"`) so Canonical history keeps all three.
   await workbenchBlock.getByTestId('ui-slider').evaluate((el: HTMLInputElement) => {
     el.value = '3';
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await expect(workbenchBlock.getByTestId('ui-chart-point')).toHaveCount(1);
-  await expect(inlineBlock.getByTestId('ui-chart-point')).toHaveCount(1);
+  await expect(inlineBlock.getByTestId('ui-chart-point')).toHaveCount(0);
   await expect(workbenchBlock).toHaveAttribute('data-commit-state', 'saved');
 
   await workbenchBlock.getByTestId('ui-tab-sample').click();
-  await expect(inlineBlock.getByTestId('ui-chart')).toContainText('(sample)');
+  await expect(inlineBlock.getByTestId('ui-block-docked')).toBeVisible();
   await expect(workbenchBlock).toHaveAttribute('data-commit-state', 'saved');
 
   await workbenchBlock.getByTestId('ui-toggle').check();
-  await expect(inlineBlock.getByTestId('ui-local-note')).toBeVisible();
+  await expect(inlineBlock.getByTestId('ui-local-note')).toHaveCount(0);
   await expect(workbenchBlock).toHaveAttribute('data-commit-state', 'saved');
 
   // Reload from Canonical history preserves every persisted control edit.
@@ -507,4 +515,347 @@ test('guided_form submits structured parameter Turn and respects ID/EN, light th
   await page.getByTestId('toggle-language').click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(form).toBeVisible();
+});
+
+/** #260 Quiet Inline: thread block is hairline-only; workbench block has no border/background of its own. */
+test('Quiet Inline: ui-block in thread is hairline-only and in workbench is borderless', async ({
+  page,
+}) => {
+  await page.goto('/?fake=1&ui=narrative');
+  await page.getByTestId('composer-input').fill('Analisis celah margin Q4');
+  await page.getByTestId('send-button').click();
+
+  const block = page.getByTestId('thread').getByTestId('ui-block');
+  await expect(block).toBeVisible();
+
+  const threadStyles = await block.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      top: cs.borderTopWidth,
+      right: cs.borderRightWidth,
+      bottom: cs.borderBottomWidth,
+      left: cs.borderLeftWidth,
+      background: cs.backgroundColor,
+      radius: cs.borderTopLeftRadius,
+    };
+  });
+  expect(threadStyles).toEqual({
+    top: '1px',
+    right: '0px',
+    bottom: '1px',
+    left: '0px',
+    background: 'rgba(0, 0, 0, 0)',
+    radius: '0px',
+  });
+
+  // Workbench instance: .panel-body already provides padding and surface.
+  await block.getByTestId('ui-block-expand').click();
+  const workbenchBlock = page.getByTestId('artifact-panel').getByTestId('ui-block');
+  await expect(workbenchBlock).toBeVisible();
+  const workbenchStyles = await workbenchBlock.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      top: cs.borderTopWidth,
+      right: cs.borderRightWidth,
+      bottom: cs.borderBottomWidth,
+      left: cs.borderLeftWidth,
+      background: cs.backgroundColor,
+    };
+  });
+  expect(workbenchStyles).toEqual({
+    top: '0px',
+    right: '0px',
+    bottom: '0px',
+    left: '0px',
+    background: 'rgba(0, 0, 0, 0)',
+  });
+  await page.getByTestId('artifact-panel').getByTestId('artifact-close').click();
+
+  // Light theme: the --line hairline stays visible on the light --ground.
+  await page.getByTestId('toggle-theme').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  const lightStyles = await block.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { top: cs.borderTopWidth, color: cs.borderTopColor };
+  });
+  expect(lightStyles.top).toBe('1px');
+  expect(lightStyles.color).toBe('rgb(229, 220, 220)');
+});
+
+/**
+ * #260: no nested cards. Inside a ui-block, no element may have a >=1px border
+ * on all four sides plus a non-transparent background while also having such an
+ * ancestor. Controls (button/input/select/textarea), leaflet internals, and
+ * tiny badge/dot markers are not cards (issue point 5).
+ */
+for (const fixture of ['narrative', 'actions', 'map', 'quotecheck', '1', 'break']) {
+  test(`no nested cards inside ui-block (${fixture})`, async ({ page }) => {
+    await page.goto(`/?fake=1&ui=${fixture}`);
+    await page.getByTestId('composer-input').fill('Tampilkan visual');
+    await page.getByTestId('send-button').click();
+
+    const blocks = page.getByTestId('thread').getByTestId('ui-block');
+    await expect(blocks.first()).toBeVisible();
+
+    const scan = (selector: string) =>
+      page.evaluate((sel) => {
+        const isCarded = (el: Element): boolean => {
+          const cs = getComputedStyle(el);
+          const widths = [
+            cs.borderTopWidth,
+            cs.borderRightWidth,
+            cs.borderBottomWidth,
+            cs.borderLeftWidth,
+          ].map((w) => parseFloat(w));
+          if (!widths.every((w) => w >= 1)) return false;
+          const bg = cs.backgroundColor;
+          return bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
+        };
+        const isControl = (el: Element): boolean =>
+          ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName);
+        const exempt = (el: Element): boolean =>
+          isControl(el) ||
+          el.closest('.leaflet-container') !== null ||
+          /(^|\s)(badge|dot|map-pin)(\s|$)/.test(el.className.toString());
+        const describe = (el: Element): string =>
+          `${el.tagName.toLowerCase()}.${el.className.toString().split(' ').join('.')}[data-testid=${el.getAttribute('data-testid') ?? ''}]`;
+        const found: string[] = [];
+        document.querySelectorAll(sel).forEach((block) => {
+          block.querySelectorAll('*').forEach((el) => {
+            if (!isCarded(el) || exempt(el)) return;
+            let anc: Element | null = el.parentElement;
+            while (anc && anc !== block) {
+              if (isCarded(anc) && !exempt(anc)) {
+                found.push(`${describe(el)} inside ${describe(anc)}`);
+                break;
+              }
+              anc = anc.parentElement;
+            }
+            if (anc === block && isCarded(block)) {
+              found.push(`${describe(el)} inside ui-block`);
+            }
+          });
+        });
+        return found;
+      }, selector);
+    expect(await scan('[data-testid="thread"] [data-testid="ui-block"]')).toEqual([]);
+
+    // The workbench instance must be nesting-free too.
+    await blocks.first().getByTestId('ui-block-expand').click();
+    const panelBlock = page.getByTestId('artifact-panel').getByTestId('ui-block');
+    await expect(panelBlock).toBeVisible();
+    expect(await scan('[data-testid="artifact-panel"] [data-testid="ui-block"]')).toEqual([]);
+    await page.getByTestId('artifact-panel').getByTestId('artifact-close').click();
+  });
+}
+
+/** #260 follow-up: stacked Quiet Inline blocks share one hairline, spaced evenly. */
+test('stacked ui-blocks in one answer share a single hairline', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/?fake=1&ui=stacked');
+  await page.getByTestId('composer-input').fill('Dua blok');
+  await page.getByTestId('send-button').click();
+
+  const blocks = page.getByTestId('thread').getByTestId('ui-block');
+  await expect(blocks).toHaveCount(2);
+  const seam = await blocks.evaluateAll((els) => {
+    const [a, b] = els.map((el) => ({
+      rect: el.getBoundingClientRect(),
+      style: getComputedStyle(el),
+      head: (el.querySelector('.block-head') as HTMLElement).getBoundingClientRect(),
+      last: (el.lastElementChild as HTMLElement).getBoundingClientRect(),
+    }));
+    return {
+      firstBottom: a.style.borderBottomWidth,
+      secondTop: b.style.borderTopWidth,
+      gap: b.rect.top - a.rect.bottom,
+      above: a.rect.bottom - a.last.bottom,
+      below: b.head.top - b.rect.top,
+    };
+  });
+  expect(seam.firstBottom).toBe('1px');
+  expect(seam.secondTop).toBe('0px');
+  expect(Math.abs(seam.gap)).toBeLessThanOrEqual(1);
+  // Space above the shared line matches the space below it.
+  expect(Math.abs(seam.above - seam.below)).toBeLessThanOrEqual(2);
+});
+
+/** #260: follow-ups are quiet accent links — no frame, no wash, still clickable. */
+test('follow-ups render as borderless accent links', async ({ page }) => {
+  await page.goto('/?fake=1&ui=actions');
+  await page.getByTestId('composer-input').fill('Mulai audit Q4');
+  await page.getByTestId('send-button').click();
+
+  const chip = page.getByTestId('thread').getByTestId('ui-follow-up-chip').first();
+  await expect(chip).toBeVisible();
+  await expect(chip).toBeEnabled();
+  const styles = await chip.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      top: cs.borderTopWidth,
+      background: cs.backgroundColor,
+      color: cs.color,
+      fontSize: cs.fontSize,
+    };
+  });
+  expect(styles.top).toBe('0px');
+  expect(styles.background).toBe('rgba(0, 0, 0, 0)');
+  expect(styles.color).toBe('rgb(179, 155, 255)');
+  expect(styles.fontSize).toBe('13px');
+  await expect(chip).toBeEnabled();
+});
+
+/** #262: docked thread block toggles the panel closed; focus returns to its trigger. */
+test('docked block closes panel from thread trigger and restores focus (ID/EN, light)', async ({
+  page,
+}) => {
+  await page.goto('/?fake=1&ui=1');
+  await page.getByTestId('composer-input').fill('Analisis rounding explorer');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('assistant-answer')).toContainText('Lihat visual berikut.');
+
+  const inlineBlock = page.getByTestId('thread').getByTestId('ui-block');
+  const trigger = inlineBlock.getByTestId('ui-block-expand');
+  await trigger.click();
+
+  const panel = page.getByTestId('artifact-panel');
+  await expect(panel).toBeVisible();
+  await expect(inlineBlock.getByTestId('ui-block-docked')).toContainText(
+    'Visual ini sedang dibuka di panel kerja agar alur baca tetap lega.',
+  );
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(trigger).toHaveAttribute('aria-label', 'Kembalikan ke chat');
+
+  // EN + light: placeholder and trigger label follow locale/theme.
+  await page.getByTestId('toggle-language').click();
+  await expect(inlineBlock.getByTestId('ui-block-docked')).toContainText(
+    'This visual is open in the workbench to keep the thread readable.',
+  );
+  await expect(trigger).toHaveAttribute('aria-label', 'Return inline');
+  await page.getByTestId('toggle-theme').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(inlineBlock.getByTestId('ui-block-docked')).toBeVisible();
+
+  await trigger.click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('sidebar')).toHaveAttribute('data-state', 'expanded');
+  await expect(trigger).toBeFocused();
+  await expect(inlineBlock.getByTestId('ui-chart-point')).toHaveCount(3);
+});
+
+/** #262: focus returns to the thread trigger after artifact-close and after Esc. */
+test('focus returns to thread trigger after panel close button and after Escape', async ({
+  page,
+}) => {
+  await page.goto('/?fake=1&ui=1');
+  await page.getByTestId('composer-input').fill('Analisis rounding explorer');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('assistant-answer')).toContainText('Lihat visual berikut.');
+
+  const inlineBlock = page.getByTestId('thread').getByTestId('ui-block');
+  const trigger = inlineBlock.getByTestId('ui-block-expand');
+  const panel = page.getByTestId('artifact-panel');
+
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await panel.getByTestId('artifact-close').click();
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+});
+
+/** #262: a docked map block runs exactly one Leaflet instance (in the panel). */
+test('docked map block keeps a single Leaflet instance and remounts inline on close', async ({
+  page,
+}) => {
+  const pageErrors: Error[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err));
+
+  await page.goto('/?fake=1&ui=map');
+  await page.getByTestId('composer-input').fill('Tampilkan peta distribusi');
+  await page.getByTestId('send-button').click();
+
+  const block = page.getByTestId('thread').getByTestId('ui-block');
+  await expect(block.getByTestId('ui-map')).toBeVisible();
+  await expect(block.locator('.leaflet-container')).toHaveCount(1);
+
+  await block.getByTestId('ui-block-expand').click();
+  await expect(page.getByTestId('artifact-panel')).toBeVisible();
+  await expect(block.getByTestId('ui-block-docked')).toBeVisible();
+  await expect(page.locator('.leaflet-container')).toHaveCount(1);
+  await expect(page.getByTestId('artifact-panel').locator('.leaflet-container')).toHaveCount(1);
+
+  await page.getByTestId('artifact-panel').getByTestId('artifact-close').click();
+  await expect(page.getByTestId('artifact-panel')).toHaveCount(0);
+  await expect(block.getByTestId('ui-map')).toBeVisible();
+  await expect(page.locator('.leaflet-container')).toHaveCount(1);
+
+  // Inline timeline selection still drives the remounted map.
+  await block.getByTestId('ui-timeline-step').nth(1).click();
+  await expect(block.getByTestId('ui-timeline-step').nth(1)).toHaveAttribute(
+    'data-selected',
+    'true',
+  );
+  expect(pageErrors).toHaveLength(0);
+});
+
+/** #262: an edit still inside the 300ms debounce is flushed when docking starts. */
+test('pending slider edit is not lost when docking immediately after editing', async ({ page }) => {
+  await page.goto('/?fake=1&ui=1');
+  await page.getByTestId('composer-input').fill('Ubah parameter');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('assistant-answer')).toContainText('Lihat visual berikut.');
+
+  const block = page.getByTestId('thread').getByTestId('ui-block');
+  await expect(block.getByTestId('ui-chart-point')).toHaveCount(3);
+
+  // Edit and expand in the same browser task, well inside the debounce window.
+  await page.evaluate(() => {
+    const slider = document.querySelector<HTMLInputElement>('[data-testid="ui-slider"]');
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="ui-block-expand"]');
+    if (!slider || !trigger) throw new Error('slider/trigger not found');
+    slider.value = '3';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    trigger.click();
+  });
+  await expect(page.getByTestId('artifact-panel')).toBeVisible();
+  await page.waitForTimeout(450);
+
+  await page.reload();
+  const reloaded = page.getByTestId('thread').getByTestId('ui-block');
+  await expect(reloaded.getByTestId('ui-chart-point')).toHaveCount(1);
+});
+
+/** #262: reading position does not jump (<=1px) on dock or undock. */
+test('block head stays within 1px when docking and undocking', async ({ page }) => {
+  await page.goto('/?fake=1&ui=1');
+  await page.getByTestId('composer-input').fill('Analisis rounding explorer');
+  await page.getByTestId('send-button').click();
+  await expect(page.getByTestId('assistant-answer')).toContainText('Lihat visual berikut.');
+
+  const block = page.getByTestId('thread').getByTestId('ui-block');
+  const headTop = () =>
+    block.locator('.block-head').evaluate((el) => el.getBoundingClientRect().top);
+
+  // Reduced motion makes the drawer/sidebar layout land instantly, so the
+  // one-tick scroll correction is measured against the settled layout.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  // Scroll the trigger into view first (as a real reader would), then measure.
+  await block.getByTestId('ui-block-expand').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(100);
+  const before = await headTop();
+
+  await block.getByTestId('ui-block-expand').click();
+  await expect(page.getByTestId('artifact-panel')).toBeVisible();
+  await expect(block.getByTestId('ui-block-docked')).toBeVisible();
+  await expect.poll(async () => Math.abs((await headTop()) - before)).toBeLessThanOrEqual(1);
+
+  await block.getByTestId('ui-block-expand').click();
+  await expect(page.getByTestId('artifact-panel')).toHaveCount(0);
+  await expect.poll(async () => Math.abs((await headTop()) - before)).toBeLessThanOrEqual(1);
 });

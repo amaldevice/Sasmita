@@ -13,7 +13,9 @@ import readingConceptsReplay from '../fixtures/reading-concepts.json';
 import uiMapReplay from '../fixtures/ui-map.json';
 import uiQuoteCheckReplay from '../fixtures/ui-quotecheck.json';
 import uiNarrativeReplay from '../fixtures/ui-narrative.json';
+import uiStackedReplay from '../fixtures/ui-stacked.json';
 import openUIStreamReplay from '../fixtures/openui-stream.json';
+import openUILineReplay from '../fixtures/openui-line.json';
 import openUIInvalidReplay from '../fixtures/openui-invalid.json';
 import uiBreakReplay from '../fixtures/ui-break.json';
 import uiReplay from '../fixtures/ui-blocks.json';
@@ -2186,17 +2188,21 @@ export class FakeIPC implements IPC {
                                     ? uiMapReplay
                                     : params.get('ui') === 'quotecheck'
                                       ? uiQuoteCheckReplay
-                                      : params.get('ui') === 'openui'
-                                        ? openUIStreamReplay
-                                        : params.get('ui') === 'openui-invalid'
-                                          ? openUIInvalidReplay
-                                          : params.get('ui') === 'break'
-                                            ? uiBreakReplay
-                                            : params.get('ui') === 'narrative'
-                                              ? uiNarrativeReplay
-                                              : params.get('ui') === '1'
-                                                ? uiReplay
-                                                : replay
+                                      : params.get('ui') === 'openui-line'
+                                        ? openUILineReplay
+                                        : params.get('ui') === 'openui'
+                                          ? openUIStreamReplay
+                                          : params.get('ui') === 'openui-invalid'
+                                            ? openUIInvalidReplay
+                                            : params.get('ui') === 'break'
+                                              ? uiBreakReplay
+                                              : params.get('ui') === 'narrative'
+                                                ? uiNarrativeReplay
+                                                : params.get('ui') === 'stacked'
+                                                  ? uiStackedReplay
+                                                  : params.get('ui') === '1'
+                                                    ? uiReplay
+                                                    : replay
     ) as RunEvent[];
     return (async () => {
       for (const recorded of stream) {
