@@ -39,8 +39,9 @@ func (s HandleState) CanTransitionTo(to HandleState) bool {
 }
 
 type handleState struct {
-	mu    sync.Mutex
-	state HandleState
+	mu        sync.Mutex
+	state     HandleState
+	snapshots int
 }
 
 func newHandleState() *handleState { return &handleState{state: HandleClosed} }
@@ -59,4 +60,41 @@ func (h *handleState) transition(to HandleState) error {
 	}
 	h.state = to
 	return nil
+}
+
+// beginSnapshot reserves the handle against concurrent Restore calls.
+// Existing callers may pass an externally opened *sql.DB while HandleClosed,
+// so only HandleRestoring and HandleSwapping are rejected here.
+func (h *handleState) beginSnapshot() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state == HandleRestoring || h.state == HandleSwapping {
+		return fmt.Errorf("%w: snapshot during %s", ErrHandleNotOpen, h.state)
+	}
+	h.snapshots++
+	return nil
+}
+
+func (h *handleState) endSnapshot() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.snapshots--
+}
+
+// tryBeginRestore atomically checks that no snapshot is active and enters
+// HandleRestoring when the handle is open.
+func (h *handleState) tryBeginRestore() (restoring bool, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state != HandleOpen && h.state != HandleClosed {
+		return false, fmt.Errorf("%w: cannot restore from %s", ErrIllegalHandleTransition, h.state)
+	}
+	if h.snapshots > 0 {
+		return false, fmt.Errorf("%w: cannot restore while snapshot is active", ErrIllegalHandleTransition)
+	}
+	if h.state == HandleOpen {
+		h.state = HandleRestoring
+		return true, nil
+	}
+	return false, nil
 }

@@ -33,6 +33,7 @@ Read **every** result with the `/statechart` skill by name. Do not copy statecha
 - `ResolvedSignalMatchesDecision` — `AgentApprovalResolved` is only emitted after a real decision exists.
 - `CancelledWithoutDecisionDenies` — a request that settles after cancellation without a user decision returns `deny`.
 - `NoDeadlock` — every state (including cancelled pending requests) can settle cleanly.
+- `CancelledEventuallySettles` (liveness) — every request whose `runCtx` is cancelled eventually returns.
 
 ## Telling a real bug from a modeling error
 

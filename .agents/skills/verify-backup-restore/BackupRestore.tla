@@ -66,9 +66,11 @@ SnapshotEnd ==
   /\ snapshotActive' = FALSE
   /\ UNCHANGED <<handleState, liveDB, restorePhase, restoreStartedOpen, illegalAttempt>>
 
-\* Mirrors entry into Service.Restore() from open or closed.
+\* Mirrors entry into Service.Restore() via handleState.tryBeginRestore():
+\* refuses when snapshotActive is TRUE.
 RestoreStartValidate ==
   /\ restorePhase = "idle"
+  /\ ~snapshotActive
   /\ handleState \in {"open", "closed"}
   /\ IF handleState = "open"
      THEN /\ illegalAttempt' = ~LegalEdge("open", "restoring")
@@ -138,7 +140,14 @@ Next ==
   \/ RestoreSwapFail
   \/ RestoreComplete
 
-Spec == Init /\ [][Next]_vars
+Spec ==
+  /\ Init
+  /\ [][Next]_vars
+  /\ WF_vars(SnapshotEnd)
+  /\ WF_vars(RestoreValidateFail)
+  /\ WF_vars(RestoreBeginSwap)
+  /\ WF_vars(RestoreSwapFail)
+  /\ WF_vars(RestoreComplete)
 
 \* ---- Invariants ----
 
@@ -159,5 +168,13 @@ OpenHasLiveDB ==
 
 NoIllegalTransition ==
   ~illegalAttempt
+
+\* ---- Liveness ----
+
+RestoreEventuallySettles ==
+  restorePhase # "idle" ~> restorePhase = "idle"
+
+SnapshotEventuallyEnds ==
+  snapshotActive ~> ~snapshotActive
 
 ====

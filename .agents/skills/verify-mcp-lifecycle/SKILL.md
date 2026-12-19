@@ -54,3 +54,9 @@ If a step cannot happen in the code, fix the model; if every step can happen, it
 - `Test` is split into start and commit so a concurrent `Disable`/`Enable`/`Remove`/`Close` can invalidate it; the result is still returned to the caller but not stored.
 - `Disable`/`Remove`/`Close` abstract the bounded drain as failing queued and in-flight calls immediately.
 - Not modeled: HTTP vs STDIO transport differences, Keychain reads, or tool schema cache replacement.
+
+## Coverage and sync commit
+
+- `internal/mcp/manager.go`
+- `internal/domain/mcp.go`
+- Last synced commit: `dba7eae`

@@ -34,18 +34,12 @@ Read **every** result with the `/statechart` skill by name. Do not copy statecha
 - `OpenHasLiveDB` — `s.live` is non-nil when `handleState = "open"`.
 - `NoIllegalTransition` — every state change matches `legalHandleTransitions` in `internal/backup/handle.go`.
 - `NoDeadlock` — every reachable state has an enabled next step.
+- `RestoreEventuallySettles` (liveness) — every started `Restore` eventually returns `restorePhase` to `idle`.
+- `SnapshotEventuallyEnds` (liveness) — every started `Snapshot` eventually releases the snapshot reservation.
 
-## Known finding (current code at `d29671d`)
+## Status
 
-`SnapshotOnlyWhenOpen` currently **breaks** with a 3-step counterexample:
-
-1. `OpenLive` (`closed` → `open[db]`)
-2. `SnapshotStart` (`open[db]` → `open[db,snapshot]`)
-3. `RestoreStartValidate` (`open[db,snapshot]` → `restoring[db,snapshot,restore:validating]`)
-
-Why this happens in the code: `Service.Snapshot` checks `s.handle.current()` once at entry (lines 227-229 of `internal/backup/backup.go`) and does not track an active snapshot or hold a lock across `VACUUM INTO` / `copyTree`. `Service.Restore` only checks `s.handle.current()` is `open` or `closed` (lines 297-300) and transitions straight to `restoring`, so a concurrent `Restore` can enter `restoring` (and even proceed to `closeLive` / `swapping` if unserialized by callers) while `Snapshot` is still running.
-
-Do **not** weaken `SnapshotOnlyWhenOpen` to hide this finding; if the product code adds snapshot/restore mutual exclusion, re-run this check to confirm it passes.
+All invariants and liveness properties pass after `handleState.beginSnapshot`, `endSnapshot`, and `tryBeginRestore` added mutual exclusion between `Snapshot` and `Restore` in `internal/backup/handle.go` and `internal/backup/backup.go` (regression-tested by `TestHandleSnapshotAndRestoreMutualExclusion`).
 
 ## Telling a real bug from a modeling error
 
