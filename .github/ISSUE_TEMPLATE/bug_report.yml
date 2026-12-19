@@ -1,0 +1,64 @@
+name: Bug Report
+description: Report a bug in Sasmita (Mode, Run, Approval, UI block, Sandboxed artifact, MCP, Web search, or backup/restore)
+title: "fix(<area>): <short summary>"
+labels:
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Fill in the details below so we can reproduce and fix it quickly. You can also attach the diagnostics payload from the in-app Bug Report dialog (redact API keys/tokens first).
+  - type: input
+    id: version
+    attributes:
+      label: App Version & Install Method
+      description: Version shown in the app / release artifact and how you installed it.
+      placeholder: "e.g. v0.x.y macOS DMG (or built from main @ commit abc1234)"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS Version & Chip
+      placeholder: "e.g. macOS 15.x, Apple M2"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Run / Turn lifecycle or Checkpoint resume
+        - Approval / Policy snapshot / Permissions
+        - UI block (Tier 1 / OpenUI)
+        - Sandboxed artifact (Tier 2 / iframe / watchdog)
+        - MCP servers
+        - Web search / Provider chain
+        - Backup / Restore / Storage
+        - Mode / Model connection / ACP
+        - UI / Layout / Accessibility
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps to trigger the issue.
+      placeholder: |
+        1. Open Mode ...
+        2. Send prompt / run tool ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs Actual Behavior
+      placeholder: "Expected: ...\nActual: ..."
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Screenshots / Diagnostics / Logs (Optional)
+      description: Attach screenshots or diagnostics from the Bug Report dialog. Redact API keys, tokens, and private paths first.

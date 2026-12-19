@@ -1,0 +1,25 @@
+name: Feature Request
+description: Propose a new capability, Mode, UI block, tool integration, or UX improvement
+title: "feat(<area>): <short summary>"
+labels:
+  - needs-triage
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      description: What workflow is missing or painful today? Use terms from GLOSSARY.md where possible.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this behave? Mention affected subsystems (e.g. `internal/runtime`, `internal/agent`, `internal/artifacts`, `internal/mcp`, `internal/websearch`, `internal/backup`, `internal/genui`, `frontend/src/lib`).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / Tradeoffs (Optional)
+      description: Other options considered, or constraints (local-first privacy, approval binding, sandboxing, performance).
