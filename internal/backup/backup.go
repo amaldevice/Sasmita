@@ -224,9 +224,10 @@ func (s *Service) Snapshot(db *sql.DB, dest string) (Manifest, error) {
 	if db == nil {
 		return Manifest{}, errors.New("database is not open")
 	}
-	if state := s.handle.current(); state == HandleRestoring || state == HandleSwapping {
-		return Manifest{}, fmt.Errorf("%w: snapshot during %s", ErrHandleNotOpen, state)
+	if err := s.handle.beginSnapshot(); err != nil {
+		return Manifest{}, err
 	}
+	defer s.handle.endSnapshot()
 	if dest == "" {
 		return Manifest{}, errors.New("backup path is empty")
 	}
@@ -293,18 +294,14 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 	if archive == "" {
 		return Manifest{}, errors.New("backup path is empty")
 	}
-	state := s.handle.current()
-	if state != HandleOpen && state != HandleClosed {
-		return Manifest{}, fmt.Errorf("%w: cannot restore from %s", ErrIllegalHandleTransition, state)
-	}
 	// While validating, the live handle must stay open: a refused archive
 	// leaves the current data directory untouched. The deferred reset covers
 	// every validation error path below.
-	restoring := state == HandleOpen
+	restoring, err := s.handle.tryBeginRestore()
+	if err != nil {
+		return Manifest{}, err
+	}
 	if restoring {
-		if err := s.handle.transition(HandleRestoring); err != nil {
-			return Manifest{}, err
-		}
 		defer func() {
 			if s.handle.current() == HandleRestoring {
 				_ = s.handle.transition(HandleOpen)

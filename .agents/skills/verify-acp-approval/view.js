@@ -15,6 +15,7 @@ export const step = (action) => {
   switch (action) {
     case "Normalize": return "normalizeACPArguments maps empty/null to {}";
     case "EnterPending": return "saveACP persists checkpoint then emits AgentApprovalRequired";
+    case "SaveACPFailed": return "saveACP fails; broker aborts before emitting and returns deny";
     case "CancelRun": return "runtime.Manager.Cancel cancels runCtx";
     case "FinishRun": return "runtime.Manager.Finish removes active run";
     case "UserResolve": return "user answers approval card";

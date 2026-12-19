@@ -53,3 +53,11 @@ If a step cannot happen in the code, fix the model; if every step can happen, it
 - `streaming` is the observable getter (`liveStream && isActiveStatus(status)`) and `cancelling` is `status = "cancelling"`; they are modeled directly rather than as independent booleans.
 - Monotonic `seq` deduplication (`event.seq <= state.seq`) is assumed to hold and is not modeled as out-of-order replay.
 - Not modeled: multiple conversations, sidebar badges, `sourcesByRun`, or the exact `artifactRejection` text.
+
+## Coverage and sync commit
+
+- `frontend/src/lib/runState.ts`
+- `frontend/src/lib/run.svelte.ts`
+- `frontend/src/App.svelte`
+- `frontend/src/lib/Activity.svelte`
+- Last synced commit: `dba7eae`

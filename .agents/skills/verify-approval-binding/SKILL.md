@@ -59,3 +59,10 @@ If a step in the path cannot happen in the code, the model is wrong: fix the mod
 - `allow_conversation` is process-local and conversation-keyed, so it bypasses the exact-argument and policy checks for later websearch calls in the same process. This is modelled as an explicit authority class, not as a pair-bound decision. A restart clears it; the evidence that a call ran under it lives in canonical history and persists.
 - History sets (`shown`, `resolved`, `grants`, `executed`, `convExec`, `convExecHistory`) are bounded to one pair each by `StateBound`. TLC still checks invariants past that bound.
 - Modeled as indivisible code steps: card creation, supersede, resolve, execute, conversation-allow use, request change, tool change, policy change, chain change, restart. Not modeled: Go channel wake-ups, filesystem/symlink races, real SQLite locking, and the frontend approval card.
+
+## Coverage and sync commit
+
+- `internal/runtime/approvals.go`
+- `internal/policy/policy.go`
+- `internal/domain/approval.go`
+- Last synced commit: `dba7eae`

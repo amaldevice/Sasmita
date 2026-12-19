@@ -56,3 +56,11 @@ If a step in the path cannot happen in the code, fix the model or config. If eve
 - Models section states (`queued`, `drafting`, `done`, `approved`), task statuses, `OutlineApproved`, and one stale goroutine slot (`stale_goroutine`).
 - Task and section transitions follow the explicit `legalTransitions` tables in `internal/domain/generation.go`, guarded at the repository boundary. Pause/cancel/fail/recovery settle status and section resets in one durable write; resume requires an approved outline and persists its reset.
 - Not modeled: token budget exhaustion (`BudgetTokens`), `continuitySummary` text, SQLite transaction errors, or individual artifact version numbers.
+
+## Coverage and sync commit
+
+- `internal/appsvc/generation.go`
+- `internal/appsvc/generation_edit.go`
+- `internal/domain/generation.go`
+- `internal/persistence/repositories/generation.go`
+- Last synced commit: `dba7eae`

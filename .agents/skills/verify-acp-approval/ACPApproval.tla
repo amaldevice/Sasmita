@@ -47,6 +47,17 @@ EnterPending ==
   /\ reqState' = "pending"
   /\ UNCHANGED <<argsKind, normalizedArgs, runRegistered, runCtxCancelled, emittedResolved, verdict>>
 
+\* Mirrors saveACP returning an error in OnPending: aborts before emitting
+\* AgentApprovalRequired and denies so the transport always settles.
+SaveACPFailed ==
+  /\ reqState = "normalized"
+  /\ ~runCtxCancelled
+  /\ savedACP' = FALSE
+  /\ emittedRequired' = FALSE
+  /\ reqState' = "returned"
+  /\ verdict' = "deny"
+  /\ UNCHANGED <<argsKind, normalizedArgs, runRegistered, runCtxCancelled, emittedResolved>>
+
 \* Mirrors runtime.Manager.Cancel(runID): cancels runCtx at any point while registered.
 CancelRun ==
   /\ runRegistered
@@ -93,6 +104,7 @@ Done ==
 Next ==
   \/ Normalize
   \/ EnterPending
+  \/ SaveACPFailed
   \/ CancelRun
   \/ FinishRun
   \/ UserResolve("allow_once")
@@ -101,7 +113,12 @@ Next ==
   \/ ReturnVerdict
   \/ Done
 
-Spec == Init /\ [][Next]_vars
+Spec ==
+  /\ Init
+  /\ [][Next]_vars
+  /\ WF_vars(CancelUnblocks)
+  /\ WF_vars(ReturnVerdict)
+  /\ WF_vars(FinishRun)
 
 \* ---- Invariants ----
 
@@ -121,5 +138,10 @@ ResolvedSignalMatchesDecision ==
 \* If a request returned without a user decision after cancellation, verdict must be deny.
 CancelledWithoutDecisionDenies ==
   (reqState = "returned" /\ runCtxCancelled /\ ~emittedResolved) => verdict = "deny"
+
+\* ---- Liveness ----
+
+CancelledEventuallySettles ==
+  (runCtxCancelled /\ reqState \in {"normalized", "pending"}) ~> reqState = "returned"
 
 ====
