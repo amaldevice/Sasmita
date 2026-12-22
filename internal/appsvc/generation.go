@@ -654,16 +654,18 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		section.Version = 1
 		section.UpdatedAt = s.cfg.Now()
 		task.Sections[index] = *section
+		var usedDelta int64
 		if usage != nil {
-			task.UsedTokens += usage.InputTokens + usage.OutputTokens
+			usedDelta = usage.InputTokens + usage.OutputTokens
 			// Record provider-reported Report tokens in usage_records against
 			// this run, like chat turns do via persistUsage.
 			s.persistUsage(persistCtx, run, usage, 0, 0)
 		} else {
-			task.UsedTokens += modes.EstimateSwitch([]domain.Message{{
+			usedDelta = modes.EstimateSwitch([]domain.Message{{
 				Role: domain.RoleAssistant, Content: domain.TextContent(section.Content),
 			}}).EstimatedTokens
 		}
+		task.UsedTokens += usedDelta
 		task.ArtifactIDs = append(task.ArtifactIDs, section.ArtifactID)
 		task.References = append(task.References,
 			fmt.Sprintf("%d. %s (%s)", section.Position, section.Title, section.ArtifactID))
@@ -676,8 +678,12 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		// the durable drafting state and run. A pause/cancel/resume that
 		// landed first rejects with ErrIllegalTransition: that is a normal
 		// stop, not a failure, so the run is cancelled without RunFailed.
+		// Additive progress (#273): only this section's delta and artifact ID
+		// travel to the commit; the repository adds them to the stored task
+		// row, so an export marker installed mid-draft is not overwritten by
+		// this loop's pre-provider snapshot.
 		progress := repositories.GenerationProgress{
-			UsedTokens: task.UsedTokens, ArtifactIDs: task.ArtifactIDs,
+			UsedDelta: usedDelta, ArtifactIDs: []string{section.ArtifactID},
 			References: task.References, ContinuitySummary: task.ContinuitySummary,
 		}
 		if err := s.store.CommitFinishedSection(persistCtx, taskID, run.ID, section, progress, task.UpdatedAt); err != nil {
