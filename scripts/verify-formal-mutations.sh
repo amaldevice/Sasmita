@@ -204,4 +204,24 @@ open(p, "w").write(s)
 PY
 expect_fail "LongformGeneration: FailTask ignores owner guard" "$TMP/lf-fail" LongformGeneration.tla LongformGeneration.cfg NoForeignFail NoActiveRunWhenSettled
 
+# 8. LongformGeneration (#272): StopWhenSettled exits without the funnel's
+#    terminal row -- the pre-#272 bare return when the task was deleted --
+#    -> must break NoLeakedRunRow.
+mkdir -p "$TMP/lf272"
+cp "$REPO"/.agents/skills/verify-longform-generation/{LongformGeneration.tla,LongformGeneration.cfg,view.js} "$TMP/lf272/"
+python3 - "$TMP/lf272/LongformGeneration.tla" "LongformGeneration: StopWhenSettled exits without terminal row" <<'PY'
+import sys
+p, name = sys.argv[1], sys.argv[2]
+s = open(p).read()
+def rep(s, old, new):
+    n = s.count(old)
+    if n != 1:
+        sys.exit(f"ERROR: mutation '{name}': mutation text not found exactly once (found {n}): {old!r}")
+    return s.replace(old, new)
+s = rep(s, "  /\\ TermRow(r)   \\* EXIT-FUNNEL-STOPWHEN\n  /\\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail>>",
+           "  /\\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, row, cancelOwed, foreignReset, foreignFail>>")
+open(p, "w").write(s)
+PY
+expect_fail "LongformGeneration: StopWhenSettled exits without terminal row (#272)" "$TMP/lf272" LongformGeneration.tla LongformGeneration.cfg NoLeakedRunRow
+
 echo "✅ All $MUTATIONS_RUN mutation checks caught their intended invariant."

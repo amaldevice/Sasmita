@@ -263,27 +263,62 @@ func (s *Store) generationTasksByIDs(ctx context.Context, ids []string) ([]domai
 // DeleteGenerationTask removes one Report and its sections. The conversation
 // (when linked) is untouched: deleting a Report never deletes a chat.
 func (s *Store) DeleteGenerationTask(ctx context.Context, id string) error {
+	_, err := s.DeleteGenerationTaskWithRun(ctx, id)
+	return err
+}
+
+// DeleteGenerationTaskWithRun removes one Report and its sections and
+// returns the task's current run ID, read inside the same transaction as
+// the delete (#272). Reading the run and deleting the task atomically is
+// what lets the caller cancel exactly the run that owned the task at
+// deletion time: a resume that lands first is seen as the new owner, and a
+// resume that lands after finds no task to resurrect.
+func (s *Store) DeleteGenerationTaskWithRun(ctx context.Context, id string) (string, error) {
+	var runID string
+	err := withBusyRetry(ctx, 20, func() error {
+		var err error
+		runID, err = s.deleteGenerationTaskWithRunOnce(ctx, id)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return runID, nil
+}
+
+func (s *Store) deleteGenerationTaskWithRunOnce(ctx context.Context, id string) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer tx.Rollback()
+	var currentRunID sql.NullString
+	if err := tx.QueryRowContext(ctx,
+		`SELECT current_run_id FROM generation_tasks WHERE id = ?`, id).Scan(&currentRunID); err != nil {
+		if err == sql.ErrNoRows {
+			return "", domain.ErrNotFound
+		}
+		return "", err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM generation_sections WHERE task_id = ?`, id); err != nil {
-		return err
+		return "", err
 	}
 	res, err := tx.ExecContext(ctx,
 		`DELETE FROM generation_tasks WHERE id = ?`, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		if err != nil {
-			return err
+			return "", err
 		}
-		return domain.ErrNotFound
+		return "", domain.ErrNotFound
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return currentRunID.String, nil
 }
 
 // FindGenerationTaskByRun is the recovery hook: startup marks an active run

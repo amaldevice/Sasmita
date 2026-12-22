@@ -7,7 +7,7 @@ description: Check long-form report task and section lifecycle invariants (outli
 
 ## The promise, in plain words
 
-A long-form report never drafts sections without an approved outline, never completes with unfinished sections, never leaves an active run or a `drafting` section dangling after pause/cancel/failure, and never lets a crash-recovered goroutine overwrite a queued section. Only the run that currently owns the task may write to it: a stale run that was paused and superseded by a resume stops as `cancelled` without resetting the successor's sections or failing the successor's task (#271).
+A long-form report never drafts sections without an approved outline, never completes with unfinished sections, never leaves an active run or a `drafting` section dangling after pause/cancel/failure, and never lets a crash-recovered goroutine overwrite a queued section. Only the run that currently owns the task may write to it: a stale run that was paused and superseded by a resume stops as `cancelled` without resetting the successor's sections or failing the successor's task (#271). Deleting a report that is drafting cancels its run: every run exit goes through one finish funnel that writes a final run status and closes the stream, so no exited run is ever left without a final row (#272).
 
 The harm if it breaks: a user can pay tokens to draft an unapproved outline, lose or corrupt section states across pause/cancel/restart, see a completed report missing sections, or pause-and-resume quickly and watch the report fail because the old run reset the new run's work.
 
@@ -25,7 +25,7 @@ bash .agents/skills/verify-longform-generation/run.sh
 
 Read **every** result with the `/statechart` skill by name. It shows each broken rule as its shortest path in the operator's words and draws the state chart when the model passes. Do not copy statechart's commands or paths into this skill.
 
-Mutation checks for the two #271 owner guards live in `scripts/verify-formal-mutations.sh` (the LongformGeneration entries): deleting the `OWNER-GUARD-RESET` line must break `NoForeignReset`, and deleting `OWNER-GUARD-FAIL` must break `NoForeignFail`.
+Mutation checks for the two #271 owner guards live in `scripts/verify-formal-mutations.sh` (the LongformGeneration entries): deleting the `OWNER-GUARD-RESET` line must break `NoForeignReset`, and deleting `OWNER-GUARD-FAIL` must break `NoForeignFail`. The #272 entry (marked `#272` at the end of the same script) removes the `EXIT-FUNNEL-STOPWHEN` terminal row and must break `NoLeakedRunRow`.
 
 ## What the check says
 
@@ -36,6 +36,7 @@ Mutation checks for the two #271 owner guards live in `scripts/verify-formal-mut
 - `NoDraftingSectionWithoutRun` — an in-flight section only exists while its owner run is in (or just after) its provider turn (see the translation table below).
 - `NoForeignReset` — a run never returns another run's drafting section to `queued` (#271, bug 3).
 - `NoForeignFail` — a run never settles another run's task to `failed` (#271, bug 4).
+- `NoLeakedRunRow` — every run that has exited (`pc = "exit"`) has a final durable row status (`terminal`, or `interrupted` from recovery) (#272, bug 5). A run still in its loop/provider legitimately has row `running`; the invariant only bites once it has exited.
 - `NoDeadlock` — every non-terminal state can progress or terminate cleanly.
 
 ### Invariant translations for #271 (F4)
@@ -67,19 +68,23 @@ Read each step of the reported path in the code's own words, then open the match
 - "app restarts and recovers stale run" → `Service.RecoverStaleRuns`
 - "drafter sees settled task and stops" → `executeGeneration`'s loop-top `task.Status != drafting` check
 - "drafter stops without writing" → the guarded writes rejecting, then `failGeneration` classifying the run `cancelled`
-- "superseded drafter abandons its turn" → `executeGeneration`'s live-task check (`CurrentRunID != run.ID`)
+- "superseded drafter abandons its turn" → `executeGeneration`'s live-task check (`CurrentRunID != run.ID`), exiting through `finishGenerationRun`
+- "user deletes the report (task removed)" → `Service.DeleteGenerationTask` → `Store.DeleteGenerationTaskWithRun` (one transaction: read `current_run_id`, delete sections and task)
+- "delete delivers the context cancellation" → `Service.DeleteGenerationTask` step 2 (`runtime.Cancel` of the run read in step 1), modeled by `CancelContext` for the owed run
+- "drafter stops after its task was deleted" → `executeGeneration`'s post-provider live checks / `failGeneration` on `ErrNotFound`, both exiting through `finishGenerationRun` as `cancelled`
 - "writer approves section" / "writer revises section" → `ApproveSection`, `RegenerateSection`, `RewriteSelection`, `ContinueSection`
 
 If a step in the path cannot happen in the code, fix the model or config. If every step can happen, it is a bug in the product code: report it, do not weaken the property.
 
 ## Bounds and assumptions
 
-- Bounded to 2 sections (`Sections = {1, 2}`) and 3 runs (`Runs = {1, 2, 3}`); the green check reaches 96,014 states in a few seconds, well under the 60-second budget. Runs spawn in order (approval spawns run 1; each resume spawns the next), so permutations of run identities do not multiply the graph.
+- Bounded to 2 sections (`Sections = {1, 2}`), 3 runs (`Runs = {1, 2, 3}`), and exactly 1 deletion (a deleted task cannot be deleted again, and its section rows become `gone`); the green check reaches 84,735 states in a few seconds, well under the 60-second budget — no other bound had to shrink for #272. Runs spawn in order (approval spawns run 1; each resume spawns the next), so permutations of run identities do not multiply the graph.
 - Per-run state: `pc` (execution position: `loop` → `provider` → `afterProvider` → `exit`), `ctxState` (`live`/`cancelled`), and `row` (durable run-row status), plus the owner's identity `curRun` and `draftingBy` per section. Provider outcomes are nondeterministic choices at `afterProvider` (commit, fail, or — when cancelled — reset): the model does not care what text or error the provider produced.
 - Pause and Cancel are two actions (`PauseRecord`/`CancelRecord`, then `CancelContext` for the owed run), matching the code's settle-then-cancel order. Resume may land between them, which is the #271 race window.
 - `foreignReset` latches only when a non-owner reset actually returns a drafting section to `queued`; `foreignFail` latches when a non-owner settles the task to `failed`. Both are unreachable while the owner guards are present.
-- `AbandonRun` models the superseded goroutine retiring at the live-task check without writing; whether that exit also writes a terminal run row is ticket #272's single-exit-funnel scope and is not claimed here.
-- Not modeled: section text, token counts and budget exhaustion (`BudgetTokens`), `continuitySummary` text, SQLite transaction errors, individual artifact version numbers, report deletion (#272), report export (#273), or more than 3 runs.
+- `AbandonRun` models the superseded goroutine retiring at the live-task check without writing to the task; since #272 its exit also writes the terminal row through the shared funnel (`TermRow`, keeping `interrupted`), which is what `NoLeakedRunRow` checks. The stream-half of the funnel (closing the Go channel exactly once) is covered by Go tests, not the model.
+- Delete is two steps like Pause/Cancel: `DeleteTask` records the deletion (task `deleted`, sections `gone`, context cancellation owed to the owner), then `CancelContext` delivers it; the provider may still return in between, and the exits (`StopWhenSettled`/`LoopExit`/`AbandonRun`) then write the final row without touching the deleted task.
+- Not modeled: section text, token counts and budget exhaustion (`BudgetTokens`), `continuitySummary` text, SQLite transaction errors (including a failed write of the final run status — startup recovery remains the safety net), individual artifact version numbers, report export (#273), or more than 3 runs / 1 deletion.
 
 ## Coverage and sync commit
 
@@ -87,4 +92,4 @@ If a step in the path cannot happen in the code, fix the model or config. If eve
 - `internal/appsvc/generation_edit.go`
 - `internal/domain/generation.go`
 - `internal/persistence/repositories/generation.go`
-- Last synced commit: `6bc730c`
+- Last synced commit: `e50c56e`
