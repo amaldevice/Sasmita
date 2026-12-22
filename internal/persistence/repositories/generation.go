@@ -351,16 +351,91 @@ func (s *Store) updateGenerationSectionOnce(ctx context.Context, section *domain
 	return tx.Commit()
 }
 
-// ResetDraftingSections returns every in-flight section of a task to queued.
-// It is used when only the sections settle, e.g. a cancelled execution context
-// whose task was already paused by PauseGeneration.
-func (s *Store) ResetDraftingSections(ctx context.Context, taskID string, updatedAt time.Time) error {
-	return withBusyRetry(ctx, 20, func() error {
-		_, err := s.db.ExecContext(ctx,
-			`UPDATE generation_sections SET state = ?, updated_at = ? WHERE task_id = ? AND state = ?`,
-			string(domain.SectionQueued), stamp(updatedAt), taskID, string(domain.SectionDrafting))
+// draftingOwnerTx reports whether runID may write as the owning run: the
+// task must still be drafting under exactly that run, read inside the same
+// transaction as the write it guards (#271). A stale run that was paused and
+// superseded by a resume fails here without touching any row.
+func draftingOwnerTx(ctx context.Context, tx *sql.Tx, taskID, runID string) error {
+	var status, currentRunID string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status, current_run_id FROM generation_tasks WHERE id = ?`, taskID,
+	).Scan(&status, &currentRunID); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
 		return err
+	}
+	if runID == "" || domain.GenerationStatus(status) != domain.GenerationDrafting || currentRunID != runID {
+		return domain.ErrIllegalTransition
+	}
+	return nil
+}
+
+// BeginGenerationSection is the run-owned write that marks a section
+// drafting. It is deliberately separate from UpdateGenerationSection, which
+// remains the user-edit path: a run may begin a section only while its task
+// is drafting under that run, checked in the same transaction (#271).
+func (s *Store) BeginGenerationSection(ctx context.Context, taskID, runID string, section *domain.ReportSection) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.beginGenerationSectionOnce(ctx, taskID, runID, section)
 	})
+}
+
+func (s *Store) beginGenerationSectionOnce(ctx context.Context, taskID, runID string, section *domain.ReportSection) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := draftingOwnerTx(ctx, tx, taskID, runID); err != nil {
+		return err
+	}
+	var current, sectionTaskID string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT state, task_id FROM generation_sections WHERE id = ?`, section.ID,
+	).Scan(&current, &sectionTaskID); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	if sectionTaskID != taskID {
+		return domain.ErrNotFound
+	}
+	if !domain.SectionState(current).CanTransitionTo(section.State) {
+		return domain.ErrIllegalTransition
+	}
+	if _, err := tx.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(*section)...); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ResetDraftingSectionsForRun returns every in-flight section of a task to
+// queued, but only for the run that currently owns the task. A run that lost
+// ownership (pause -> resume) is rejected with ErrIllegalTransition and its
+// successor's drafting section is left untouched (#271, bug 3).
+func (s *Store) ResetDraftingSectionsForRun(ctx context.Context, taskID, runID string, updatedAt time.Time) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.resetDraftingSectionsForRunOnce(ctx, taskID, runID, updatedAt)
+	})
+}
+
+func (s *Store) resetDraftingSectionsForRunOnce(ctx context.Context, taskID, runID string, updatedAt time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := draftingOwnerTx(ctx, tx, taskID, runID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE generation_sections SET state = ?, updated_at = ? WHERE task_id = ? AND state = ?`,
+		string(domain.SectionQueued), stamp(updatedAt), taskID, string(domain.SectionDrafting)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // UpdateGenerationTask persists task-level progress: budget usage, the
@@ -618,6 +693,22 @@ func (s *Store) CompleteGenerationTask(ctx context.Context, taskID string, from 
 	return s.transitionGeneration(ctx, taskID, generationTransition{
 		from: from, to: domain.GenerationCompleted, updatedAt: updatedAt,
 		requireFinished: true,
+	})
+}
+
+// CompleteGenerationTaskForRun is the run-owned completion write (#271): the
+// task must still be drafting under runID, checked inside the same
+// transaction, and every section finished. A superseded run cannot complete
+// its successor's task. The unguarded CompleteGenerationTask above remains
+// for the no-run caller in beginGenerationRun, which finishes a settled task
+// whose sections are all done before any run exists.
+func (s *Store) CompleteGenerationTaskForRun(ctx context.Context, taskID, runID string, from domain.GenerationStatus, updatedAt time.Time) error {
+	if runID == "" || from != domain.GenerationDrafting {
+		return domain.ErrIllegalTransition
+	}
+	return s.transitionGeneration(ctx, taskID, generationTransition{
+		from: from, to: domain.GenerationCompleted, updatedAt: updatedAt,
+		requireFinished: true, expectedRunID: runID,
 	})
 }
 
