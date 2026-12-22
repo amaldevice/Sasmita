@@ -70,20 +70,23 @@ func (s *guardStore) FindApproval(_ context.Context, runID, callID, argsHash, po
 	return &copy, nil
 }
 
-func (s *guardStore) ResolveApproval(_ context.Context, id, status, decision string, at time.Time) error {
+func (s *guardStore) ResolveApprovalWithGrant(_ context.Context, id, decision string, at time.Time, g *domain.PolicyGrant) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.approvals[id]
 	if a == nil {
 		return domain.ErrApprovalNotFound
 	}
-	if !domain.ApprovalStatus(a.Status).CanTransitionTo(domain.ApprovalStatus(status)) {
+	if !domain.ApprovalStatus(a.Status).CanTransitionTo(domain.ApprovalStatusResolved) {
 		return domain.ErrIllegalApprovalTransition
 	}
 	if !domain.ValidDecision(decision) {
 		return domain.ErrInvalidDecision
 	}
-	a.Status, a.Decision, a.ResolvedAt = status, decision, &at
+	a.Status, a.Decision, a.ResolvedAt = domain.ApprovalResolved, decision, &at
+	if g != nil {
+		s.grants = append(s.grants, g)
+	}
 	return nil
 }
 
@@ -98,13 +101,6 @@ func (s *guardStore) SupersedeApproval(_ context.Context, id string) error {
 		return domain.ErrIllegalApprovalTransition
 	}
 	a.Status = domain.ApprovalSuperseded
-	return nil
-}
-
-func (s *guardStore) AddGrant(_ context.Context, g *domain.PolicyGrant) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.grants = append(s.grants, g)
 	return nil
 }
 
