@@ -143,7 +143,6 @@ open(p, "w").write(s)
 PY
 expect_fail "WebSearchChain: RefreshToggleEnabled keeps stale state" "$TMP/ws" WebSearchChain.tla WebSearchChain.cfg DisabledNeverReadyOrCooling NoKeyNeverReadyOrCooling
 
-# === #274 block =============================================================
 # 5. ApprovalBinding: grant persists even when the decision is not "always"
 #    -> must break GrantMatchesDecision. The shipped model records the
 #    decision and its project grant in one indivisible step, matching the
@@ -168,6 +167,41 @@ s = rep(s, old, new)
 open(p, "w").write(s)
 PY
 expect_fail "ApprovalBinding: grant stored when decision rejected/not always" "$TMP/apr274" ApprovalBinding.tla ApprovalBinding.cfg GrantMatchesDecision
-# === end #274 block =========================================================
+
+# 6. LongformGeneration: ResetSection ignores the owner guard (#271, bug 3)
+#    -> must break NoForeignReset.
+mkdir -p "$TMP/lf-reset"
+cp "$REPO"/.agents/skills/verify-longform-generation/{LongformGeneration.tla,LongformGeneration.cfg,view.js} "$TMP/lf-reset/"
+python3 - "$TMP/lf-reset/LongformGeneration.tla" "LongformGeneration: ResetSection ignores owner guard" <<'PY'
+import sys
+p, name = sys.argv[1], sys.argv[2]
+s = open(p).read()
+def rep(s, old, new):
+    n = s.count(old)
+    if n != 1:
+        sys.exit(f"ERROR: mutation '{name}': mutation text not found exactly once (found {n}): {old!r}")
+    return s.replace(old, new)
+s = rep(s, "  /\\ curRun = r   \\* OWNER-GUARD-RESET\n", "")
+open(p, "w").write(s)
+PY
+expect_fail "LongformGeneration: ResetSection ignores owner guard" "$TMP/lf-reset" LongformGeneration.tla LongformGeneration.cfg NoForeignReset
+
+# 7. LongformGeneration: FailTask ignores the owner guard (#271, bug 4)
+#    -> must break NoForeignFail (and, as a consequence, NoActiveRunWhenSettled).
+mkdir -p "$TMP/lf-fail"
+cp "$REPO"/.agents/skills/verify-longform-generation/{LongformGeneration.tla,LongformGeneration.cfg,view.js} "$TMP/lf-fail/"
+python3 - "$TMP/lf-fail/LongformGeneration.tla" "LongformGeneration: FailTask ignores owner guard" <<'PY'
+import sys
+p, name = sys.argv[1], sys.argv[2]
+s = open(p).read()
+def rep(s, old, new):
+    n = s.count(old)
+    if n != 1:
+        sys.exit(f"ERROR: mutation '{name}': mutation text not found exactly once (found {n}): {old!r}")
+    return s.replace(old, new)
+s = rep(s, "  /\\ curRun = r   \\* OWNER-GUARD-FAIL\n", "")
+open(p, "w").write(s)
+PY
+expect_fail "LongformGeneration: FailTask ignores owner guard" "$TMP/lf-fail" LongformGeneration.tla LongformGeneration.cfg NoForeignFail NoActiveRunWhenSettled
 
 echo "✅ All $MUTATIONS_RUN mutation checks caught their intended invariant."
