@@ -29,6 +29,12 @@ const (
 // failure fails closed: no migration runs, so an upgrade never leaves data
 // without a pre-migration copy.
 func (s *Service) OpenWithAutoSnapshot() (*sql.DB, error) {
+	// Recovery must run before the database is opened: sqlite.Open creates
+	// an empty file when the live path is missing, which would hide a
+	// stranded ".previous" copy of the user's data.
+	if err := s.recoverPrevious(); err != nil {
+		return nil, err
+	}
 	db, err := s.openLive()
 	if err != nil {
 		return nil, err
