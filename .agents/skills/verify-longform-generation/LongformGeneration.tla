@@ -12,6 +12,15 @@ EXTENDS FiniteSets, Integers
 \* which a stale run must not reset or fail its successor's task. Run writes
 \* (begin section, reset to queued, commit, complete, fail) are guarded by
 \* curRun = r inside the same action, mirroring the repository transaction.
+\* Ticket #273: the first export installs the marker (export:<id> in the
+\* task's artifact list) while a run may be mid-section. Each run snapshots
+\* the stored list when it reads the task (modeled at BeginSection, right
+\* after the loop-top read); CommitSection in the fixed code APPENDS its
+\* section's artifact and token delta to the stored row in the same
+\* transaction, so the marker survives. The pre-#273 commit instead wrote
+\* the snapshot list back absolutely, erasing a marker installed after the
+\* snapshot -- that variant is mutation #273 in verify-formal-mutations.sh.
+\* ExportMarkerStable (exported => marker) states the promise.
 \* Ticket #272: DeleteGenerationTask reads the active run and deletes the
 \* task in one transaction, then cancels that run's context as a separate
 \* step. Every run exit — including a superseded run or a deleted task
@@ -22,9 +31,9 @@ EXTENDS FiniteSets, Integers
 
 CONSTANTS Sections, Runs
 
-VARIABLES taskStatus, outlineApproved, secState, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail
+VARIABLES taskStatus, outlineApproved, secState, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker
 
-vars == <<taskStatus, outlineApproved, secState, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail>>
+vars == <<taskStatus, outlineApproved, secState, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* The 0 key keeps pc[curRun] etc. total when no run owns the task yet.
 Init ==
@@ -39,6 +48,9 @@ Init ==
   /\ cancelOwed = [r \in Runs \cup {0} |-> FALSE]
   /\ foreignReset = FALSE
   /\ foreignFail = FALSE
+  /\ exported = FALSE
+  /\ marker = FALSE
+  /\ snapshotHasMarker = FALSE
 
 AllFinished == \A s \in Sections : secState[s] \in {"done", "approved"}
 
@@ -69,7 +81,7 @@ ApproveOutline ==
     /\ taskStatus' = "drafting"
     /\ outlineApproved' = TRUE
     /\ SpawnRun(r)
-    /\ UNCHANGED <<secState, draftingBy, foreignReset, foreignFail>>
+    /\ UNCHANGED <<secState, draftingBy, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* Service.ResumeGeneration with unfinished sections spawns the next owner;
 \* StartGenerationRunTx persists the drafting-section reset with the status.
@@ -83,7 +95,7 @@ ResumeDrafting ==
     /\ SpawnRun(r)
     /\ secState' = ResetDraftingSecs
     /\ draftingBy' = NoDraftingBy
-    /\ UNCHANGED <<outlineApproved, foreignReset, foreignFail>>
+    /\ UNCHANGED <<outlineApproved, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* beginGenerationRun with every section finished completes without a run.
 ResumeCompleted ==
@@ -91,7 +103,7 @@ ResumeCompleted ==
   /\ taskStatus \in {"paused", "failed"}
   /\ AllFinished
   /\ taskStatus' = "completed"
-  /\ UNCHANGED <<outlineApproved, secState, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail>>
+  /\ UNCHANGED <<outlineApproved, secState, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* Pause step 1: PauseGeneration settles durably (SettleGenerationTask resets
 \* drafting sections in the same transaction). The context cancel is step 2,
@@ -103,7 +115,7 @@ PauseRecord ==
   /\ secState' = ResetDraftingSecs
   /\ draftingBy' = NoDraftingBy
   /\ cancelOwed' = [cancelOwed EXCEPT ![curRun] = TRUE]
-  /\ UNCHANGED <<outlineApproved, pc, ctxState, row, curRun, foreignReset, foreignFail>>
+  /\ UNCHANGED <<outlineApproved, pc, ctxState, row, curRun, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* Cancel step 1: same durable settle, same owed cancellation.
 CancelRecord ==
@@ -112,7 +124,7 @@ CancelRecord ==
   /\ secState' = ResetDraftingSecs
   /\ draftingBy' = NoDraftingBy
   /\ cancelOwed' = IF curRun \in Runs THEN [cancelOwed EXCEPT ![curRun] = TRUE] ELSE cancelOwed
-  /\ UNCHANGED <<outlineApproved, pc, ctxState, row, curRun, foreignReset, foreignFail>>
+  /\ UNCHANGED <<outlineApproved, pc, ctxState, row, curRun, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* DeleteGenerationTask step 1: DeleteGenerationTaskWithRun reads the
 \* current run and removes the task and its sections in one transaction.
@@ -127,7 +139,7 @@ DeleteTask ==
   /\ secState' = [s \in Sections |-> "gone"]
   /\ draftingBy' = NoDraftingBy
   /\ cancelOwed' = IF curRun \in Runs THEN [cancelOwed EXCEPT ![curRun] = TRUE] ELSE cancelOwed
-  /\ UNCHANGED <<outlineApproved, pc, ctxState, row, curRun, foreignReset, foreignFail>>
+  /\ UNCHANGED <<outlineApproved, pc, ctxState, row, curRun, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* Pause/Cancel step 2 (and RecoverStaleRuns' cancel): deliver the owed
 \* context cancellation to that run. It may land after a Resume.
@@ -136,7 +148,7 @@ CancelContext(r) ==
   /\ cancelOwed[r]
   /\ ctxState' = [ctxState EXCEPT ![r] = "cancelled"]
   /\ cancelOwed' = [cancelOwed EXCEPT ![r] = FALSE]
-  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, pc, row, foreignReset, foreignFail>>
+  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, pc, row, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* RecoverStaleRuns interrupts the owner row, pauses the task under that
 \* same run ID, resets drafting sections, and owes the context cancellation.
@@ -149,7 +161,7 @@ CrashAndRecover ==
   /\ draftingBy' = NoDraftingBy
   /\ row' = [row EXCEPT ![curRun] = "interrupted"]
   /\ cancelOwed' = [cancelOwed EXCEPT ![curRun] = TRUE]
-  /\ UNCHANGED <<outlineApproved, pc, ctxState, curRun, foreignReset, foreignFail>>
+  /\ UNCHANGED <<outlineApproved, pc, ctxState, curRun, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* executeGeneration commits SectionDrafting through the run-owned
 \* BeginGenerationSection: only the current owner, only while drafting.
@@ -163,8 +175,14 @@ BeginSection(r, s) ==
   /\ ~\E prev \in Sections : prev < s /\ secState[prev] \in {"queued", "drafting"}
   /\ secState' = [secState EXCEPT ![s] = "drafting"]
   /\ draftingBy' = [draftingBy EXCEPT ![s] = r]
+  \* The loop-top task read snapshots the stored artifact list; that copy
+  \* is what the pre-#273 commit later wrote back absolutely. One scalar
+  \* suffices: BeginSection/CommitSection require curRun = r and the owner's
+  \* pc leaves "loop" until it commits, so no other run's snapshot can
+  \* intervene between this capture and its commit.
+  /\ snapshotHasMarker' = marker
   /\ pc' = [pc EXCEPT ![r] = "provider"]
-  /\ UNCHANGED <<taskStatus, outlineApproved, ctxState, row, curRun, cancelOwed, foreignReset, foreignFail>>
+  /\ UNCHANGED <<taskStatus, outlineApproved, ctxState, row, curRun, cancelOwed, foreignReset, foreignFail, exported, marker>>
 
 \* The provider call itself writes nothing; returning is not a write, so a
 \* superseded run may still finish its (doomed) provider turn.
@@ -172,7 +190,7 @@ ProviderDone(r) ==
   /\ r \in Runs
   /\ pc[r] = "provider"
   /\ pc' = [pc EXCEPT ![r] = "afterProvider"]
-  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, row, cancelOwed, foreignReset, foreignFail>>
+  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, row, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* executeGeneration commits SectionDone through CommitFinishedSection,
 \* guarded by drafting status and the owning run in one transaction.
@@ -187,7 +205,8 @@ CommitSection(r, s) ==
   /\ secState' = [secState EXCEPT ![s] = "done"]
   /\ draftingBy' = [draftingBy EXCEPT ![s] = 0]
   /\ pc' = [pc EXCEPT ![r] = "loop"]
-  /\ UNCHANGED <<taskStatus, outlineApproved, ctxState, row, curRun, cancelOwed, foreignReset, foreignFail>>
+  /\ marker' = marker   \* COMMIT-APPEND-MARKER
+  /\ UNCHANGED <<taskStatus, outlineApproved, ctxState, row, curRun, cancelOwed, foreignReset, foreignFail, exported, snapshotHasMarker>>
 
 \* The ctx.Err() paths return in-flight sections to queued through the
 \* run-owned ResetDraftingSectionsForRun. foreignReset records a reset by a
@@ -205,7 +224,7 @@ ResetSection(r) ==
   /\ draftingBy' = NoDraftingBy
   /\ pc' = [pc EXCEPT ![r] = "exit"]
   /\ TermRow(r)
-  /\ UNCHANGED <<taskStatus, outlineApproved, ctxState, curRun, cancelOwed, foreignFail>>
+  /\ UNCHANGED <<taskStatus, outlineApproved, ctxState, curRun, cancelOwed, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* failGeneration settles the task to failed tied to the run's own ID.
 \* foreignFail records a failure applied to another run's task; the guard
@@ -221,7 +240,7 @@ FailTask(r) ==
   /\ draftingBy' = NoDraftingBy
   /\ pc' = [pc EXCEPT ![r] = "exit"]
   /\ TermRow(r)
-  /\ UNCHANGED <<outlineApproved, ctxState, curRun, cancelOwed, foreignReset>>
+  /\ UNCHANGED <<outlineApproved, ctxState, curRun, cancelOwed, foreignReset, exported, marker, snapshotHasMarker>>
 
 \* executeGeneration completes through CompleteGenerationTaskForRun: owner
 \* only, still drafting, every section finished.
@@ -234,7 +253,7 @@ CompleteTask(r) ==
   /\ taskStatus' = "completed"
   /\ pc' = [pc EXCEPT ![r] = "exit"]
   /\ TermRow(r)
-  /\ UNCHANGED <<outlineApproved, secState, draftingBy, ctxState, curRun, cancelOwed, foreignReset, foreignFail>>
+  /\ UNCHANGED <<outlineApproved, secState, draftingBy, ctxState, curRun, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* Loop top reloads the task and finds it settled: clean cancelled/completed
 \* exit with a terminal row (executeGeneration's status check).
@@ -244,7 +263,7 @@ LoopExit(r) ==
   /\ taskStatus /= "drafting"
   /\ pc' = [pc EXCEPT ![r] = "exit"]
   /\ TermRow(r)
-  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail>>
+  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* After the provider, a run whose task settled or was deleted stops
 \* cleanly through the shared finish funnel: the guarded writes reject (or
@@ -257,7 +276,7 @@ StopWhenSettled(r) ==
   /\ taskStatus /= "drafting"
   /\ pc' = [pc EXCEPT ![r] = "exit"]
   /\ TermRow(r)   \* EXIT-FUNNEL-STOPWHEN
-  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail>>
+  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* A superseded run that reaches a live-task check abandons its turn
 \* without writing, but since #272 that exit still goes through the shared
@@ -270,7 +289,7 @@ AbandonRun(r) ==
   /\ curRun /= r
   /\ pc' = [pc EXCEPT ![r] = "exit"]
   /\ TermRow(r)   \* EXIT-FUNNEL-ABANDON
-  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail>>
+  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* ApproveSection records writer approval on a finished section (edit path,
 \* separate from every run write).
@@ -280,7 +299,7 @@ ApproveSection(s) ==
   /\ s \in Sections
   /\ secState[s] \in {"done", "approved"}
   /\ secState' = [secState EXCEPT ![s] = "approved"]
-  /\ UNCHANGED <<taskStatus, outlineApproved, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail>>
+  /\ UNCHANGED <<taskStatus, outlineApproved, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
 
 \* RegenerateSection / RewriteSelection / ContinueSection writes a new version in SectionDone.
 ReviseSection(s) ==
@@ -289,7 +308,19 @@ ReviseSection(s) ==
   /\ s \in Sections
   /\ secState[s] \in {"done", "approved"}
   /\ secState' = [secState EXCEPT ![s] = "done"]
-  /\ UNCHANGED <<taskStatus, outlineApproved, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail>>
+  /\ UNCHANGED <<taskStatus, outlineApproved, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail, exported, marker, snapshotHasMarker>>
+
+\* ExportReport's first call: InstallExportMarkerIfAbsent installs the
+\* marker in one transaction, even while a section is drafting (the UI lock
+\* is not modeled; the backend allows it). Only the first export installs;
+\* later exports version the same artifact and never touch the marker.
+ExportFirst ==
+  /\ outlineApproved
+  /\ taskStatus /= "deleted"
+  /\ ~exported
+  /\ exported' = TRUE
+  /\ marker' = TRUE
+  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, pc, ctxState, row, cancelOwed, foreignReset, foreignFail, snapshotHasMarker>>
 
 \* Explicit end-state stutter so TLC checks liveness/deadlock cleanly on terminal states.
 Done ==
@@ -316,6 +347,7 @@ Next == ApproveOutline
      \/ (\E r \in Runs : AbandonRun(r))
      \/ (\E s \in Sections : ApproveSection(s))
      \/ (\E s \in Sections : ReviseSection(s))
+     \/ ExportFirst
      \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -358,5 +390,11 @@ NoForeignFail == ~foreignFail
 \* a run still in the loop/provider has row "running" and has not exited.
 NoLeakedRunRow ==
   \A r \in Runs : pc[r] = "exit" => row[r] \in {"terminal", "interrupted"}
+
+\* New for #273: once the first export has installed its marker, no later
+\* commit may erase it. exported latches at ExportFirst; marker is its
+\* presence in the stored artifact list. The fixed CommitSection appends
+\* to the stored list, so marker survives every commit.
+ExportMarkerStable == exported => marker
 
 ====
