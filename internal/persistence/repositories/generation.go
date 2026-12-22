@@ -641,6 +641,101 @@ func (s *Store) UpdateGenerationTask(ctx context.Context, task *domain.Generatio
 	return tx.Commit()
 }
 
+// ExtendGenerationBudget adds delta tokens to a paused or failed task's
+// budget in one atomic UPDATE (#277): budget_tokens = MIN(budget_tokens+delta,
+// max), guarded by status IN ('paused','failed'). Only budget_tokens and
+// updated_at are written, so a concurrent export marker, edit usage or section
+// commit in other columns is never overwritten by a stale snapshot. The
+// returned task is re-read from the row this UPDATE wrote, so its BudgetTokens
+// equals the stored value right after the addition.
+func (s *Store) ExtendGenerationBudget(ctx context.Context, taskID string, delta, maxBudget int64, updatedAt time.Time) (*domain.GenerationTask, error) {
+	if delta <= 0 {
+		return nil, domain.ErrInvalidArgument
+	}
+	if maxBudget <= 0 {
+		return nil, domain.ErrInvalidArgument
+	}
+	var task *domain.GenerationTask
+	err := withBusyRetry(ctx, 20, func() error {
+		var err error
+		task, err = s.extendGenerationBudgetOnce(ctx, taskID, delta, maxBudget, updatedAt)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
+func (s *Store) extendGenerationBudgetOnce(ctx context.Context, taskID string, delta, maxBudget int64, updatedAt time.Time) (*domain.GenerationTask, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE generation_tasks SET budget_tokens = MIN(budget_tokens + ?, ?), updated_at = ?
+		 WHERE id = ? AND status IN (?, ?)`,
+		delta, maxBudget, stamp(updatedAt), taskID,
+		string(domain.GenerationPaused), string(domain.GenerationFailed),
+	)
+	if err != nil {
+		return nil, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		// Distinguish a missing task from a task whose status does not allow
+		// growing the budget, both read inside this same transaction.
+		var status string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT status FROM generation_tasks WHERE id = ?`, taskID,
+		).Scan(&status); err != nil {
+			if err == sql.ErrNoRows {
+				return nil, domain.ErrNotFound
+			}
+			return nil, err
+		}
+		return nil, domain.ErrIllegalTransition
+	}
+	task, err := scanGenerationTask(tx.QueryRowContext(ctx,
+		`SELECT `+generationTaskColumns+` FROM generation_tasks WHERE id = ?`, taskID))
+	if err != nil {
+		return nil, err
+	}
+	sections, err := generationSectionsTx(ctx, tx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	task.Sections = sections
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
+// generationSectionsTx reads a task's sections inside tx so the budget
+// extension returns the full task as of the UPDATE it just committed.
+func generationSectionsTx(ctx context.Context, tx *sql.Tx, taskID string) ([]domain.ReportSection, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT `+generationSectionColumns+` FROM generation_sections WHERE task_id = ? ORDER BY position ASC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.ReportSection, 0)
+	for rows.Next() {
+		section, err := scanGenerationSection(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *section)
+	}
+	return out, rows.Err()
+}
+
 // GenerationProgress is the task-level derivation of one finished section.
 // UsedDelta and ArtifactIDs are additive (#273): the commit adds UsedDelta to
 // the stored token total and appends ArtifactIDs to the stored list inside
