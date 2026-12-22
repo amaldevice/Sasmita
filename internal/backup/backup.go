@@ -34,6 +34,10 @@ const (
 	DBName        = "sasmita.db"
 	ArtifactsName = "artifacts"
 	MediaName     = "media"
+	// JournalName is the restore journal in the data directory. It is written
+	// atomically before the first live path moves and removed only after the
+	// swap is fully rolled back or its committed cleanup has finished.
+	JournalName = "restore.journal.json"
 
 	// maxArchiveBytes bounds decompression so a damaged archive cannot exhaust
 	// the machine (TAD §20 output bombs).
@@ -66,6 +70,11 @@ var ErrRollbackFailed = errors.New("restore rollback failed")
 // ErrRestoreWhileRunActive reports a restore refused because a run could
 // still do work; swapping files under it would close its database.
 var ErrRestoreWhileRunActive = errors.New("cannot restore while a run is active")
+
+// ErrRestoreJournalCorrupt reports that the restore journal on disk could not
+// be parsed or failed validation. Startup stops instead of guessing which
+// generation each path belongs to; recovery copies are left untouched.
+var ErrRestoreJournalCorrupt = errors.New("restore journal is corrupted")
 
 // Paths locates the three pieces of app data. DB lives in the data directory;
 // artifacts and media are siblings so one directory swap replaces all three.
@@ -134,11 +143,12 @@ type Service struct {
 	// permissions, which do not fail the same way when running as root.
 	renamePrevious func(oldpath, newpath string) error
 
-	// swapStepHook vets every forward/rollback step of a restore swap by
-	// name and may fail it. Nil means steps always run. Tests inject a
-	// failure at an arbitrary step instead of relying on folder
-	// permissions; crash mode (#270) will panic from the hook instead of
-	// returning an error, so no cleanup runs.
+	// swapStepHook vets every forward/rollback/recovery step by name and may
+	// fail it. Nil means steps always run. Tests inject a failure at an
+	// arbitrary step instead of relying on folder permissions; crash mode
+	// panics from the hook, recovered at the test boundary with the Service
+	// discarded (the defers in Restore touch only memory/staging, never live
+	// paths, ".previous" copies or the journal).
 	swapStepHook func(step string) error
 
 	// restoreGuard, when set, is consulted after validation and before the
@@ -157,6 +167,204 @@ func (s *Service) execSwapStep(name string, fn func() error) error {
 		}
 	}
 	return fn()
+}
+
+const restoreJournalFormat = "sasmita-restore-journal/1"
+
+// restoreJournal records one swap as it happens: every path in the group,
+// whether it existed before the swap, and whether the swap committed. It is
+// written before the first rename, rewritten with Committed=true after every
+// new path is installed, and removed when the swap settles.
+type restoreJournal struct {
+	Format    string         `json:"format"`
+	Committed bool           `json:"committed"`
+	Entries   []journalEntry `json:"entries"`
+}
+
+type journalEntry struct {
+	Label         string `json:"label"`
+	Live          string `json:"live"`
+	Previous      string `json:"previous"`
+	ExistedBefore bool   `json:"existedBefore"`
+	StagedExists  bool   `json:"stagedExists"`
+}
+
+func (s *Service) journalPath() string {
+	return filepath.Join(filepath.Dir(s.Paths.DB), JournalName)
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// writeJournal replaces the journal atomically (tmp file, fsync, rename,
+// fsync of the directory) so a crash leaves either the old or the new
+// journal whole, never a torn one under the final name.
+func (s *Service) writeJournal(j restoreJournal) error {
+	raw, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	path := s.journalPath()
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+func (s *Service) removeJournal() error {
+	if err := os.Remove(s.journalPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDir(filepath.Dir(s.journalPath()))
+}
+
+func parseRestoreJournal(raw []byte) (restoreJournal, error) {
+	var j restoreJournal
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&j); err != nil {
+		return restoreJournal{}, err
+	}
+	if j.Format != restoreJournalFormat {
+		return restoreJournal{}, fmt.Errorf("unexpected format %q", j.Format)
+	}
+	if len(j.Entries) == 0 {
+		return restoreJournal{}, errors.New("no entries")
+	}
+	seen := map[string]bool{}
+	for _, e := range j.Entries {
+		if e.Label == "" || e.Live == "" || e.Previous != e.Live+".previous" {
+			return restoreJournal{}, fmt.Errorf("invalid entry %+v", e)
+		}
+		if seen[e.Live] {
+			return restoreJournal{}, fmt.Errorf("duplicate path %s", e.Live)
+		}
+		seen[e.Live] = true
+	}
+	return j, nil
+}
+
+// recoverAtStartup settles an interrupted restore before the database is
+// opened. A journal takes precedence over the legacy ".previous" recovery
+// (#268): uncommitted means roll every path back to its ".previous" copy
+// (removing paths that did not exist before), committed means finish
+// removing the copies. Every step is stat-based, so a recovery interrupted
+// by another crash simply re-runs the same steps. A corrupt journal stops
+// startup: nothing is guessed and no copy is deleted.
+func (s *Service) recoverAtStartup() error {
+	raw, err := os.ReadFile(s.journalPath())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return s.recoverPrevious()
+		}
+		return fmt.Errorf("%w: read %s: %w", ErrRestoreJournalCorrupt, s.journalPath(), err)
+	}
+	j, err := parseRestoreJournal(raw)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrRestoreJournalCorrupt, s.journalPath(), err)
+	}
+	dir := filepath.Dir(s.Paths.DB)
+	if !j.Committed {
+		for i := len(j.Entries) - 1; i >= 0; i-- {
+			e := j.Entries[i]
+			prevExists, err := pathExists(e.Previous)
+			if err != nil {
+				return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, e.Previous, err)
+			}
+			liveExists, err := pathExists(e.Live)
+			if err != nil {
+				return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, e.Live, err)
+			}
+			if prevExists {
+				if liveExists {
+					if err := s.execSwapStep("recover-rollback-remove-"+e.Label, func() error {
+						if err := os.RemoveAll(e.Live); err != nil {
+							return err
+						}
+						return syncDir(dir)
+					}); err != nil {
+						return fmt.Errorf("%w: remove installed %s: %w", ErrPreviousRecoveryFailed, e.Live, err)
+					}
+				}
+				if err := s.execSwapStep("recover-rollback-restore-"+e.Label, func() error {
+					if err := s.renameRecovered(e.Previous, e.Live); err != nil {
+						return err
+					}
+					return syncDir(dir)
+				}); err != nil {
+					return fmt.Errorf("%w: restore %s to %s: %w", ErrPreviousRecoveryFailed, e.Previous, e.Live, err)
+				}
+				continue
+			}
+			if !e.ExistedBefore && liveExists {
+				if err := s.execSwapStep("recover-rollback-remove-"+e.Label, func() error {
+					if err := os.RemoveAll(e.Live); err != nil {
+						return err
+					}
+					return syncDir(dir)
+				}); err != nil {
+					return fmt.Errorf("%w: remove installed %s: %w", ErrPreviousRecoveryFailed, e.Live, err)
+				}
+			}
+		}
+	} else {
+		for _, e := range j.Entries {
+			prevExists, err := pathExists(e.Previous)
+			if err != nil {
+				return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, e.Previous, err)
+			}
+			if !prevExists {
+				continue
+			}
+			if err := s.execSwapStep("recover-cleanup-"+e.Label, func() error {
+				if err := os.RemoveAll(e.Previous); err != nil {
+					return err
+				}
+				return syncDir(dir)
+			}); err != nil {
+				return fmt.Errorf("%w: remove recovery copy %s: %w", ErrPreviousRecoveryFailed, e.Previous, err)
+			}
+		}
+	}
+	if err := s.execSwapStep("recover-journal-remove", func() error {
+		return s.removeJournal()
+	}); err != nil {
+		return fmt.Errorf("%w: remove journal: %w", ErrPreviousRecoveryFailed, err)
+	}
+	return nil
+}
+
+func pathExists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 func (s *Service) renameRecovered(oldpath, newpath string) error {
@@ -258,7 +466,7 @@ func dirIsEmpty(path string) (bool, error) {
 
 // Open opens the live database and brings it up to the current schema.
 func (s *Service) Open() (*sql.DB, error) {
-	if err := s.recoverPrevious(); err != nil {
+	if err := s.recoverAtStartup(); err != nil {
 		return nil, err
 	}
 	db, err := s.openLive()
@@ -521,6 +729,13 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 			return Manifest{}, err
 		}
 	}
+	// An unfinished journal from a crashed restore likewise refuses a new
+	// swap until startup recovery has examined it.
+	if _, err := os.Lstat(s.journalPath()); err == nil {
+		return Manifest{}, fmt.Errorf("refusing to restore over unchecked restore journal %s", s.journalPath())
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Manifest{}, err
+	}
 	if s.restoreGuard != nil {
 		if err := s.restoreGuard(); err != nil {
 			return Manifest{}, err
@@ -542,7 +757,8 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 		}
 	}()
 	// Record what existed before any rename, after the live handle closed
-	// (a clean close may checkpoint and remove the WAL/SHM sidecars).
+	// (a clean close may checkpoint and remove the WAL/SHM sidecars), then
+	// write the journal before the first live path moves.
 	for _, pair := range pairs {
 		if _, err := os.Lstat(pair.live); err == nil {
 			pair.existedBefore = true
@@ -550,19 +766,50 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 			return Manifest{}, s.rollbackSwap(pairs, fmt.Errorf("stat %s: %w", pair.live, err))
 		}
 	}
+	journal := restoreJournal{Format: restoreJournalFormat}
+	for _, pair := range pairs {
+		journal.Entries = append(journal.Entries, journalEntry{
+			Label: pair.label, Live: pair.live, Previous: pair.previous(),
+			ExistedBefore: pair.existedBefore, StagedExists: pair.stagedExists,
+		})
+	}
+	if err := s.execSwapStep("journal-write", func() error {
+		return s.writeJournal(journal)
+	}); err != nil {
+		return Manifest{}, s.rollbackSwap(pairs, fmt.Errorf("swap step journal-write: %w", err))
+	}
 	if err := s.swapAll(pairs); err != nil {
 		return Manifest{}, s.rollbackSwap(pairs, err)
 	}
-	if _, err := s.openLive(); err != nil {
-		return Manifest{}, s.rollbackSwap(pairs, fmt.Errorf("reopen restored database: %w", err))
+	journal.Committed = true
+	if err := s.execSwapStep("journal-commit", func() error {
+		return s.writeJournal(journal)
+	}); err != nil {
+		return Manifest{}, s.rollbackSwap(pairs, fmt.Errorf("swap step journal-commit: %w", err))
 	}
-	// Only now that the new generation is live may its recovery copies go.
-	// A failed removal leaves a stranded copy startup recovery refuses to
-	// guess about (#268 guard); it must not fail an otherwise good restore.
+	if _, err := s.openLive(); err != nil {
+		// Committed: the new generation stays. The journal remains for
+		// startup recovery to finish cleanup after the caller rebuilds.
+		return Manifest{}, fmt.Errorf("%w: reopen restored database: %w", ErrSwapFailed, err)
+	}
+	// Only now that the new generation is committed and live may its recovery
+	// copies go. A failed removal must not fail a good restore; the journal
+	// stays so startup recovery finishes the cleanup instead.
+	cleanupFailed := false
 	for _, pair := range pairs {
 		if pair.movedAside {
-			_ = os.RemoveAll(pair.previous())
+			pair := pair
+			if err := s.execSwapStep("cleanup-"+pair.label, func() error {
+				return os.RemoveAll(pair.previous())
+			}); err != nil {
+				cleanupFailed = true
+			}
 		}
+	}
+	if !cleanupFailed {
+		_ = s.execSwapStep("journal-remove", func() error {
+			return s.removeJournal()
+		})
 	}
 	swapOK = true
 	return manifest, nil
@@ -660,6 +907,12 @@ func (s *Service) rollbackSwap(pairs []*swapPair, cause error) error {
 	if _, err := s.openLive(); err != nil {
 		return fmt.Errorf("%w: rolled back but reopen failed: %w: %w", ErrSwapFailed, err, cause)
 	}
+	// Rolled back and live again: the journal has served its purpose. A
+	// failed removal leaves an uncommitted journal startup recovery settles
+	// as a no-op rollback, so it must not mask the swap error.
+	_ = s.execSwapStep("rollback:journal-remove", func() error {
+		return s.removeJournal()
+	})
 	return fmt.Errorf("%w: %w", ErrSwapFailed, cause)
 }
 
