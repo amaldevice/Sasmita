@@ -366,9 +366,22 @@ func (s *Service) ListAllGenerationTasks(ctx context.Context) ([]domain.Generati
 }
 
 // DeleteGenerationTask removes one Report and its sections. A linked
-// conversation is untouched: deleting a Report never deletes a chat.
+// conversation is untouched: deleting a Report never deletes a chat. The
+// active run is read and the task deleted in one transaction, then that run
+// is cancelled (#272, bug 5): a drafting provider stops instead of burning
+// tokens on a Report that no longer exists, and the run exits through the
+// single finish funnel with a final status and a closed stream. Deleting a
+// paused or completed Report cancels a run that has already wound down, so
+// it succeeds with no effect on any other run.
 func (s *Service) DeleteGenerationTask(ctx context.Context, taskID string) error {
-	return s.store.DeleteGenerationTask(ctx, taskID)
+	runID, err := s.store.DeleteGenerationTaskWithRun(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if runID != "" {
+		_ = s.runtime.Cancel(runID)
+	}
+	return nil
 }
 
 // beginGenerationRun starts a drafting attempt from a state the caller has
@@ -592,10 +605,22 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		// section or stale progress over the durable state.
 		live, err := s.store.GetRun(persistCtx, run.ID)
 		if err != nil || live.Status != domain.RunRunning {
+			// Not running (interrupted by recovery, already final, or the
+			// row is gone): exit through the shared funnel, which writes a
+			// final status only if the run has none yet and always closes
+			// the stream exactly once (#272).
+			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(domain.GenerationCancelled)})
 			return
 		}
 		liveTask, err := s.store.GetGenerationTask(persistCtx, taskID)
 		if err != nil || liveTask.Status != domain.GenerationDrafting || liveTask.CurrentRunID != run.ID {
+			// The task is gone (deleted while drafting), settled, or owned
+			// by a successor run. Nothing may be written back; exit through
+			// the shared funnel so the run still reaches a final status and
+			// its stream is closed (#272).
+			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(domain.GenerationCancelled)})
 			return
 		}
 		if streamErr != nil {
@@ -749,7 +774,16 @@ func (s *Service) emitGenerationBudget(ctx context.Context, stream *eventStream,
 	s.emit(ctx, stream, runID, domain.EventGenerationBudget, payload)
 }
 
+// finishGenerationRun is the single exit funnel for every executeGeneration
+// path (#272): it writes the run's final status and closes the stream via
+// emitTerminal. A run that already has a final status, or was interrupted
+// by startup recovery, is never overwritten — only its stream is closed.
 func (s *Service) finishGenerationRun(ctx context.Context, stream *eventStream, runID string, status domain.RunStatus, eventType string, payload any) {
+	if live, err := s.store.GetRun(ctx, runID); err == nil &&
+		(live.Status.Terminal() || live.Status == domain.RunInterrupted) {
+		s.emitTerminal(ctx, stream, runID, eventType, payload)
+		return
+	}
 	if status == domain.RunCancelled {
 		_ = s.store.UpdateRunStatus(ctx, runID, domain.RunCancelling, nil)
 		s.emit(ctx, stream, runID, domain.EventRunCancelling,
@@ -765,6 +799,14 @@ func (s *Service) failGeneration(ctx, persistCtx context.Context, run *domain.Ru
 	// Failure settles the task exactly like pause/cancel: status and section
 	// reset are one durable transition, guarded by the state the store owns.
 	task, err := s.store.GetGenerationTask(persistCtx, taskID)
+	if errors.Is(err, domain.ErrNotFound) {
+		// The task was deleted (#272): there is nothing to settle and
+		// nothing to fail. The run still exits through the shared funnel
+		// as cancelled, with its stream closed.
+		s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+			domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(domain.GenerationCancelled)})
+		return
+	}
 	if err == nil {
 		// The settle is tied to this run's own ID (#271, bug 4): passing the
 		// task's current run would let a stale run fail its successor's task
@@ -781,6 +823,10 @@ func (s *Service) failGeneration(ctx, persistCtx context.Context, run *domain.Ru
 					domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(fresh.Status)})
 				return
 			}
+		} else if errors.Is(resetErr, domain.ErrNotFound) {
+			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(domain.GenerationCancelled)})
+			return
 		} else {
 			cause = resetErr
 		}
