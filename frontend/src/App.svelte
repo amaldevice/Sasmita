@@ -48,12 +48,11 @@
   import {
     forgetReportUI,
     nextReportSeq,
-    reportEditFailure,
     reportScopeKey,
     reportUIFor,
+    runReportEdit,
     setReportActing,
     setReportCreating,
-    setReportEditBusy,
     setReportError,
     setReportNotice,
     standaloneReportScope,
@@ -1979,18 +1978,9 @@
   // the writer sees the newest content and can retry from it.
   async function reportEdit(action: () => Promise<void>, owner = selectedId) {
     if (!ipc) return;
-    reportUIs = setReportEditBusy(reportUIs, owner, true);
-    reportUIs = setReportError(reportUIs, owner, '');
-    try {
-      await action();
-      await refreshReports(owner);
-    } catch (cause) {
-      const failure = reportEditFailure(cause, i18n.t('reportSectionConflict'));
-      reportUIs = setReportError(reportUIs, owner, failure.message);
-      if (failure.reload) await refreshReports(owner);
-    } finally {
-      reportUIs = setReportEditBusy(reportUIs, owner, false);
-    }
+    reportUIs = await runReportEdit(reportUIs, owner, action, i18n.t('reportSectionConflict'), () =>
+      refreshReports(owner),
+    );
   }
 
   function approveReportSection(sectionId: string, revision: number) {

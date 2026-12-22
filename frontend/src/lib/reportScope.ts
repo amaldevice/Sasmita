@@ -166,6 +166,32 @@ export function reportEditFailure(
   };
 }
 
+/** Run a report edit action and fold its outcome into the scoped report UI
+ *  state (#276). A stale-section conflict shows the conflict copy and asks the
+ *  caller to reload the newest content; any other failure keeps its own
+ *  message and does not reload. The action always clears the busy flag. */
+export async function runReportEdit(
+  states: ReportUIStates,
+  owner: string,
+  action: () => Promise<void>,
+  conflictCopy: string,
+  reload: () => Promise<void>,
+): Promise<ReportUIStates> {
+  let next = setReportEditBusy(states, owner, true);
+  next = setReportError(next, owner, '');
+  try {
+    await action();
+    await reload();
+  } catch (cause) {
+    const failure = reportEditFailure(cause, conflictCopy);
+    next = setReportError(next, owner, failure.message);
+    if (failure.reload) await reload();
+  } finally {
+    next = setReportEditBusy(next, owner, false);
+  }
+  return next;
+}
+
 /** Drop every view-local report projection owned by a deleted conversation. */
 export function forgetReportUI(states: ReportUIStates, conversationId: string): ReportUIStates {
   if (!(conversationId in states)) return states;

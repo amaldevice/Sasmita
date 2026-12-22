@@ -7,6 +7,7 @@ import {
   reportEditFailure,
   reportScopeKey,
   reportUIFor,
+  runReportEdit,
   setReportActing,
   setReportCreating,
   setReportEditBusy,
@@ -112,4 +113,68 @@ test('a section conflict shows the conflict copy and reloads the latest content'
   });
   expect(isSectionConflict(conflict)).toBe(true);
   expect(isSectionConflict(new Error('old text not found'))).toBe(false);
+});
+
+/** #276: the reportEdit flow (runReportEdit) surfaces the conflict copy and
+ *  reloads the newest content on a stale-section conflict, so the writer sees
+ *  the latest section and can retry; a non-conflict failure shows its own
+ *  message and does not reload. The busy flag always clears. */
+test('runReportEdit shows the conflict copy and reloads the latest content', async () => {
+  const conflict = new Error('section version conflict');
+  let reloads = 0;
+  let latest = 'old content';
+  const reload = async () => {
+    reloads++;
+    latest = 'newest content';
+  };
+  const states = await runReportEdit(
+    {},
+    'report:t1',
+    async () => {
+      throw conflict;
+    },
+    'Bagian ini sudah berubah. Isi terbaru sudah dimuat; coba lagi.',
+    reload,
+  );
+  const ui = reportUIFor(states, 'report:t1');
+  expect(ui.error).toBe('Bagian ini sudah berubah. Isi terbaru sudah dimuat; coba lagi.');
+  expect(ui.editBusy).toBe(false);
+  expect(reloads).toBe(1);
+  expect(latest).toBe('newest content');
+});
+
+test('runReportEdit keeps a non-conflict error and does not reload', async () => {
+  let reloads = 0;
+  const states = await runReportEdit(
+    {},
+    'report:t1',
+    async () => {
+      throw new Error('old text not found');
+    },
+    'Bagian ini sudah berubah.',
+    async () => {
+      reloads++;
+    },
+  );
+  const ui = reportUIFor(states, 'report:t1');
+  expect(ui.error).toBe('old text not found');
+  expect(ui.editBusy).toBe(false);
+  expect(reloads).toBe(0);
+});
+
+test('runReportEdit reloads after a successful edit and clears busy', async () => {
+  let reloads = 0;
+  const states = await runReportEdit(
+    {},
+    'report:t1',
+    async () => {},
+    'Bagian ini sudah berubah.',
+    async () => {
+      reloads++;
+    },
+  );
+  const ui = reportUIFor(states, 'report:t1');
+  expect(ui.error).toBe('');
+  expect(ui.editBusy).toBe(false);
+  expect(reloads).toBe(1);
 });
