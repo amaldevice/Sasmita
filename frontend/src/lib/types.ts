@@ -47,6 +47,9 @@ export interface ReportSection {
   content: string;
   artifactId?: string;
   version: number;
+  /** Section concurrency counter (#276): edits/approvals echo the revision
+   *  they read; a stale revision is rejected with a conflict. */
+  revision?: number;
   /** Present in fake mode so tests can inspect the immutable version history. */
   versions?: ReportSectionVersion[];
 }

@@ -48,6 +48,7 @@
   import {
     forgetReportUI,
     nextReportSeq,
+    reportEditFailure,
     reportScopeKey,
     reportUIFor,
     setReportActing,
@@ -1974,6 +1975,8 @@
 
   // Editing commands append immutable versions; the section list is reloaded
   // from the canonical task after each one so the UI shows the newest version.
+  // A stale-section conflict (#276) shows the conflict copy and reloads too:
+  // the writer sees the newest content and can retry from it.
   async function reportEdit(action: () => Promise<void>, owner = selectedId) {
     if (!ipc) return;
     reportUIs = setReportEditBusy(reportUIs, owner, true);
@@ -1982,52 +1985,59 @@
       await action();
       await refreshReports(owner);
     } catch (cause) {
-      reportUIs = setReportError(
-        reportUIs,
-        owner,
-        cause instanceof Error ? cause.message : String(cause),
-      );
+      const failure = reportEditFailure(cause, i18n.t('reportSectionConflict'));
+      reportUIs = setReportError(reportUIs, owner, failure.message);
+      if (failure.reload) await refreshReports(owner);
     } finally {
       reportUIs = setReportEditBusy(reportUIs, owner, false);
     }
   }
 
-  function approveReportSection(sectionId: string) {
+  function approveReportSection(sectionId: string, revision: number) {
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
     void reportEdit(
-      () => client.approveSection(task.id, sectionId),
+      () => client.approveSection(task.id, sectionId, revision),
       reportScopeKey(selectedId, task),
     );
   }
 
-  function regenerateReportSection(sectionId: string) {
+  function regenerateReportSection(sectionId: string, revision: number) {
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
     void reportEdit(
-      () => client.regenerateSection(task.id, sectionId),
+      () => client.regenerateSection(task.id, sectionId, revision),
       reportScopeKey(selectedId, task),
     );
   }
 
-  function rewriteReportSection(req: { sectionId: string; old: string; next: string }) {
+  function rewriteReportSection(req: {
+    sectionId: string;
+    old: string;
+    next: string;
+    revision: number;
+  }) {
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
     void reportEdit(
-      () => client.rewriteSelection(task.id, req.sectionId, req.old, req.next),
+      () => client.rewriteSelection(task.id, req.sectionId, req.old, req.next, req.revision),
       reportScopeKey(selectedId, task),
     );
   }
 
-  function continueReportSection(req: { sectionId: string; instruction: string }) {
+  function continueReportSection(req: {
+    sectionId: string;
+    instruction: string;
+    revision: number;
+  }) {
     const task = activeReport;
     const client = ipc;
     if (!client || !task) return;
     void reportEdit(
-      () => client.continueSection(task.id, req.sectionId, req.instruction),
+      () => client.continueSection(task.id, req.sectionId, req.instruction, req.revision),
       reportScopeKey(selectedId, task),
     );
   }
@@ -3171,8 +3181,8 @@
         onPause={() => void pauseReport()}
         onResume={() => draftReport('resume')}
         onCancel={() => void cancelReport()}
-        onApproveSection={(sectionId) => approveReportSection(sectionId)}
-        onRegenerateSection={(sectionId) => regenerateReportSection(sectionId)}
+        onApproveSection={(sectionId, revision) => approveReportSection(sectionId, revision)}
+        onRegenerateSection={(sectionId, revision) => regenerateReportSection(sectionId, revision)}
         onRewriteSelection={(req) => rewriteReportSection(req)}
         onContinueSection={(req) => continueReportSection(req)}
         onExport={() => exportReport()}

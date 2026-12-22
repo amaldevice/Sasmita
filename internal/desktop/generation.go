@@ -27,6 +27,10 @@ type ReportSectionDTO struct {
 	Content      string `json:"content"`
 	ArtifactID   string `json:"artifactId,omitempty"`
 	Version      int    `json:"version"`
+	// Revision is the section's own concurrency counter (#276). Edits and
+	// approvals echo back the revision they read; the service rejects a
+	// stale revision with domain.ErrSectionConflict.
+	Revision int `json:"revision"`
 }
 
 type GenerationTaskDTO struct {
@@ -277,6 +281,6 @@ func reportSectionDTO(section domain.ReportSection) ReportSectionDTO {
 		ID: section.ID, TaskID: section.TaskID, OutlineID: section.OutlineID,
 		Position: section.Position, Title: section.Title, Requirements: section.Requirements,
 		State: string(section.State), Content: section.Content, ArtifactID: section.ArtifactID,
-		Version: section.Version,
+		Version: section.Version, Revision: section.Revision,
 	}
 }

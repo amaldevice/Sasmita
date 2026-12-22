@@ -184,11 +184,24 @@ export interface IPC {
   getBugReport(): Promise<BugReport>;
   /** Open this repo's issue tracker in the OS browser (validated in Go). */
   openExternalURL(url: string): Promise<void>;
-  /** Editing and export append immutable versions; approved work is preserved. */
-  approveSection(taskId: string, sectionId: string): Promise<void>;
-  regenerateSection(taskId: string, sectionId: string): Promise<void>;
-  rewriteSelection(taskId: string, sectionId: string, old: string, next: string): Promise<void>;
-  continueSection(taskId: string, sectionId: string, instruction: string): Promise<void>;
+  /** Editing and export append immutable versions; approved work is preserved.
+   *  Each edit carries the section revision it read (#276); a stale revision
+   *  rejects with a conflict error and the newest content is reloaded. */
+  approveSection(taskId: string, sectionId: string, revision: number): Promise<void>;
+  regenerateSection(taskId: string, sectionId: string, revision: number): Promise<void>;
+  rewriteSelection(
+    taskId: string,
+    sectionId: string,
+    old: string,
+    next: string,
+    revision: number,
+  ): Promise<void>;
+  continueSection(
+    taskId: string,
+    sectionId: string,
+    instruction: string,
+    revision: number,
+  ): Promise<void>;
   exportReport(taskId: string): Promise<ReportExport>;
 }
 
@@ -295,13 +308,13 @@ const openExternalURLBinding = bind<[string], void>(
   'shellService.OpenExternalURL',
   (url: string) => [url],
 );
-const approveSectionBinding = bind<[string, string], void>(
+const approveSectionBinding = bind<[string, string, number], void>(
   'shellService.ApproveSection',
-  (taskID: string, sectionID: string) => [taskID, sectionID],
+  (taskID: string, sectionID: string, revision: number) => [taskID, sectionID, revision],
 );
-const regenerateSectionBinding = bind<[string, string], void>(
+const regenerateSectionBinding = bind<[string, string, number], void>(
   'shellService.RegenerateSection',
-  (taskID: string, sectionID: string) => [taskID, sectionID],
+  (taskID: string, sectionID: string, revision: number) => [taskID, sectionID, revision],
 );
 const exportReportBinding = bind<[string], ReportExport>(
   'shellService.ExportReport',
@@ -584,12 +597,12 @@ export class MyGoIPC implements IPC {
     await openExternalURLBinding(url);
   }
 
-  async approveSection(taskId: string, sectionId: string): Promise<void> {
-    await approveSectionBinding(taskId, sectionId);
+  async approveSection(taskId: string, sectionId: string, revision: number): Promise<void> {
+    await approveSectionBinding(taskId, sectionId, revision);
   }
 
-  async regenerateSection(taskId: string, sectionId: string): Promise<void> {
-    await regenerateSectionBinding(taskId, sectionId);
+  async regenerateSection(taskId: string, sectionId: string, revision: number): Promise<void> {
+    await regenerateSectionBinding(taskId, sectionId, revision);
   }
 
   async rewriteSelection(
@@ -597,12 +610,18 @@ export class MyGoIPC implements IPC {
     sectionId: string,
     old: string,
     next: string,
+    revision: number,
   ): Promise<void> {
-    await rewriteSelectionCommand(taskId, sectionId, old, next);
+    await rewriteSelectionCommand(taskId, sectionId, old, next, revision);
   }
 
-  async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
-    await continueSectionCommand(taskId, sectionId, instruction);
+  async continueSection(
+    taskId: string,
+    sectionId: string,
+    instruction: string,
+    revision: number,
+  ): Promise<void> {
+    await continueSectionCommand(taskId, sectionId, instruction, revision);
   }
 
   exportReport(taskId: string): Promise<ReportExport> {
@@ -1830,6 +1849,15 @@ export class FakeIPC implements IPC {
     return section;
   }
 
+  /** Mirrors the Go revision guard (#276): a write whose revision is no longer
+   *  current is rejected with the same stable conflict message the service
+   *  returns, so the UI shows the conflict and reloads the newest content. */
+  private checkSectionRevision(section: ReportSection, revision: number): void {
+    if ((section.revision ?? 0) !== revision) {
+      throw new Error('section version conflict');
+    }
+  }
+
   /** Version history is append-only: earlier bytes, including the approved
    *  version, are never changed by a later edit. */
   private appendSectionVersion(section: ReportSection, content: string): void {
@@ -1841,11 +1869,13 @@ export class FakeIPC implements IPC {
     section.versions = versions;
     section.content = content;
     section.version = versions.length;
+    section.revision = (section.revision ?? 0) + 1;
     section.state = 'done';
   }
 
-  async approveSection(taskId: string, sectionId: string): Promise<void> {
+  async approveSection(taskId: string, sectionId: string, revision: number): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
+    this.checkSectionRevision(section, revision);
     if (!section.versions || section.versions.length === 0) {
       section.versions = [
         {
@@ -1857,11 +1887,13 @@ export class FakeIPC implements IPC {
     }
     section.versions[section.versions.length - 1].approved = true;
     section.state = 'approved';
+    section.revision = (section.revision ?? 0) + 1;
     this.save();
   }
 
-  async regenerateSection(taskId: string, sectionId: string): Promise<void> {
+  async regenerateSection(taskId: string, sectionId: string, revision: number): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
+    this.checkSectionRevision(section, revision);
     this.appendSectionVersion(
       section,
       `Bagian ${section.position}: ${section.title} (ditulis ulang).`,
@@ -1874,8 +1906,10 @@ export class FakeIPC implements IPC {
     sectionId: string,
     old: string,
     next: string,
+    revision: number,
   ): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
+    this.checkSectionRevision(section, revision);
     if (!old || section.content.split(old).length - 1 !== 1) {
       // Same stable text as the Go artifact edit gate, so seam-2 copy matches.
       throw new Error('old text not found; include a longer unique context');
@@ -1884,8 +1918,14 @@ export class FakeIPC implements IPC {
     this.save();
   }
 
-  async continueSection(taskId: string, sectionId: string, instruction: string): Promise<void> {
+  async continueSection(
+    taskId: string,
+    sectionId: string,
+    instruction: string,
+    revision: number,
+  ): Promise<void> {
     const section = this.editableSection(taskId, sectionId);
+    this.checkSectionRevision(section, revision);
     // Same blank-line join as the Go service: two paragraphs, never one
     // fused run-on line.
     const tail = instruction.trim() ? `Lanjutan: ${instruction.trim()}.` : 'Lanjutan bagian ini.';
