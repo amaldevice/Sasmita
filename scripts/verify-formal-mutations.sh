@@ -204,4 +204,61 @@ open(p, "w").write(s)
 PY
 expect_fail "LongformGeneration: FailTask ignores owner guard" "$TMP/lf-fail" LongformGeneration.tla LongformGeneration.cfg NoForeignFail NoActiveRunWhenSettled
 
+# 8. BackupRestore (#270): rollback completion check removed (rollback gone)
+#    -> must break SameGeneration. RollbackComplete is replaced by TRUE, so
+#    both the in-process rollback and startup recovery declare the swap
+#    settled without putting any path back.
+mkdir -p "$TMP/bak270-rollback"
+cp "$REPO"/.agents/skills/verify-backup-restore/{BackupRestore.tla,BackupRestore.cfg,view.js} "$TMP/bak270-rollback/"
+python3 - "$TMP/bak270-rollback/BackupRestore.tla" "BackupRestore (#270): rollback removed" <<'PY'
+import sys
+p, name = sys.argv[1], sys.argv[2]
+s = open(p).read()
+def rep(s, old, new):
+    n = s.count(old)
+    if n != 1:
+        sys.exit(f"ERROR: mutation '{name}': mutation text not found exactly once (found {n}): {old!r}")
+    return s.replace(old, new)
+s = rep(s, "RollbackComplete ==\n  /\\ \\A p \\in Paths : prevGen[p] = \"none\"\n  /\\ \\A p \\in Paths : liveGen[p] = initGen[p]", "RollbackComplete == TRUE")
+open(p, "w").write(s)
+PY
+expect_fail "BackupRestore (#270): rollback removed" "$TMP/bak270-rollback" BackupRestore.tla BackupRestore.cfg SameGeneration
+
+# 9. BackupRestore (#270): database opened before startup recovery settles
+#    the journal -> must break NoEmptyDatabase.
+mkdir -p "$TMP/bak270-open"
+cp "$REPO"/.agents/skills/verify-backup-restore/{BackupRestore.tla,BackupRestore.cfg,view.js} "$TMP/bak270-open/"
+python3 - "$TMP/bak270-open/BackupRestore.tla" "BackupRestore (#270): open database before recovery" <<'PY'
+import sys
+p, name = sys.argv[1], sys.argv[2]
+s = open(p).read()
+def rep(s, old, new):
+    n = s.count(old)
+    if n != 1:
+        sys.exit(f"ERROR: mutation '{name}': mutation text not found exactly once (found {n}): {old!r}")
+    return s.replace(old, new)
+s = rep(s, "OpenLive ==\n  /\\ handleState = \"closed\"\n  /\\ restorePhase = \"idle\"\n  /\\ ~snapshotActive\n  /\\ journal = \"none\"\n", "OpenLive ==\n  /\\ handleState = \"closed\"\n  /\\ restorePhase = \"idle\"\n  /\\ ~snapshotActive\n")
+open(p, "w").write(s)
+PY
+expect_fail "BackupRestore (#270): open database before recovery" "$TMP/bak270-open" BackupRestore.tla BackupRestore.cfg NoEmptyDatabase
+
+# 10. BackupRestore (#270): cleanup allowed before commit -> must break
+#     RecoveryCopyKept (the old copy is deleted while the swap can still be
+#     rolled back).
+mkdir -p "$TMP/bak270-cleanup"
+cp "$REPO"/.agents/skills/verify-backup-restore/{BackupRestore.tla,BackupRestore.cfg,view.js} "$TMP/bak270-cleanup/"
+python3 - "$TMP/bak270-cleanup/BackupRestore.tla" "BackupRestore (#270): cleanup before commit" <<'PY'
+import sys
+p, name = sys.argv[1], sys.argv[2]
+s = open(p).read()
+def rep(s, old, new):
+    n = s.count(old)
+    if n != 1:
+        sys.exit(f"ERROR: mutation '{name}': mutation text not found exactly once (found {n}): {old!r}")
+    return s.replace(old, new)
+s = rep(s, "Cleanup(p) ==\n  /\\ restorePhase = \"swapping\"\n  /\\ journal = \"committed\"\n", "Cleanup(p) ==\n  /\\ restorePhase = \"swapping\"\n")
+open(p, "w").write(s)
+PY
+expect_fail "BackupRestore (#270): cleanup before commit" "$TMP/bak270-cleanup" BackupRestore.tla BackupRestore.cfg RecoveryCopyKept
+
 echo "✅ All $MUTATIONS_RUN mutation checks caught their intended invariant."
