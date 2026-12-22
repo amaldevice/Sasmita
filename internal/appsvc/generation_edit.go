@@ -377,18 +377,35 @@ func (s *Service) ExportReport(ctx context.Context, taskID string) (*ReportExpor
 		if err != nil {
 			return nil, err
 		}
-		// Link the marker against a fresh snapshot: a concurrent edit may
-		// have moved the task since this call loaded it. If a concurrent
-		// export won first, its marker stands and the history stays single.
-		fresh, err := s.store.GetGenerationTask(ctx, taskID)
+		// Link the marker atomically (#273): install-if-absent inside one
+		// transaction. A concurrent first export that won keeps its marker;
+		// this call then versions the winner's artifact and returns that
+		// same ID instead of its own unlinked artifact.
+		winner, installed, err := s.store.InstallExportMarkerIfAbsent(ctx, taskID, reportExportMarker+artifact.ID, s.cfg.Now())
 		if err != nil {
 			return nil, err
 		}
-		if exportMarkerID(fresh.ArtifactIDs) == "" {
-			fresh.ArtifactIDs = append(fresh.ArtifactIDs, reportExportMarker+artifact.ID)
-			fresh.UpdatedAt = s.cfg.Now()
-			if err := s.store.UpdateGenerationTask(ctx, fresh); err != nil {
+		if !installed {
+			orphanID := artifact.ID
+			winnerID := exportMarkerID([]string{winner})
+			loserSource := source
+			if current, oerr := editor.Open(ctx, winnerID); oerr == nil {
+				if latest, lerr := current.Latest(); lerr == nil {
+					loserSource = renderReport(task, latest.Number+1)
+				}
+			}
+			artifact, err = editor.Rewrite(ctx, winnerID, artifacts.RewriteInput{
+				Source: loserSource, SourceKind: artifacts.SourceHTML,
+			})
+			if err != nil {
 				return nil, err
+			}
+			// Cheap orphan avoidance: this call's created artifact never
+			// linked to the task, and no other caller can know its ID.
+			// Best-effort: if removal fails the orphan stays unlinked on
+			// disk, which the ticket allows.
+			if editor.Store != nil && orphanID != winnerID {
+				_ = editor.Store.Remove(orphanID)
 			}
 		}
 	} else {

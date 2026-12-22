@@ -514,11 +514,15 @@ func (s *Store) UpdateGenerationTask(ctx context.Context, task *domain.Generatio
 	return tx.Commit()
 }
 
-// GenerationProgress is the task-level derivation of one finished section:
-// the tokens it cost and the references it produced. Status and run ownership
-// are never carried here; the commit guards those itself.
+// GenerationProgress is the task-level derivation of one finished section.
+// UsedDelta and ArtifactIDs are additive (#273): the commit adds UsedDelta to
+// the stored token total and appends ArtifactIDs to the stored list inside
+// the same transaction, so a snapshot taken before the provider call cannot
+// erase entries another writer (e.g. an export marker) installed meanwhile.
+// References and ContinuitySummary stay caller-derived values. Status and run
+// ownership are never carried here; the commit guards those itself.
 type GenerationProgress struct {
-	UsedTokens        int64
+	UsedDelta         int64
 	ArtifactIDs       []string
 	References        []string
 	ContinuitySummary string
@@ -542,10 +546,11 @@ func (s *Store) commitFinishedSectionOnce(ctx context.Context, taskID, runID str
 	}
 	defer tx.Rollback()
 
-	var status, currentRunID string
+	var status, currentRunID, storedArtifacts string
+	var storedUsedTokens int64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT status, current_run_id FROM generation_tasks WHERE id = ?`, taskID,
-	).Scan(&status, &currentRunID); err != nil {
+		`SELECT status, current_run_id, used_tokens, artifact_ids_json FROM generation_tasks WHERE id = ?`, taskID,
+	).Scan(&status, &currentRunID, &storedUsedTokens, &storedArtifacts); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.ErrNotFound
 		}
@@ -570,17 +575,90 @@ func (s *Store) commitFinishedSectionOnce(ctx context.Context, taskID, runID str
 	if _, err := tx.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(*section)...); err != nil {
 		return err
 	}
+	// Additive merge (#273): append this section's artifacts to the list
+	// stored right now (skipping duplicates) and add the token delta to the
+	// stored total. An export marker installed after the caller's snapshot
+	// was taken therefore survives the commit.
+	mergedArtifacts := decodeGenStrings(storedArtifacts)
+	for _, id := range progress.ArtifactIDs {
+		known := false
+		for _, existing := range mergedArtifacts {
+			if existing == id {
+				known = true
+				break
+			}
+		}
+		if !known {
+			mergedArtifacts = append(mergedArtifacts, id)
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE generation_tasks SET used_tokens = ?, continuity_summary = ?,
 			references_json = ?, artifact_ids_json = ?, updated_at = ?
 		 WHERE id = ?`,
-		progress.UsedTokens, progress.ContinuitySummary,
-		encodeStrings(progress.References), encodeStrings(progress.ArtifactIDs),
+		storedUsedTokens+progress.UsedDelta, progress.ContinuitySummary,
+		encodeStrings(progress.References), encodeStrings(mergedArtifacts),
 		stamp(updatedAt), taskID,
 	); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// InstallExportMarkerIfAbsent installs the task's export marker
+// ("export:<artifactID>") only when the task has none yet, in one
+// transaction (#273). It returns the winning marker — the one this call
+// installed, or the one a concurrent export installed first — so the loser
+// can version the winner's artifact instead of returning its own orphan.
+func (s *Store) InstallExportMarkerIfAbsent(ctx context.Context, taskID, marker string, updatedAt time.Time) (string, bool, error) {
+	if !strings.HasPrefix(marker, generationExportMarker) || len(marker) == len(generationExportMarker) {
+		return "", false, domain.ErrInvalidArgument
+	}
+	var winner string
+	var installed bool
+	err := withBusyRetry(ctx, 20, func() error {
+		var err error
+		winner, installed, err = s.installExportMarkerIfAbsentOnce(ctx, taskID, marker, updatedAt)
+		return err
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return winner, installed, nil
+}
+
+func (s *Store) installExportMarkerIfAbsentOnce(ctx context.Context, taskID, marker string, updatedAt time.Time) (string, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback()
+	var storedArtifacts string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT artifact_ids_json FROM generation_tasks WHERE id = ?`, taskID,
+	).Scan(&storedArtifacts); err != nil {
+		if err == sql.ErrNoRows {
+			return "", false, domain.ErrNotFound
+		}
+		return "", false, err
+	}
+	mergedArtifacts := decodeGenStrings(storedArtifacts)
+	for _, existing := range mergedArtifacts {
+		if strings.HasPrefix(existing, generationExportMarker) {
+			return existing, false, nil
+		}
+	}
+	mergedArtifacts = append(mergedArtifacts, marker)
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE generation_tasks SET artifact_ids_json = ?, updated_at = ? WHERE id = ?`,
+		encodeStrings(mergedArtifacts), stamp(updatedAt), taskID,
+	); err != nil {
+		return "", false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", false, err
+	}
+	return marker, true, nil
 }
 
 // StartGenerationRunTx inserts a drafting attempt's run row and moves the task

@@ -82,7 +82,7 @@ func TestRunOwnedWritesRejectedForNonOwner(t *testing.T) {
 	commit := section
 	commit.State = domain.SectionDone
 	commit.Content = "stale commit"
-	progress := repositories.GenerationProgress{UsedTokens: 999, ArtifactIDs: []string{"stale"}, ContinuitySummary: "stale"}
+	progress := repositories.GenerationProgress{UsedDelta: 999, ArtifactIDs: []string{"stale"}, ContinuitySummary: "stale"}
 	if err := store.CommitFinishedSection(ctx, "task-own", "run-old", &commit, progress, now); !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("non-owner CommitFinishedSection = %v, want ErrIllegalTransition", err)
 	}
@@ -115,7 +115,7 @@ func TestRunOwnedWritesRejectedForNonOwner(t *testing.T) {
 	done := owned
 	done.State = domain.SectionDone
 	done.Content = "owner body"
-	ownerProgress := repositories.GenerationProgress{UsedTokens: 42, ArtifactIDs: []string{"art"}, ContinuitySummary: "ok"}
+	ownerProgress := repositories.GenerationProgress{UsedDelta: 42, ArtifactIDs: []string{"art"}, ContinuitySummary: "ok"}
 	if err := store.CommitFinishedSection(ctx, "task-own", "run-new", &done, ownerProgress, now); err != nil {
 		t.Fatalf("owner CommitFinishedSection: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestRunOwnedWritesRejectedForNonOwner(t *testing.T) {
 	}
 	final := snapshot()
 	if final.Status != domain.GenerationCompleted || final.Sections[0].State != domain.SectionDone ||
-		final.Sections[0].Content != "owner body" || final.UsedTokens != 42 {
+		final.Sections[0].Content != "owner body" || final.UsedTokens != 49 { // stored 7 + delta 42 (#273)
 		t.Fatalf("final task = %+v, want owner-completed", final)
 	}
 
