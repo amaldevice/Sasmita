@@ -41,6 +41,8 @@ Read **every** result with the `/statechart` skill by name. Do not copy statecha
 
 All invariants and liveness properties pass after `handleState.beginSnapshot`, `endSnapshot`, and `tryBeginRestore` added mutual exclusion between `Snapshot` and `Restore` in `internal/backup/handle.go` and `internal/backup/backup.go` (regression-tested by `TestHandleSnapshotAndRestoreMutualExclusion`).
 
+Since #269 a swap failure splits in two handle outcomes, matching `Restore` in `internal/backup/backup.go`: rollback succeeds → `swapping -> open` with a fresh handle over the previous generation (`RestoreSwapFailRolledBack`); rollback itself fails → `swapping -> closed` with no live handle (`RestoreSwapFailRollbackFailed`). No invariant changed wording (F4): the old `RestoreSwapFail` always settled `closed`, which the code no longer does when rollback succeeds.
+
 ## Telling a real bug from a modeling error
 
 - "open live database handle" → `Service.openLive` in `internal/backup/backup.go`
@@ -55,13 +57,13 @@ If a reported step cannot happen in the code, fix the model; if every step can h
 - Single `Service` instance, one concurrent `Snapshot` and one `Restore` at a time.
 - Models `Snapshot` being called with `s.DB()`. Passing a stale external `*sql.DB` pointer after `Close` is out of scope (but would similarly bypass `s.handle.current()` unless `HandleClosed` is rejected).
 - `RestoreBeginSwap` guards against `~snapshotActive` only so TLC reports the earliest violation in `SnapshotOnlyWhenOpen`; the real code does not enforce that guard either.
-- Not modeled: filesystem/rename atomicity, SQLite WAL/SHM sidecar handling, archive checksum verification, or `OpenWithAutoSnapshot` pruning.
+- Not modeled: filesystem/rename atomicity, the rollback's own file operations (which paths move back, `.previous` lifetime), SQLite WAL/SHM sidecar handling, archive checksum verification, or `OpenWithAutoSnapshot` pruning. The grouped swap and rollback renames are covered by Go tests in `internal/backup/restore_rollback_test.go`; crash-at-every-step is #270's model extension.
 
 ## Coverage and sync commit
 
 - `internal/backup/handle.go` (`HandleState`, `legalHandleTransitions`, `handleState`)
 - `internal/backup/backup.go` (`openLive`, `closeLive`, `Close`, `Snapshot`, `Restore`)
 - `internal/backup/autosnapshot.go` (`OpenWithAutoSnapshot`)
-- Last synced commit: `d29671d`
+- Last synced commit: `0193acf`
 
 Move the sync commit forward only after confirming the model still describes these files at the new commit.

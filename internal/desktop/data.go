@@ -36,7 +36,26 @@ type RestoreResultDTO struct {
 }
 
 // SetBackup wires the app-owned backup service into the bindings adapter.
-func (s *Service) SetBackup(service *backup.Service) { s.backup = service }
+// When an application service is present it also installs the restore guard:
+// a restore closes the live database handle, so it is refused while a run
+// could still do work instead of stranding that run on a closed handle.
+func (s *Service) SetBackup(service *backup.Service) {
+	s.backup = service
+	if service == nil || s.svc == nil {
+		return
+	}
+	svc := s.svc
+	service.SetRestoreGuard(func() error {
+		active, err := svc.HasExecutingRuns(context.Background())
+		if err != nil {
+			return err
+		}
+		if active {
+			return backup.ErrRestoreWhileRunActive
+		}
+		return nil
+	})
+}
 
 func (s *Service) GetDataUsage(ctx context.Context) (DataUsageDTO, error) {
 	if s.backup == nil {
