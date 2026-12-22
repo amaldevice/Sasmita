@@ -57,9 +57,19 @@
       }
       status = i18n.t('dataRestoreDone');
       if (result.reload) window.location.reload();
-    } catch {
+    } catch (cause) {
       status = '';
-      error = i18n.t('dataRestoreInvalid');
+      // The Go side marks a failed file swap (and a restore refused while a
+      // run is active) in its error text; both differ from a damaged archive,
+      // which never reached the swap.
+      const message = cause instanceof Error ? cause.message : String(cause);
+      if (message.includes('restore swap failed')) {
+        error = i18n.t('dataRestoreSwapFailed');
+      } else if (message.includes('cannot restore while a run is active')) {
+        error = i18n.t('dataRestoreRunActive');
+      } else {
+        error = i18n.t('dataRestoreInvalid');
+      }
     } finally {
       busy = false;
     }
