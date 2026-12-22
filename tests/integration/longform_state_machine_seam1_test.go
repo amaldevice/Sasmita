@@ -194,14 +194,14 @@ func TestSeam1LongFormSectionRevisionAndApprovalTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	sectionID := section.Sections[0].ID
-	if _, err := svc.ApproveSection(ctx, taskID, sectionID); err != nil {
+	if _, err := svc.ApproveSection(ctx, taskID, sectionID, section.Sections[0].Revision); err != nil {
 		t.Fatalf("ApproveSection: %v", err)
 	}
-	revised, err := svc.RegenerateSection(ctx, taskID, sectionID)
+	revised, err := svc.RegenerateSection(ctx, taskID, sectionID, section.Sections[0].Revision+1)
 	if err != nil || revised.State != domain.SectionDone || revised.Version != 2 {
 		t.Fatalf("RegenerateSection = %+v (err %v)", revised, err)
 	}
-	approved, err := svc.ApproveSection(ctx, taskID, sectionID)
+	approved, err := svc.ApproveSection(ctx, taskID, sectionID, revised.Revision)
 	if err != nil || approved.State != domain.SectionApproved {
 		t.Fatalf("second ApproveSection = %+v (err %v)", approved, err)
 	}
@@ -219,7 +219,7 @@ func TestSeam1LongFormSectionRevisionAndApprovalTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	queuedID := unapproved.Task.Sections[0].ID
-	if _, err := svc.ApproveSection(ctx, unapproved.Task.ID, queuedID); !errors.Is(err, domain.ErrIllegalTransition) {
+	if _, err := svc.ApproveSection(ctx, unapproved.Task.ID, queuedID, 0); !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("approve queued section = %v, want ErrIllegalTransition", err)
 	}
 }

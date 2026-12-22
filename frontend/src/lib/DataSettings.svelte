@@ -3,6 +3,7 @@
   import { i18n } from './i18n.svelte';
   import type { IPC } from './ipc';
   import type { BackupResult, DataUsage, RestoreResult } from './types';
+  import { restoreErrorMessage } from './dataRestore';
 
   let { ipc, onClose }: { ipc: IPC; onClose: () => void } = $props();
 
@@ -57,9 +58,16 @@
       }
       status = i18n.t('dataRestoreDone');
       if (result.reload) window.location.reload();
-    } catch {
+    } catch (cause) {
       status = '';
-      error = i18n.t('dataRestoreInvalid');
+      // The Go side marks a failed file swap (and a restore refused while a
+      // run is active) in its error text; both differ from a damaged archive,
+      // which never reached the swap.
+      error = restoreErrorMessage(cause, {
+        invalid: i18n.t('dataRestoreInvalid'),
+        swapFailed: i18n.t('dataRestoreSwapFailed'),
+        runActive: i18n.t('dataRestoreRunActive'),
+      });
     } finally {
       busy = false;
     }

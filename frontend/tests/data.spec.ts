@@ -67,3 +67,21 @@ test('Data section is fully localized in English', async ({ page }) => {
   await expect(panel).toContainText('Restore');
   await expect(panel).not.toContainText('Riwayat');
 });
+
+/** #269: restore failure copy is mapped from the Go error text — a failed
+ *  swap, a restore refused while a run is active, and a damaged archive each
+ *  get their own localized message (a unit test of the pure helper). */
+test('restore error copy maps swap failure, active run and damaged archive', async () => {
+  const { restoreErrorMessage } = await import('../src/lib/dataRestore');
+  const copy = {
+    invalid: 'invalid archive',
+    swapFailed: 'swap failed',
+    runActive: 'run active',
+  };
+  expect(restoreErrorMessage(new Error('restore swap failed: disk'), copy)).toBe('swap failed');
+  expect(restoreErrorMessage(new Error('cannot restore while a run is active'), copy)).toBe(
+    'run active',
+  );
+  expect(restoreErrorMessage(new Error('backup file is damaged'), copy)).toBe('invalid archive');
+  expect(restoreErrorMessage('restore swap failed', copy)).toBe('swap failed');
+});

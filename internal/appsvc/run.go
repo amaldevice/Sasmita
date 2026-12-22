@@ -57,6 +57,14 @@ func (s *eventStream) abort() {
 	s.doneOnce.Do(func() { close(s.done) })
 }
 
+// close closes the event channel exactly once without appending a new event.
+// It is used when the run already reached a terminal state (e.g. interrupted
+// by startup recovery): the stream must close so the UI stops waiting, but no
+// extra terminal event is written (#272).
+func (s *eventStream) close() {
+	s.closeOnce.Do(func() { close(s.ch) })
+}
+
 // RunHandle is the typed stream handle returned by StartRun/ResumeRun.
 type RunHandle struct {
 	RunID          string

@@ -141,6 +141,57 @@ export function setReportNotice(
   );
 }
 
+/** Section version conflicts carry this stable sentinel from the Go service
+ *  (domain.ErrSectionConflict) and the fake IPC (#276). */
+export const SECTION_CONFLICT = 'section version conflict';
+
+/** Whether an edit failure is a stale-section conflict (#276). A conflict
+ *  reloads the newest content and shows the conflict copy; any other error
+ *  keeps its own message. */
+export function isSectionConflict(cause: unknown): boolean {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return message.includes(SECTION_CONFLICT);
+}
+
+/** The message to show for a failed report edit, plus whether the caller
+ *  should reload the task so the writer sees the newest content (#276). */
+export function reportEditFailure(
+  cause: unknown,
+  conflictCopy: string,
+): { message: string; reload: boolean } {
+  if (isSectionConflict(cause)) return { message: conflictCopy, reload: true };
+  return {
+    message: cause instanceof Error ? cause.message : String(cause),
+    reload: false,
+  };
+}
+
+/** Run a report edit action and fold its outcome into the scoped report UI
+ *  state (#276). A stale-section conflict shows the conflict copy and asks the
+ *  caller to reload the newest content; any other failure keeps its own
+ *  message and does not reload. The action always clears the busy flag. */
+export async function runReportEdit(
+  states: ReportUIStates,
+  owner: string,
+  action: () => Promise<void>,
+  conflictCopy: string,
+  reload: () => Promise<void>,
+): Promise<ReportUIStates> {
+  let next = setReportEditBusy(states, owner, true);
+  next = setReportError(next, owner, '');
+  try {
+    await action();
+    await reload();
+  } catch (cause) {
+    const failure = reportEditFailure(cause, conflictCopy);
+    next = setReportError(next, owner, failure.message);
+    if (failure.reload) await reload();
+  } finally {
+    next = setReportEditBusy(next, owner, false);
+  }
+  return next;
+}
+
 /** Drop every view-local report projection owned by a deleted conversation. */
 export function forgetReportUI(states: ReportUIStates, conversationId: string): ReportUIStates {
   if (!(conversationId in states)) return states;

@@ -34,6 +34,10 @@ const (
 	DBName        = "sasmita.db"
 	ArtifactsName = "artifacts"
 	MediaName     = "media"
+	// JournalName is the restore journal in the data directory. It is written
+	// atomically before the first live path moves and removed only after the
+	// swap is fully rolled back or its committed cleanup has finished.
+	JournalName = "restore.journal.json"
 
 	// maxArchiveBytes bounds decompression so a damaged archive cannot exhaust
 	// the machine (TAD §20 output bombs).
@@ -47,6 +51,30 @@ var BuildVersion = "dev"
 // ErrInvalidArchive is the plain failure returned for a damaged, foreign or
 // tampered archive. Callers map it to one short user-facing message.
 var ErrInvalidArchive = errors.New("backup file is damaged or not a Sasmita backup")
+
+// ErrPreviousRecoveryFailed reports that a stranded ".previous" copy could not
+// be moved back into place at startup. Startup stops instead of opening a
+// fresh database underneath it.
+var ErrPreviousRecoveryFailed = errors.New("failed to recover .previous data copy")
+
+// ErrSwapFailed reports that exchanging the restored files failed partway.
+// The previous generation was rolled back (see ErrRollbackFailed when even
+// that failed); callers rebuild their service graph because the live handle
+// was closed for the swap.
+var ErrSwapFailed = errors.New("restore swap failed")
+
+// ErrRollbackFailed reports that rolling a failed swap back also failed.
+// Recovery copies (".previous") are left on disk for startup recovery.
+var ErrRollbackFailed = errors.New("restore rollback failed")
+
+// ErrRestoreWhileRunActive reports a restore refused because a run could
+// still do work; swapping files under it would close its database.
+var ErrRestoreWhileRunActive = errors.New("cannot restore while a run is active")
+
+// ErrRestoreJournalCorrupt reports that the restore journal on disk could not
+// be parsed or failed validation. Startup stops instead of guessing which
+// generation each path belongs to; recovery copies are left untouched.
+var ErrRestoreJournalCorrupt = errors.New("restore journal is corrupted")
 
 // Paths locates the three pieces of app data. DB lives in the data directory;
 // artifacts and media are siblings so one directory swap replaces all three.
@@ -109,6 +137,241 @@ type Service struct {
 	handle *handleState
 	liveMu sync.RWMutex
 	live   *sql.DB
+
+	// renamePrevious moves a recovered ".previous" copy into place. Nil means
+	// os.Rename; tests inject a failure here instead of relying on folder
+	// permissions, which do not fail the same way when running as root.
+	renamePrevious func(oldpath, newpath string) error
+
+	// swapStepHook vets every forward/rollback/recovery step by name and may
+	// fail it. Nil means steps always run. Tests inject a failure at an
+	// arbitrary step instead of relying on folder permissions; crash mode
+	// panics from the hook, recovered at the test boundary with the Service
+	// discarded (the defers in Restore touch only memory/staging, never live
+	// paths, ".previous" copies or the journal).
+	swapStepHook func(step string) error
+
+	// restoreGuard, when set, is consulted after validation and before the
+	// live handle is closed. A non-nil error refuses the restore untouched.
+	restoreGuard func() error
+}
+
+// SetRestoreGuard installs the pre-swap veto (for example, an active run).
+func (s *Service) SetRestoreGuard(guard func() error) { s.restoreGuard = guard }
+
+// execSwapStep runs one named swap/rollback step through the test hook.
+func (s *Service) execSwapStep(name string, fn func() error) error {
+	if s.swapStepHook != nil {
+		if err := s.swapStepHook(name); err != nil {
+			return err
+		}
+	}
+	return fn()
+}
+
+const restoreJournalFormat = "sasmita-restore-journal/1"
+
+// restoreJournal records one swap as it happens: every path in the group,
+// whether it existed before the swap, and whether the swap committed. It is
+// written before the first rename, rewritten with Committed=true after every
+// new path is installed, and removed when the swap settles.
+type restoreJournal struct {
+	Format    string         `json:"format"`
+	Committed bool           `json:"committed"`
+	Entries   []journalEntry `json:"entries"`
+}
+
+type journalEntry struct {
+	Label         string `json:"label"`
+	Live          string `json:"live"`
+	Previous      string `json:"previous"`
+	ExistedBefore bool   `json:"existedBefore"`
+	StagedExists  bool   `json:"stagedExists"`
+}
+
+func (s *Service) journalPath() string {
+	return filepath.Join(filepath.Dir(s.Paths.DB), JournalName)
+}
+
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// writeJournal replaces the journal atomically (tmp file, fsync, rename,
+// fsync of the directory) so a crash leaves either the old or the new
+// journal whole, never a torn one under the final name.
+func (s *Service) writeJournal(j restoreJournal) error {
+	raw, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	path := s.journalPath()
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+func (s *Service) removeJournal() error {
+	if err := os.Remove(s.journalPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDir(filepath.Dir(s.journalPath()))
+}
+
+func parseRestoreJournal(raw []byte) (restoreJournal, error) {
+	var j restoreJournal
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&j); err != nil {
+		return restoreJournal{}, err
+	}
+	if j.Format != restoreJournalFormat {
+		return restoreJournal{}, fmt.Errorf("unexpected format %q", j.Format)
+	}
+	if len(j.Entries) == 0 {
+		return restoreJournal{}, errors.New("no entries")
+	}
+	seen := map[string]bool{}
+	for _, e := range j.Entries {
+		if e.Label == "" || e.Live == "" || e.Previous != e.Live+".previous" {
+			return restoreJournal{}, fmt.Errorf("invalid entry %+v", e)
+		}
+		if seen[e.Live] {
+			return restoreJournal{}, fmt.Errorf("duplicate path %s", e.Live)
+		}
+		seen[e.Live] = true
+	}
+	return j, nil
+}
+
+// recoverAtStartup settles an interrupted restore before the database is
+// opened. A journal takes precedence over the legacy ".previous" recovery
+// (#268): uncommitted means roll every path back to its ".previous" copy
+// (removing paths that did not exist before), committed means finish
+// removing the copies. Every step is stat-based, so a recovery interrupted
+// by another crash simply re-runs the same steps. A corrupt journal stops
+// startup: nothing is guessed and no copy is deleted.
+func (s *Service) recoverAtStartup() error {
+	raw, err := os.ReadFile(s.journalPath())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return s.recoverPrevious()
+		}
+		return fmt.Errorf("%w: read %s: %w", ErrRestoreJournalCorrupt, s.journalPath(), err)
+	}
+	j, err := parseRestoreJournal(raw)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrRestoreJournalCorrupt, s.journalPath(), err)
+	}
+	dir := filepath.Dir(s.Paths.DB)
+	if !j.Committed {
+		for i := len(j.Entries) - 1; i >= 0; i-- {
+			e := j.Entries[i]
+			prevExists, err := pathExists(e.Previous)
+			if err != nil {
+				return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, e.Previous, err)
+			}
+			liveExists, err := pathExists(e.Live)
+			if err != nil {
+				return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, e.Live, err)
+			}
+			if prevExists {
+				if liveExists {
+					if err := s.execSwapStep("recover-rollback-remove-"+e.Label, func() error {
+						if err := os.RemoveAll(e.Live); err != nil {
+							return err
+						}
+						return syncDir(dir)
+					}); err != nil {
+						return fmt.Errorf("%w: remove installed %s: %w", ErrPreviousRecoveryFailed, e.Live, err)
+					}
+				}
+				if err := s.execSwapStep("recover-rollback-restore-"+e.Label, func() error {
+					if err := s.renameRecovered(e.Previous, e.Live); err != nil {
+						return err
+					}
+					return syncDir(dir)
+				}); err != nil {
+					return fmt.Errorf("%w: restore %s to %s: %w", ErrPreviousRecoveryFailed, e.Previous, e.Live, err)
+				}
+				continue
+			}
+			if !e.ExistedBefore && liveExists {
+				if err := s.execSwapStep("recover-rollback-remove-"+e.Label, func() error {
+					if err := os.RemoveAll(e.Live); err != nil {
+						return err
+					}
+					return syncDir(dir)
+				}); err != nil {
+					return fmt.Errorf("%w: remove installed %s: %w", ErrPreviousRecoveryFailed, e.Live, err)
+				}
+			}
+		}
+	} else {
+		for _, e := range j.Entries {
+			prevExists, err := pathExists(e.Previous)
+			if err != nil {
+				return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, e.Previous, err)
+			}
+			if !prevExists {
+				continue
+			}
+			if err := s.execSwapStep("recover-cleanup-"+e.Label, func() error {
+				if err := os.RemoveAll(e.Previous); err != nil {
+					return err
+				}
+				return syncDir(dir)
+			}); err != nil {
+				return fmt.Errorf("%w: remove recovery copy %s: %w", ErrPreviousRecoveryFailed, e.Previous, err)
+			}
+		}
+	}
+	if err := s.execSwapStep("recover-journal-remove", func() error {
+		return s.removeJournal()
+	}); err != nil {
+		return fmt.Errorf("%w: remove journal: %w", ErrPreviousRecoveryFailed, err)
+	}
+	return nil
+}
+
+func pathExists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
+
+func (s *Service) renameRecovered(oldpath, newpath string) error {
+	if s.renamePrevious != nil {
+		return s.renamePrevious(oldpath, newpath)
+	}
+	return os.Rename(oldpath, newpath)
 }
 
 func NewService(paths Paths) *Service {
@@ -139,8 +402,73 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
+// recoverPrevious restores a stranded ".previous" copy for every data path
+// whose live copy is missing. A restore interrupted between renaming the live
+// path aside and installing the staged one leaves the database only under
+// ".previous"; opening the live path then would create an empty database and
+// hide the user's data. When the live path exists it stays authoritative and
+// its ".previous" sibling is left untouched for later cleanup decisions.
+//
+// An empty live directory counts as missing: paths.Ensure creates artifacts
+// and media empty before startup ever opens the database. Without a journal
+// this cannot tell which generation each path belongs to; it only recovers
+// paths that are gone.
+func (s *Service) recoverPrevious() error {
+	candidates := []string{
+		s.Paths.DB,
+		s.Paths.DB + "-wal",
+		s.Paths.DB + "-shm",
+		s.Paths.Artifacts,
+		s.Paths.Media,
+	}
+	for _, live := range candidates {
+		previous := live + ".previous"
+		if _, err := os.Lstat(previous); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, previous, err)
+		}
+		liveInfo, err := os.Lstat(live)
+		switch {
+		case err == nil:
+			if !liveInfo.IsDir() {
+				continue
+			}
+			empty, err := dirIsEmpty(live)
+			if err != nil {
+				return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, live, err)
+			}
+			if !empty {
+				continue
+			}
+			if err := os.Remove(live); err != nil {
+				return fmt.Errorf("%w: remove empty %s: %w", ErrPreviousRecoveryFailed, live, err)
+			}
+		case errors.Is(err, os.ErrNotExist):
+		default:
+			return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, live, err)
+		}
+		if err := s.renameRecovered(previous, live); err != nil {
+			return fmt.Errorf("%w: restore %s to %s: %w", ErrPreviousRecoveryFailed, previous, live, err)
+		}
+	}
+	return nil
+}
+
+func dirIsEmpty(path string) (bool, error) {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false, err
+	}
+	return len(entries) == 0, nil
+}
+
 // Open opens the live database and brings it up to the current schema.
 func (s *Service) Open() (*sql.DB, error) {
+	if err := s.recoverAtStartup(); err != nil {
+		return nil, err
+	}
 	db, err := s.openLive()
 	if err != nil {
 		return nil, err
@@ -287,9 +615,11 @@ func (s *Service) Snapshot(db *sql.DB, dest string) (Manifest, error) {
 }
 
 // Restore validates the archive before touching live data, migrates the
-// extracted copy forward, closes the live handle and swaps each path in with
-// an atomic rename. On any validation failure it returns ErrInvalidArchive and
-// leaves the current data directory untouched.
+// extracted copy forward, closes the live handle and swaps every path as one
+// group. On any validation failure it returns ErrInvalidArchive and leaves
+// the current data directory untouched. A failure during the swap itself
+// rolls every path back to the previous generation and reopens the handle
+// over it (ErrSwapFailed; ErrRollbackFailed when even that failed).
 func (s *Service) Restore(archive string) (Manifest, error) {
 	if archive == "" {
 		return Manifest{}, errors.New("backup path is empty")
@@ -364,6 +694,54 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 	}
 	manifest.SchemaVersion = version
 
+	// The database and its WAL/SHM sidecars swap as one group: a stale WAL
+	// must never be replayed onto the restored database, and a WAL holding
+	// the only copy of a row must come back on rollback. Sidecars join the
+	// group even when the staged copy has none (the common case after the
+	// validation checkpoint).
+	pairs := []*swapPair{
+		{label: "db", live: s.Paths.DB, staged: stagedDB},
+		{label: "db-wal", live: s.Paths.DB + "-wal", staged: stagedDB + "-wal", sidecar: true},
+		{label: "db-shm", live: s.Paths.DB + "-shm", staged: stagedDB + "-shm", sidecar: true},
+		{label: "artifacts", live: s.Paths.Artifacts, staged: filepath.Join(staging, ArtifactsName)},
+		{label: "media", live: s.Paths.Media, staged: filepath.Join(staging, MediaName)},
+	}
+	for _, pair := range pairs {
+		if _, err := os.Stat(pair.staged); err == nil {
+			pair.stagedExists = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Manifest{}, err
+		}
+	}
+	// A ".previous" copy still on disk has not been examined by startup
+	// recovery yet (for example after a crash mid-restore). Refuse before
+	// touching anything instead of letting the swap delete the only copy of
+	// the previous generation. The archive is still validated and the live
+	// handle stays open. Rollback consumes this restore's own copies, so a
+	// rolled-back restore leaves none for the next attempt to refuse on.
+	for _, pair := range pairs {
+		if !pair.stagedExists {
+			continue
+		}
+		if _, err := os.Lstat(pair.live + ".previous"); err == nil {
+			return Manifest{}, fmt.Errorf("refusing to restore over unchecked recovery copy %s.previous", pair.live)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Manifest{}, err
+		}
+	}
+	// An unfinished journal from a crashed restore likewise refuses a new
+	// swap until startup recovery has examined it.
+	if _, err := os.Lstat(s.journalPath()); err == nil {
+		return Manifest{}, fmt.Errorf("refusing to restore over unchecked restore journal %s", s.journalPath())
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Manifest{}, err
+	}
+	if s.restoreGuard != nil {
+		if err := s.restoreGuard(); err != nil {
+			return Manifest{}, err
+		}
+	}
+
 	if restoring {
 		if err := s.closeLive(); err != nil {
 			return Manifest{}, err
@@ -378,29 +756,164 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 			_ = s.handle.transition(HandleClosed)
 		}
 	}()
-	// A checkpointed staging copy may have no sidecar; a stale WAL from the old
-	// database must never be replayed onto the restored one.
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if _, err := os.Stat(stagedDB + suffix); errors.Is(err, os.ErrNotExist) {
-			_ = os.Remove(s.Paths.DB + suffix)
+	// Record what existed before any rename, after the live handle closed
+	// (a clean close may checkpoint and remove the WAL/SHM sidecars), then
+	// write the journal before the first live path moves.
+	for _, pair := range pairs {
+		if _, err := os.Lstat(pair.live); err == nil {
+			pair.existedBefore = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Manifest{}, s.rollbackSwap(pairs, fmt.Errorf("stat %s: %w", pair.live, err))
 		}
 	}
-	for _, pair := range []struct{ live, staged string }{
-		{s.Paths.DB, stagedDB},
-		{s.Paths.DB + "-wal", stagedDB + "-wal"},
-		{s.Paths.DB + "-shm", stagedDB + "-shm"},
-		{s.Paths.Artifacts, filepath.Join(staging, ArtifactsName)},
-		{s.Paths.Media, filepath.Join(staging, MediaName)},
-	} {
-		if err := swapPath(pair.live, pair.staged); err != nil {
-			return Manifest{}, err
-		}
+	journal := restoreJournal{Format: restoreJournalFormat}
+	for _, pair := range pairs {
+		journal.Entries = append(journal.Entries, journalEntry{
+			Label: pair.label, Live: pair.live, Previous: pair.previous(),
+			ExistedBefore: pair.existedBefore, StagedExists: pair.stagedExists,
+		})
+	}
+	if err := s.execSwapStep("journal-write", func() error {
+		return s.writeJournal(journal)
+	}); err != nil {
+		return Manifest{}, s.rollbackSwap(pairs, fmt.Errorf("swap step journal-write: %w", err))
+	}
+	if err := s.swapAll(pairs); err != nil {
+		return Manifest{}, s.rollbackSwap(pairs, err)
+	}
+	journal.Committed = true
+	if err := s.execSwapStep("journal-commit", func() error {
+		return s.writeJournal(journal)
+	}); err != nil {
+		return Manifest{}, s.rollbackSwap(pairs, fmt.Errorf("swap step journal-commit: %w", err))
 	}
 	if _, err := s.openLive(); err != nil {
-		return Manifest{}, err
+		// Committed: the new generation stays. The journal remains for
+		// startup recovery to finish cleanup after the caller rebuilds.
+		return Manifest{}, fmt.Errorf("%w: reopen restored database: %w", ErrSwapFailed, err)
+	}
+	// Only now that the new generation is committed and live may its recovery
+	// copies go. A failed removal must not fail a good restore; the journal
+	// stays so startup recovery finishes the cleanup instead.
+	cleanupFailed := false
+	for _, pair := range pairs {
+		if pair.movedAside {
+			pair := pair
+			if err := s.execSwapStep("cleanup-"+pair.label, func() error {
+				return os.RemoveAll(pair.previous())
+			}); err != nil {
+				cleanupFailed = true
+			}
+		}
+	}
+	if !cleanupFailed {
+		_ = s.execSwapStep("journal-remove", func() error {
+			return s.removeJournal()
+		})
 	}
 	swapOK = true
 	return manifest, nil
+}
+
+// swapPair is one path exchanged by a restore. movedAside/installed track
+// this swap's own progress so rollback undoes exactly what was done.
+type swapPair struct {
+	label         string
+	live          string
+	staged        string
+	sidecar       bool
+	stagedExists  bool
+	existedBefore bool
+	movedAside    bool
+	installed     bool
+}
+
+func (p *swapPair) previous() string { return p.live + ".previous" }
+
+// swapAll moves every live path aside to its ".previous" copy, then installs
+// every staged path. The caller deletes the copies only after the new
+// generation is open; a failure anywhere before that leaves them for rollback.
+func (s *Service) swapAll(pairs []*swapPair) error {
+	for _, pair := range pairs {
+		if !pair.stagedExists && !pair.sidecar {
+			continue
+		}
+		if !pair.existedBefore {
+			continue
+		}
+		pair := pair
+		err := s.execSwapStep("aside-"+pair.label, func() error {
+			return os.Rename(pair.live, pair.previous())
+		})
+		if err != nil {
+			return fmt.Errorf("swap step aside-%s: %w", pair.label, err)
+		}
+		pair.movedAside = true
+	}
+	for _, pair := range pairs {
+		if !pair.stagedExists {
+			continue
+		}
+		pair := pair
+		err := s.execSwapStep("install-"+pair.label, func() error {
+			return os.Rename(pair.staged, pair.live)
+		})
+		if err != nil {
+			return fmt.Errorf("swap step install-%s: %w", pair.label, err)
+		}
+		pair.installed = true
+	}
+	return nil
+}
+
+// rollbackSwap returns every path to its previous generation in reverse
+// order: installed copies are removed (including paths that did not exist
+// before the swap) and ".previous" copies move back. On success the live
+// handle is reopened over the old data. If rollback itself fails, the
+// remaining ".previous" copies stay on disk for startup recovery and the
+// handle stays closed.
+func (s *Service) rollbackSwap(pairs []*swapPair, cause error) error {
+	var rollbackErr error
+	for i := len(pairs) - 1; i >= 0; i-- {
+		pair := pairs[i]
+		if pair.installed {
+			err := s.execSwapStep("rollback:remove-"+pair.label, func() error {
+				return os.RemoveAll(pair.live)
+			})
+			if err != nil {
+				if rollbackErr == nil {
+					rollbackErr = fmt.Errorf("remove installed %s: %w", pair.live, err)
+				}
+				continue
+			}
+			pair.installed = false
+		}
+		if pair.movedAside {
+			err := s.execSwapStep("rollback:restore-"+pair.label, func() error {
+				return os.Rename(pair.previous(), pair.live)
+			})
+			if err != nil {
+				if rollbackErr == nil {
+					rollbackErr = fmt.Errorf("restore %s: %w", pair.live, err)
+				}
+				continue
+			}
+			pair.movedAside = false
+		}
+	}
+	if rollbackErr != nil {
+		return fmt.Errorf("%w: %w: rollback failed: %v: %w", ErrSwapFailed, ErrRollbackFailed, rollbackErr, cause)
+	}
+	if _, err := s.openLive(); err != nil {
+		return fmt.Errorf("%w: rolled back but reopen failed: %w: %w", ErrSwapFailed, err, cause)
+	}
+	// Rolled back and live again: the journal has served its purpose. A
+	// failed removal leaves an uncommitted journal startup recovery settles
+	// as a no-op rollback, so it must not mask the swap error.
+	_ = s.execSwapStep("rollback:journal-remove", func() error {
+		return s.removeJournal()
+	})
+	return fmt.Errorf("%w: %w", ErrSwapFailed, cause)
 }
 
 // Usage sums file sizes without opening the database, so Settings can show it
@@ -707,32 +1220,6 @@ func verifyFiles(root string, manifest Manifest) error {
 	if _, ok := manifest.Files[DBName]; !ok {
 		return ErrInvalidArchive
 	}
-	return nil
-}
-
-// swapPath replaces one path with its staged counterpart. Each rename is
-// atomic; a failure on this path rolls its own rename back before returning.
-func swapPath(live, staged string) error {
-	if _, err := os.Stat(staged); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	previous := live + ".previous"
-	_ = os.RemoveAll(previous)
-	if _, err := os.Stat(live); err == nil {
-		if err := os.Rename(live, previous); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.Rename(staged, live); err != nil {
-		_ = os.Rename(previous, live)
-		return err
-	}
-	_ = os.RemoveAll(previous)
 	return nil
 }
 

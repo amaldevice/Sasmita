@@ -170,6 +170,7 @@ export interface ContinueSectionRequestDTO {
   taskId: string;
   sectionId: string;
   instruction?: string;
+  revision: number;
 }
 
 export interface ConversationDTO {
@@ -493,6 +494,7 @@ export interface RewriteSelectionRequestDTO {
   sectionId: string;
   old: string;
   new: string;
+  revision: number;
 }
 
 /**
@@ -755,9 +757,9 @@ export const shellService = {
     'shellService.ApproveOutline',
     (taskID: string, events: Channel<RunEvent>) => [taskID, events],
   ),
-  approveSection: bind<[string, string], ReportSectionDTO>(
+  approveSection: bind<[string, string, number], ReportSectionDTO>(
     'shellService.ApproveSection',
-    (taskID: string, sectionID: string) => [taskID, sectionID],
+    (taskID: string, sectionID: string, revision: number) => [taskID, sectionID, revision],
   ),
   /**
    * AttachMedia takes clipboard/drop bytes from the renderer and routes them
@@ -990,9 +992,9 @@ export const shellService = {
    * watchdog only marks and reloads; it never calls this binding.
    */
   recoverArtifact: bind<[string], void>('shellService.RecoverArtifact', (id: string) => [id]),
-  regenerateSection: bind<[string, string], ReportSectionDTO>(
+  regenerateSection: bind<[string, string, number], ReportSectionDTO>(
     'shellService.RegenerateSection',
-    (taskID: string, sectionID: string) => [taskID, sectionID],
+    (taskID: string, sectionID: string, revision: number) => [taskID, sectionID, revision],
   ),
   reindexProjectDocument: bind<[string], ProjectDocumentDTO>(
     'shellService.ReindexProjectDocument',
