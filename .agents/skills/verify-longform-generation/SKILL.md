@@ -25,7 +25,7 @@ bash .agents/skills/verify-longform-generation/run.sh
 
 Read **every** result with the `/statechart` skill by name. It shows each broken rule as its shortest path in the operator's words and draws the state chart when the model passes. Do not copy statechart's commands or paths into this skill.
 
-Mutation checks for the two #271 owner guards live in `scripts/verify-formal-mutations.sh` (entries 5 and 6): deleting the `OWNER-GUARD-RESET` line must break `NoForeignReset`, and deleting `OWNER-GUARD-FAIL` must break `NoForeignFail`.
+Mutation checks for the two #271 owner guards live in `scripts/verify-formal-mutations.sh` (the LongformGeneration entries): deleting the `OWNER-GUARD-RESET` line must break `NoForeignReset`, and deleting `OWNER-GUARD-FAIL` must break `NoForeignFail`.
 
 ## What the check says
 
