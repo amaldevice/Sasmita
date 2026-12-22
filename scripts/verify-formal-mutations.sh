@@ -204,7 +204,27 @@ open(p, "w").write(s)
 PY
 expect_fail "LongformGeneration: FailTask ignores owner guard" "$TMP/lf-fail" LongformGeneration.tla LongformGeneration.cfg NoForeignFail NoActiveRunWhenSettled
 
-# 8. BackupRestore (#270): rollback completion check removed (rollback gone)
+# 8. LongformGeneration (#272): StopWhenSettled exits without the funnel's
+#    terminal row -- the pre-#272 bare return when the task was deleted --
+#    -> must break NoLeakedRunRow.
+mkdir -p "$TMP/lf272"
+cp "$REPO"/.agents/skills/verify-longform-generation/{LongformGeneration.tla,LongformGeneration.cfg,view.js} "$TMP/lf272/"
+python3 - "$TMP/lf272/LongformGeneration.tla" "LongformGeneration: StopWhenSettled exits without terminal row" <<'PY'
+import sys
+p, name = sys.argv[1], sys.argv[2]
+s = open(p).read()
+def rep(s, old, new):
+    n = s.count(old)
+    if n != 1:
+        sys.exit(f"ERROR: mutation '{name}': mutation text not found exactly once (found {n}): {old!r}")
+    return s.replace(old, new)
+s = rep(s, "  /\\ TermRow(r)   \\* EXIT-FUNNEL-STOPWHEN\n  /\\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail>>",
+           "  /\\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, row, cancelOwed, foreignReset, foreignFail>>")
+open(p, "w").write(s)
+PY
+expect_fail "LongformGeneration: StopWhenSettled exits without terminal row (#272)" "$TMP/lf272" LongformGeneration.tla LongformGeneration.cfg NoLeakedRunRow
+
+# 9. BackupRestore (#270): rollback completion check removed (rollback gone)
 #    -> must break SameGeneration. RollbackComplete is replaced by TRUE, so
 #    both the in-process rollback and startup recovery declare the swap
 #    settled without putting any path back.
@@ -224,7 +244,7 @@ open(p, "w").write(s)
 PY
 expect_fail "BackupRestore (#270): rollback removed" "$TMP/bak270-rollback" BackupRestore.tla BackupRestore.cfg SameGeneration
 
-# 9. BackupRestore (#270): database opened before startup recovery settles
+# 10. BackupRestore (#270): database opened before startup recovery settles
 #    the journal -> must break NoEmptyDatabase.
 mkdir -p "$TMP/bak270-open"
 cp "$REPO"/.agents/skills/verify-backup-restore/{BackupRestore.tla,BackupRestore.cfg,view.js} "$TMP/bak270-open/"
@@ -242,7 +262,7 @@ open(p, "w").write(s)
 PY
 expect_fail "BackupRestore (#270): open database before recovery" "$TMP/bak270-open" BackupRestore.tla BackupRestore.cfg NoEmptyDatabase
 
-# 10. BackupRestore (#270): cleanup allowed before commit -> must break
+# 11. BackupRestore (#270): cleanup allowed before commit -> must break
 #     RecoveryCopyKept (the old copy is deleted while the swap can still be
 #     rolled back).
 mkdir -p "$TMP/bak270-cleanup"
