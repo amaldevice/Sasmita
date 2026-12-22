@@ -60,4 +60,7 @@ If a step cannot happen in the code, fix the model; if every step can happen, it
 - `frontend/src/lib/run.svelte.ts`
 - `frontend/src/App.svelte`
 - `frontend/src/lib/Activity.svelte`
-- Last synced commit: `dba7eae`
+- Last synced commit: `06eb2be`
+
+Note: the #276 change to `App.svelte` is the report-edit helper
+(`runReportEdit`), not the ChatRun lifecycle; the ChatRun model is unchanged.
