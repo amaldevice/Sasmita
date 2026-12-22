@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -120,24 +121,24 @@ func TestSeam1LongFormEditingKeepsEveryVersion(t *testing.T) {
 	originalArtifactID := section.ArtifactID
 
 	// Approve version 1, then revise it three different ways.
-	if _, err := svc.ApproveSection(ctx, taskID, section.ID); err != nil {
+	if _, err := svc.ApproveSection(ctx, taskID, section.ID, section.Revision); err != nil {
 		t.Fatalf("ApproveSection: %v", err)
 	}
-	approved, err := svc.RegenerateSection(ctx, taskID, section.ID)
+	approved, err := svc.RegenerateSection(ctx, taskID, section.ID, section.Revision+1)
 	if err != nil {
 		t.Fatalf("RegenerateSection: %v", err)
 	}
 	if approved.Content != "Fresh regenerated body." || approved.Version != 2 || approved.State != domain.SectionDone {
 		t.Fatalf("regenerated section = %+v", approved)
 	}
-	rewritten, err := svc.RewriteSelection(ctx, taskID, section.ID, "Fresh", "Revised")
+	rewritten, err := svc.RewriteSelection(ctx, taskID, section.ID, "Fresh", "Revised", approved.Revision)
 	if err != nil {
 		t.Fatalf("RewriteSelection: %v", err)
 	}
 	if rewritten.Content != "Revised regenerated body." || rewritten.Version != 3 {
 		t.Fatalf("rewritten section = %+v", rewritten)
 	}
-	continued, err := svc.ContinueSection(ctx, taskID, section.ID, "add a case study")
+	continued, err := svc.ContinueSection(ctx, taskID, section.ID, "add a case study", rewritten.Revision)
 	if err != nil {
 		t.Fatalf("ContinueSection: %v", err)
 	}
@@ -204,7 +205,7 @@ func TestSeam1DesktopEditingBindsDTOPayloads(t *testing.T) {
 
 	var rewrite desktop.RewriteSelectionRequestDTO
 	payload := `{"taskId":"` + taskID + `","sectionId":"` + sectionID +
-		`","old":"Original","new":"Revised"}`
+		`","old":"Original","new":"Revised","revision":` + strconv.Itoa(task.Sections[0].Revision) + `}`
 	if err := json.Unmarshal([]byte(payload), &rewrite); err != nil {
 		t.Fatalf("rewrite-selection payload: %v", err)
 	}
@@ -218,7 +219,7 @@ func TestSeam1DesktopEditingBindsDTOPayloads(t *testing.T) {
 
 	var continued desktop.ContinueSectionRequestDTO
 	payload = `{"taskId":"` + taskID + `","sectionId":"` + sectionID +
-		`","instruction":"add a case study"}`
+		`","instruction":"add a case study","revision":` + strconv.Itoa(rewritten.Revision) + `}`
 	if err := json.Unmarshal([]byte(payload), &continued); err != nil {
 		t.Fatalf("continue-section payload: %v", err)
 	}
@@ -245,12 +246,12 @@ func TestSeam1LongFormExportIsVersionedAndPreservesApprovedWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	sectionID := task.Sections[0].ID
-	if _, err := svc.ApproveSection(ctx, taskID, sectionID); err != nil {
+	if _, err := svc.ApproveSection(ctx, taskID, sectionID, task.Sections[0].Revision); err != nil {
 		t.Fatal(err)
 	}
 	// An approved section is revised afterwards; the export must still show
 	// that the approved version survived in the section's artifact history.
-	if _, err := svc.RegenerateSection(ctx, taskID, sectionID); err != nil {
+	if _, err := svc.RegenerateSection(ctx, taskID, sectionID, task.Sections[0].Revision+1); err != nil {
 		t.Fatal(err)
 	}
 

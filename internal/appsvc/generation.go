@@ -774,11 +774,12 @@ func (s *Service) emitGenerationBudget(ctx context.Context, stream *eventStream,
 // finishGenerationRun is the single exit funnel for every executeGeneration
 // path (#272): it writes the run's final status and closes the stream via
 // emitTerminal. A run that already has a final status, or was interrupted
-// by startup recovery, is never overwritten — only its stream is closed.
+// by startup recovery, is never overwritten — only its stream is closed, with
+// no extra terminal event appended (the run already has its terminal row).
 func (s *Service) finishGenerationRun(ctx context.Context, stream *eventStream, runID string, status domain.RunStatus, eventType string, payload any) {
 	if live, err := s.store.GetRun(ctx, runID); err == nil &&
 		(live.Status.Terminal() || live.Status == domain.RunInterrupted) {
-		s.emitTerminal(ctx, stream, runID, eventType, payload)
+		stream.close()
 		return
 	}
 	if status == domain.RunCancelled {

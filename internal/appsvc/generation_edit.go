@@ -197,14 +197,14 @@ func (s *Service) recordRejectedEditUsage(ctx context.Context, task *domain.Gene
 // ApproveSection records the writer's approval of the current version. It
 // never rewrites the version: approval is a state on the section, while the
 // approved bytes stay immutable in the section's artifact (TAD §12). The
-// approval carries the revision the writer saw; a stale revision is rejected
-// with ErrSectionConflict and never restores older content (#276).
-func (s *Service) ApproveSection(ctx context.Context, taskID, sectionID string) (*domain.ReportSection, error) {
+// approval carries the revision the writer saw (expectedRevision, from the
+// client); a stale revision is rejected with ErrSectionConflict and never
+// restores older content (#276).
+func (s *Service) ApproveSection(ctx context.Context, taskID, sectionID string, expectedRevision int) (*domain.ReportSection, error) {
 	task, section, err := s.editableSection(ctx, taskID, sectionID)
 	if err != nil {
 		return nil, err
 	}
-	expectedRevision := section.Revision
 	section.State = domain.SectionApproved
 	section.UpdatedAt = s.cfg.Now()
 	if err := s.store.UpdateEditedSection(ctx, task.ID, section, expectedRevision); err != nil {
@@ -216,15 +216,14 @@ func (s *Service) ApproveSection(ctx context.Context, taskID, sectionID string) 
 // RegenerateSection writes a fresh model draft as a new version. The section
 // returns to "done" because the new text has not been approved yet; the
 // previously approved version remains readable in the artifact history. The
-// edit carries the revision it read; if the section changed while the model
-// worked, the result is rejected with ErrSectionConflict but its tokens are
-// still recorded (#276).
-func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID string) (*domain.ReportSection, error) {
+// edit carries the revision it read (expectedRevision, from the client); if
+// the section changed while the model worked, the result is rejected with
+// ErrSectionConflict but its tokens are still recorded (#276).
+func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID string, expectedRevision int) (*domain.ReportSection, error) {
 	task, section, err := s.editableSection(ctx, taskID, sectionID)
 	if err != nil {
 		return nil, err
 	}
-	expectedRevision := section.Revision
 	directive := fmt.Sprintf("REGENERATE SECTION %d: %s\nWrite a fresh version that still meets the requirements.",
 		section.Position, section.Title)
 	content, editUsage, err := s.draftSectionText(ctx, task, section, directive)
@@ -259,13 +258,12 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 // longer unique selection. Two rewrites from the same revision race at the
 // version check: one commits, the other gets ErrSectionConflict (#276).
 func (s *Service) RewriteSelection(
-	ctx context.Context, taskID, sectionID, old, new string,
+	ctx context.Context, taskID, sectionID, old, new string, expectedRevision int,
 ) (*domain.ReportSection, error) {
 	task, section, err := s.editableSection(ctx, taskID, sectionID)
 	if err != nil {
 		return nil, err
 	}
-	expectedRevision := section.Revision
 	if strings.TrimSpace(old) == "" {
 		return nil, domain.ErrInvalidArgument
 	}
@@ -304,17 +302,16 @@ func (s *Service) RewriteSelection(
 
 // ContinueSection appends a model-written continuation as a new version. The
 // existing body is joined on our side, so it is not repeated in active context.
-// The edit carries the revision it read; a section that changed while the
-// model worked is rejected with ErrSectionConflict and its tokens are still
-// recorded (#276).
+// The edit carries the revision it read (expectedRevision, from the client); a
+// section that changed while the model worked is rejected with
+// ErrSectionConflict and its tokens are still recorded (#276).
 func (s *Service) ContinueSection(
-	ctx context.Context, taskID, sectionID, instruction string,
+	ctx context.Context, taskID, sectionID, instruction string, expectedRevision int,
 ) (*domain.ReportSection, error) {
 	task, section, err := s.editableSection(ctx, taskID, sectionID)
 	if err != nil {
 		return nil, err
 	}
-	expectedRevision := section.Revision
 	directive := fmt.Sprintf("CONTINUE SECTION %d: %s\nWrite only the text that follows the existing section.",
 		section.Position, section.Title)
 	if text := strings.TrimSpace(instruction); text != "" {

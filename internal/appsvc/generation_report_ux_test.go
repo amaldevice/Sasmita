@@ -69,7 +69,7 @@ func seedPausedReportTask(t *testing.T, store *repositories.Store, content strin
 func TestContinueSectionJoinsWithBlankLine(t *testing.T) {
 	store, svc, _ := newReportUXTestService(t, scriptReportProvider{text: "paragraf kedua."})
 	seedPausedReportTask(t, store, "paragraf pertama.")
-	section, err := svc.ContinueSection(context.Background(), "t-continue", "s-cont", "tambah detail")
+	section, err := svc.ContinueSection(context.Background(), "t-continue", "s-cont", "tambah detail", 0)
 	if err != nil {
 		t.Fatalf("ContinueSection: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestRegenerateSectionRecordsEditUsage(t *testing.T) {
 		usage: &model.Usage{ProviderID: "p", ModelID: "m", InputTokens: 10, OutputTokens: 20},
 	})
 	seedEditRunTask(t, store, "versi lama.")
-	if _, err := svc.RegenerateSection(context.Background(), "t-edit", "s-edit"); err != nil {
+	if _, err := svc.RegenerateSection(context.Background(), "t-edit", "s-edit", 0); err != nil {
 		t.Fatalf("RegenerateSection: %v", err)
 	}
 	rows, err := store.ListUsage(context.Background(), "r-edit-1")
@@ -180,7 +180,7 @@ func TestContinueSectionSkipsUsageWithoutRun(t *testing.T) {
 	// seedPausedReportTask attaches no run: usage must still fold into the
 	// task budget without failing on the missing usage_records parent.
 	seedPausedReportTask(t, store, "awal.")
-	if _, err := svc.ContinueSection(context.Background(), "t-continue", "s-cont", ""); err != nil {
+	if _, err := svc.ContinueSection(context.Background(), "t-continue", "s-cont", "", 0); err != nil {
 		t.Fatalf("ContinueSection: %v", err)
 	}
 	rows, err := store.ListUsage(context.Background(), "")
@@ -231,7 +231,7 @@ func TestExportReportRendersMarkdownBlocks(t *testing.T) {
 func TestListArtifactsHidesSectionVersions(t *testing.T) {
 	store, svc, _ := newReportUXTestService(t, scriptReportProvider{text: "versi baru."})
 	seedEditRunTask(t, store, "versi lama.")
-	if _, err := svc.RegenerateSection(context.Background(), "t-edit", "s-edit"); err != nil {
+	if _, err := svc.RegenerateSection(context.Background(), "t-edit", "s-edit", 0); err != nil {
 		t.Fatalf("RegenerateSection: %v", err)
 	}
 	task, err := store.GetGenerationTask(context.Background(), "t-edit")

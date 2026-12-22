@@ -94,6 +94,29 @@ func drainStreamOnce(t *testing.T, h interface{ Events() <-chan domain.RunEvent 
 	}
 }
 
+// drainStreamClosed drains a generation handle's stream and fails unless the
+// channel closes within the deadline. It does not require a terminal event:
+// a run that already reached a terminal state (interrupted) only closes the
+// stream (#272).
+func drainStreamClosed(t *testing.T, h interface{ Events() <-chan domain.RunEvent }) []domain.RunEvent {
+	t.Helper()
+	done := make(chan []domain.RunEvent, 1)
+	go func() {
+		var events []domain.RunEvent
+		for ev := range h.Events() {
+			events = append(events, ev)
+		}
+		done <- events
+	}()
+	select {
+	case events := <-done:
+		return events
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream never closed (leaked run exit)")
+		return nil
+	}
+}
+
 func eventTypes(events []domain.RunEvent) []string {
 	out := make([]string, len(events))
 	for i, ev := range events {
@@ -303,10 +326,12 @@ func TestGenerationDeletePausedAndCompletedReport(t *testing.T) {
 }
 
 // Seam: delete racing resume leaves no run without a final status, and no
-// resurrected task.
+// resurrected task. Two ordered scenarios (resume-wins and delete-wins) are
+// driven by gates so the ordering is deterministic, not a probabilistic loop.
 func TestGenerationDeleteConcurrentResumeLeavesNoLeakedRun(t *testing.T) {
 	ctx := context.Background()
-	for iter := 0; iter < 5; iter++ {
+
+	t.Run("resume wins then delete", func(t *testing.T) {
 		p := newGatedCallProvider([]string{"old body", "new body"}, []error{nil, nil})
 		store, svc := newReportTestService(t, p)
 		handle, err := svc.StartGeneration(ctx, domain.StartGenerationRequest{
@@ -325,60 +350,60 @@ func TestGenerationDeleteConcurrentResumeLeavesNoLeakedRun(t *testing.T) {
 		if err := svc.PauseGeneration(ctx, taskID); err != nil {
 			t.Fatal(err)
 		}
-
-		type resumeResult struct {
-			handle interface {
-				Events() <-chan domain.RunEvent
-			}
-			runID string
-			err   error
+		// Resume completes first; the resumed run is now active.
+		resumed, err := svc.ResumeGeneration(ctx, taskID)
+		if err != nil {
+			t.Fatalf("ResumeGeneration: %v", err)
 		}
-		resumeCh := make(chan resumeResult, 1)
-		deleteCh := make(chan error, 1)
-		barrier := make(chan struct{})
-		go func() {
-			<-barrier
-			h, err := svc.ResumeGeneration(ctx, taskID)
-			rr := resumeResult{err: err}
-			if h != nil {
-				rr.handle = h
-				rr.runID = h.RunID
-			}
-			resumeCh <- rr
-		}()
-		go func() {
-			<-barrier
-			deleteCh <- svc.DeleteGenerationTask(ctx, taskID)
-		}()
-		close(barrier)
-
-		var resume resumeResult
-		select {
-		case resume = <-resumeCh:
-		case <-time.After(10 * time.Second):
-			t.Fatalf("iter %d: resume never returned", iter)
-		}
-		select {
-		case derr := <-deleteCh:
-			if derr != nil {
-				t.Fatalf("iter %d: concurrent delete err = %v, want nil", iter, derr)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("iter %d: delete never returned", iter)
+		// Then delete lands while the resumed run is still drafting.
+		if err := svc.DeleteGenerationTask(ctx, taskID); err != nil {
+			t.Fatalf("DeleteGenerationTask: %v", err)
 		}
 		if _, err := svc.GetGenerationTask(ctx, taskID); !errors.Is(err, domain.ErrNotFound) {
-			t.Fatalf("iter %d: task after race err = %v, want ErrNotFound (no resurrection)", iter, err)
+			t.Fatalf("task after race err = %v, want ErrNotFound (no resurrection)", err)
 		}
-
 		close(p.release[0])
 		close(p.release[1])
 		waitRunFinal(t, store, first.RunID)
 		drainStreamOnce(t, first)
-		if resume.runID != "" {
-			waitRunFinal(t, store, resume.runID)
-			drainStreamOnce(t, resume.handle)
+		waitRunFinal(t, store, resumed.RunID)
+		drainStreamOnce(t, resumed)
+	})
+
+	t.Run("delete wins then resume", func(t *testing.T) {
+		p := newGatedCallProvider([]string{"old body"}, []error{nil})
+		store, svc := newReportTestService(t, p)
+		handle, err := svc.StartGeneration(ctx, domain.StartGenerationRequest{
+			Title:   "Race",
+			Outline: []domain.OutlineItem{{ID: "o1", Title: "A"}},
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
+		taskID := handle.Task.ID
+		first, err := svc.ApproveOutline(ctx, taskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.waitStarted(t, 0)
+		if err := svc.PauseGeneration(ctx, taskID); err != nil {
+			t.Fatal(err)
+		}
+		// Delete completes first; the task is gone.
+		if err := svc.DeleteGenerationTask(ctx, taskID); err != nil {
+			t.Fatalf("DeleteGenerationTask: %v", err)
+		}
+		// Resume now fails without creating an orphaned run row.
+		if _, err := svc.ResumeGeneration(ctx, taskID); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("ResumeGeneration after delete err = %v, want ErrNotFound", err)
+		}
+		if _, err := svc.GetGenerationTask(ctx, taskID); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("task after race err = %v, want ErrNotFound", err)
+		}
+		close(p.release[0])
+		waitRunFinal(t, store, first.RunID)
+		drainStreamOnce(t, first)
+	})
 }
 
 // Seam: deleting a Report never deletes its linked conversation.
@@ -562,13 +587,34 @@ func TestGenerationRunExitPathsCloseStreamExactlyOnce(t *testing.T) {
 			t.Fatalf("interrupt run row: %v", err)
 		}
 		close(p.release[0])
-		drainStreamOnce(t, gen)
+		streamed := drainStreamClosed(t, gen)
+		// #272: the interrupted run already has its terminal state; the funnel
+		// must close the stream without appending a second terminal event.
+		for _, ev := range streamed {
+			if isTerminalEvent(ev.Type) {
+				t.Fatalf("interrupted run streamed terminal event %q, want stream closed with no extra terminal (events=%v)", ev.Type, eventTypes(streamed))
+			}
+		}
 		run, err := store.GetRun(ctx, gen.RunID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if run.Status != domain.RunInterrupted {
 			t.Fatalf("run = %v, want still interrupted (funnel must not overwrite)", run.Status)
+		}
+		// The persisted event log has no extra terminal event either.
+		persisted, err := store.ListRunEvents(ctx, gen.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		terminal := 0
+		for _, ev := range persisted {
+			if isTerminalEvent(ev.Type) {
+				terminal++
+			}
+		}
+		if terminal != 0 {
+			t.Fatalf("interrupted run persisted %d terminal events, want 0 extra (events=%v)", terminal, eventTypes(persisted))
 		}
 		task, err := svc.GetGenerationTask(ctx, handle.Task.ID)
 		if err != nil {

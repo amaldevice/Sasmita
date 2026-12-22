@@ -66,18 +66,22 @@ type StartGenerationRequestDTO struct {
 }
 
 // Editing and export inputs for #87. Every field is an opaque ID or plain
-// text; no provider bytes or file paths cross the desktop boundary.
+// text; no provider bytes or file paths cross the desktop boundary. Revision
+// is the section's own concurrency counter (#276): the renderer echoes back
+// the revision it read so a stale edit is rejected with ErrSectionConflict.
 type RewriteSelectionRequestDTO struct {
 	TaskID    string `json:"taskId"`
 	SectionID string `json:"sectionId"`
 	Old       string `json:"old"`
 	New       string `json:"new"`
+	Revision  int    `json:"revision"`
 }
 
 type ContinueSectionRequestDTO struct {
 	TaskID      string `json:"taskId"`
 	SectionID   string `json:"sectionId"`
 	Instruction string `json:"instruction,omitempty"`
+	Revision    int    `json:"revision"`
 }
 
 type ReportExportDTO struct {
@@ -107,8 +111,8 @@ type GenerationCommands interface {
 	CancelGeneration(ctx context.Context, taskID string) error
 	GetGenerationTask(ctx context.Context, taskID string) (GenerationTaskDTO, error)
 	ListGenerationTasks(ctx context.Context, conversationID string) ([]GenerationTaskDTO, error)
-	ApproveSection(ctx context.Context, taskID, sectionID string) (ReportSectionDTO, error)
-	RegenerateSection(ctx context.Context, taskID, sectionID string) (ReportSectionDTO, error)
+	ApproveSection(ctx context.Context, taskID, sectionID string, revision int) (ReportSectionDTO, error)
+	RegenerateSection(ctx context.Context, taskID, sectionID string, revision int) (ReportSectionDTO, error)
 	RewriteSelection(ctx context.Context, req RewriteSelectionRequestDTO) (ReportSectionDTO, error)
 	ContinueSection(ctx context.Context, req ContinueSectionRequestDTO) (ReportSectionDTO, error)
 	ExportReport(ctx context.Context, taskID string) (ReportExportDTO, error)
@@ -195,16 +199,16 @@ func (s *Service) DeleteGenerationTask(ctx context.Context, taskID string) error
 	return s.svc.DeleteGenerationTask(ctx, taskID)
 }
 
-func (s *Service) ApproveSection(ctx context.Context, taskID, sectionID string) (ReportSectionDTO, error) {
-	section, err := s.svc.ApproveSection(ctx, taskID, sectionID)
+func (s *Service) ApproveSection(ctx context.Context, taskID, sectionID string, revision int) (ReportSectionDTO, error) {
+	section, err := s.svc.ApproveSection(ctx, taskID, sectionID, revision)
 	if err != nil {
 		return ReportSectionDTO{}, err
 	}
 	return reportSectionDTO(*section), nil
 }
 
-func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID string) (ReportSectionDTO, error) {
-	section, err := s.svc.RegenerateSection(ctx, taskID, sectionID)
+func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID string, revision int) (ReportSectionDTO, error) {
+	section, err := s.svc.RegenerateSection(ctx, taskID, sectionID, revision)
 	if err != nil {
 		return ReportSectionDTO{}, err
 	}
@@ -212,7 +216,7 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 }
 
 func (s *Service) RewriteSelection(ctx context.Context, req RewriteSelectionRequestDTO) (ReportSectionDTO, error) {
-	section, err := s.svc.RewriteSelection(ctx, req.TaskID, req.SectionID, req.Old, req.New)
+	section, err := s.svc.RewriteSelection(ctx, req.TaskID, req.SectionID, req.Old, req.New, req.Revision)
 	if err != nil {
 		return ReportSectionDTO{}, err
 	}
@@ -220,7 +224,7 @@ func (s *Service) RewriteSelection(ctx context.Context, req RewriteSelectionRequ
 }
 
 func (s *Service) ContinueSection(ctx context.Context, req ContinueSectionRequestDTO) (ReportSectionDTO, error) {
-	section, err := s.svc.ContinueSection(ctx, req.TaskID, req.SectionID, req.Instruction)
+	section, err := s.svc.ContinueSection(ctx, req.TaskID, req.SectionID, req.Instruction, req.Revision)
 	if err != nil {
 		return ReportSectionDTO{}, err
 	}

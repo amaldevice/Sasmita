@@ -170,7 +170,7 @@ export interface ContinueSectionRequestDTO {
   taskId: string;
   sectionId: string;
   instruction?: string;
-  revision?: number;
+  revision: number;
 }
 
 export interface ConversationDTO {
@@ -494,7 +494,7 @@ export interface RewriteSelectionRequestDTO {
   sectionId: string;
   old: string;
   new: string;
-  revision?: number;
+  revision: number;
 }
 
 /**

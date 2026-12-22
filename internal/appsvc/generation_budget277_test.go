@@ -210,19 +210,24 @@ func TestExtendBudgetConcurrentWithExportKeepsBoth277(t *testing.T) {
 	ctx := context.Background()
 
 	// Run the export and the budget addition concurrently, repeated so the
-	// interleaving where both read the same snapshot is exercised.
+	// interleaving where both read the same snapshot is exercised. A start
+	// barrier releases both goroutines together each iteration.
 	for i := 0; i < 10; i++ {
 		var wg sync.WaitGroup
 		var expErr, budgetErr error
+		start := make(chan struct{})
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
+			<-start
 			_, expErr = svc.ExportReport(ctx, "t-export")
 		}()
 		go func() {
 			defer wg.Done()
+			<-start
 			_, budgetErr = svc.ExtendBudget(ctx, "t-export", 100)
 		}()
+		close(start)
 		wg.Wait()
 		if expErr != nil {
 			t.Fatalf("ExportReport: %v", expErr)
@@ -272,7 +277,7 @@ func TestExtendBudgetConcurrentWithEditKeepsBoth277(t *testing.T) {
 	}
 	editDone := make(chan editResult, 1)
 	go func() {
-		section, err := svc.ContinueSection(ctx, "t-edit-budget", "t-edit-budget-s1", "tambah")
+		section, err := svc.ContinueSection(ctx, "t-edit-budget", "t-edit-budget-s1", "tambah", 0)
 		editDone <- editResult{section, err}
 	}()
 	select {

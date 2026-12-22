@@ -133,6 +133,23 @@ func seedRun(t *testing.T, store *repositories.Store, id string, at time.Time) {
 	}
 }
 
+// sectionRevision reads the section's current revision from the store so a
+// test can echo back the revision it read, like the renderer does.
+func sectionRevision(t *testing.T, store *repositories.Store, taskID, sectionID string) int {
+	t.Helper()
+	task, err := store.GetGenerationTask(context.Background(), taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, section := range task.Sections {
+		if section.ID == sectionID {
+			return section.Revision
+		}
+	}
+	t.Fatalf("section %s not found in task %s", sectionID, taskID)
+	return 0
+}
+
 func TestStaleContinueRejectedAfterRewrite(t *testing.T) {
 	ctx := context.Background()
 	p := newScriptedEditProvider(scriptedTurn{
@@ -141,17 +158,18 @@ func TestStaleContinueRejectedAfterRewrite(t *testing.T) {
 	})
 	store, svc, _ := newReportUXTestService(t, p)
 	seedVersionedReportTask(t, store, "paragraf pertama.")
+	rev := sectionRevision(t, store, "t-276", "s-276")
 
 	// Continue reads version 1, then waits on the model.
 	continueErr := make(chan error, 1)
 	go func() {
-		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah detail")
+		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah detail", rev)
 		continueErr <- err
 	}()
 	p.waitStarted(t, 0)
 
 	// The writer rewrites the section from the same version while Continue waits.
-	rewritten, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", "pertama (diedit)")
+	rewritten, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", "pertama (diedit)", rev)
 	if err != nil {
 		t.Fatalf("RewriteSelection: %v", err)
 	}
@@ -185,15 +203,16 @@ func TestStaleRegenerateRejectedAfterRewrite(t *testing.T) {
 	})
 	store, svc, _ := newReportUXTestService(t, p)
 	seedVersionedReportTask(t, store, "paragraf pertama.")
+	rev := sectionRevision(t, store, "t-276", "s-276")
 
 	regenErr := make(chan error, 1)
 	go func() {
-		_, err := svc.RegenerateSection(ctx, "t-276", "s-276")
+		_, err := svc.RegenerateSection(ctx, "t-276", "s-276", rev)
 		regenErr <- err
 	}()
 	p.waitStarted(t, 0)
 
-	rewritten, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", "pertama (diedit)")
+	rewritten, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", "pertama (diedit)", rev)
 	if err != nil {
 		t.Fatalf("RewriteSelection: %v", err)
 	}
@@ -219,14 +238,20 @@ func TestTwoRewritesFromSameVersionOneConflicts(t *testing.T) {
 	ctx := context.Background()
 	store, svc, _ := newReportUXTestService(t, scriptReportProvider{text: "x"})
 	seedVersionedReportTask(t, store, "paragraf pertama.")
+	rev := sectionRevision(t, store, "t-276", "s-276")
 
+	// Both rewrites read the same revision before either writes; the barrier
+	// releases them together so the version check is what decides the winner.
+	gate := make(chan struct{})
 	results := make(chan error, 2)
 	for _, replacement := range []string{"satu", "dua"} {
 		go func(newText string) {
-			_, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", newText)
+			<-gate
+			_, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", newText, rev)
 			results <- err
 		}(replacement)
 	}
+	close(gate)
 	var ok, conflict int
 	for i := 0; i < 2; i++ {
 		err := <-results
@@ -256,17 +281,18 @@ func TestStaleApprovalRejectedAndKeepsNewContent(t *testing.T) {
 	p := newScriptedEditProvider(scriptedTurn{text: "lanjutan model."})
 	store, svc, _ := newReportUXTestService(t, p)
 	seedVersionedReportTask(t, store, "paragraf pertama.")
+	rev := sectionRevision(t, store, "t-276", "s-276")
 
 	// A Continue reads revision 0 and waits on the model.
 	editErr := make(chan error, 1)
 	go func() {
-		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah")
+		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah", rev)
 		editErr <- err
 	}()
 	p.waitStarted(t, 0)
 
 	// The writer approves the version they saw while the model works.
-	approved, err := svc.ApproveSection(ctx, "t-276", "s-276")
+	approved, err := svc.ApproveSection(ctx, "t-276", "s-276", rev)
 	if err != nil {
 		t.Fatalf("ApproveSection: %v", err)
 	}
@@ -291,8 +317,42 @@ func TestStaleApprovalRejectedAndKeepsNewContent(t *testing.T) {
 		t.Fatalf("section = %+v, want approved at revision %d", final.Sections[0], approved.Revision)
 	}
 	// Approving the same revision twice is a no-op state change, not a conflict.
-	if _, err := svc.ApproveSection(ctx, "t-276", "s-276"); err != nil {
+	if _, err := svc.ApproveSection(ctx, "t-276", "s-276", approved.Revision); err != nil {
 		t.Fatalf("second ApproveSection at latest revision: %v", err)
+	}
+}
+
+// #276: an approval that carries a stale revision is rejected with
+// ErrSectionConflict and the newer content stays intact. This is the
+// approval path the renderer drives (desktop/shell pass the revision through).
+func TestStaleApprovalFromClientRejectedAndKeepsNewContent(t *testing.T) {
+	ctx := context.Background()
+	store, svc, _ := newReportUXTestService(t, scriptReportProvider{text: "x"})
+	seedVersionedReportTask(t, store, "paragraf pertama.")
+	rev := sectionRevision(t, store, "t-276", "s-276")
+
+	// Another writer moves the section to the next revision.
+	rewritten, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", "pertama (diedit)", rev)
+	if err != nil {
+		t.Fatalf("RewriteSelection: %v", err)
+	}
+	// The writer's stale approval (the revision they read before the rewrite)
+	// must be rejected, not silently applied over the newer content.
+	if _, err := svc.ApproveSection(ctx, "t-276", "s-276", rev); !errors.Is(err, domain.ErrSectionConflict) {
+		t.Fatalf("stale ApproveSection err = %v, want ErrSectionConflict", err)
+	}
+	final, err := store.GetGenerationTask(ctx, "t-276")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.Sections[0].Content != "paragraf pertama (diedit)." {
+		t.Fatalf("section content = %q, want newer content intact", final.Sections[0].Content)
+	}
+	if final.Sections[0].State != domain.SectionDone {
+		t.Fatalf("section state = %v, want done (stale approval must not apply)", final.Sections[0].State)
+	}
+	if final.Sections[0].Revision != rewritten.Revision {
+		t.Fatalf("section revision = %d, want %d", final.Sections[0].Revision, rewritten.Revision)
 	}
 }
 
@@ -301,11 +361,12 @@ func TestResumeDuringEditRejectsEditAndKeepsSection(t *testing.T) {
 	p := newScriptedEditProvider(scriptedTurn{text: "lanjutan model."}, scriptedTurn{text: "draf baru."})
 	store, svc, _ := newReportUXTestService(t, p)
 	seedVersionedReportTaskWithPending(t, store, "paragraf pertama.", true)
+	rev := sectionRevision(t, store, "t-276", "s-276")
 
 	// Continue reads revision 0 and waits on the model.
 	editErr := make(chan error, 1)
 	go func() {
-		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah")
+		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah", rev)
 		editErr <- err
 	}()
 	p.waitStarted(t, 0)
@@ -352,15 +413,16 @@ func TestRejectedEditStillRecordsTokens(t *testing.T) {
 	)
 	store, svc, _ := newReportUXTestService(t, p)
 	seedVersionedReportTask(t, store, "paragraf pertama.")
+	rev := sectionRevision(t, store, "t-276", "s-276")
 
 	editErr := make(chan error, 1)
 	go func() {
-		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah")
+		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah", rev)
 		editErr <- err
 	}()
 	p.waitStarted(t, 0)
 
-	if _, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", "pertama (diedit)"); err != nil {
+	if _, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", "pertama (diedit)", rev); err != nil {
 		t.Fatalf("RewriteSelection: %v", err)
 	}
 	p.letGo(0)
@@ -397,14 +459,15 @@ func TestRetryFromLatestVersionSucceeds(t *testing.T) {
 	)
 	store, svc, _ := newReportUXTestService(t, p)
 	seedVersionedReportTask(t, store, "paragraf pertama.")
+	rev := sectionRevision(t, store, "t-276", "s-276")
 
 	editErr := make(chan error, 1)
 	go func() {
-		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah")
+		_, err := svc.ContinueSection(ctx, "t-276", "s-276", "tambah", rev)
 		editErr <- err
 	}()
 	p.waitStarted(t, 0)
-	rewritten, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", "pertama (diedit)")
+	rewritten, err := svc.RewriteSelection(ctx, "t-276", "s-276", "pertama", "pertama (diedit)", rev)
 	if err != nil {
 		t.Fatalf("RewriteSelection: %v", err)
 	}
@@ -413,7 +476,7 @@ func TestRetryFromLatestVersionSucceeds(t *testing.T) {
 		t.Fatalf("ContinueSection err = %v, want ErrSectionConflict", err)
 	}
 	// A fresh action reads the newest version and succeeds.
-	approved, err := svc.ApproveSection(ctx, "t-276", "s-276")
+	approved, err := svc.ApproveSection(ctx, "t-276", "s-276", rewritten.Revision)
 	if err != nil {
 		t.Fatalf("ApproveSection at latest version %d: %v", rewritten.Version, err)
 	}
