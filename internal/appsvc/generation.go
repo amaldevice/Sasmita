@@ -520,7 +520,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		index, section := nextGenerationSection(task)
 		if section == nil {
 			now := s.cfg.Now()
-			if err := s.store.CompleteGenerationTask(persistCtx, taskID, task.Status, now); err != nil {
+			if err := s.store.CompleteGenerationTaskForRun(persistCtx, taskID, run.ID, task.Status, now); err != nil {
 				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 				return
 			}
@@ -531,7 +531,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 			return
 		}
 		if ctx.Err() != nil {
-			if err := s.store.ResetDraftingSections(persistCtx, taskID, s.cfg.Now()); err != nil {
+			if err := s.store.ResetDraftingSectionsForRun(persistCtx, taskID, run.ID, s.cfg.Now()); err != nil {
 				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 				return
 			}
@@ -559,7 +559,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		// leaves a section that resume can safely draft again.
 		section.State = domain.SectionDrafting
 		section.UpdatedAt = s.cfg.Now()
-		if err := s.store.UpdateGenerationSection(persistCtx, section); err != nil {
+		if err := s.store.BeginGenerationSection(persistCtx, taskID, run.ID, section); err != nil {
 			s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 			return
 		}
@@ -578,7 +578,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		})
 
 		if ctx.Err() != nil || errors.Is(streamErr, context.Canceled) {
-			if err := s.store.ResetDraftingSections(persistCtx, taskID, s.cfg.Now()); err != nil {
+			if err := s.store.ResetDraftingSectionsForRun(persistCtx, taskID, run.ID, s.cfg.Now()); err != nil {
 				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 				return
 			}
@@ -766,12 +766,23 @@ func (s *Service) failGeneration(ctx, persistCtx context.Context, run *domain.Ru
 	// reset are one durable transition, guarded by the state the store owns.
 	task, err := s.store.GetGenerationTask(persistCtx, taskID)
 	if err == nil {
-		resetErr := s.store.SettleGenerationTask(persistCtx, taskID, task.Status, domain.GenerationFailed, task.CurrentRunID, now)
-		if resetErr != nil && !errors.Is(resetErr, domain.ErrIllegalTransition) {
-			cause = resetErr
-		}
+		// The settle is tied to this run's own ID (#271, bug 4): passing the
+		// task's current run would let a stale run fail its successor's task
+		// whenever that successor is the recorded owner.
+		resetErr := s.store.SettleGenerationTask(persistCtx, taskID, task.Status, domain.GenerationFailed, run.ID, now)
 		if resetErr == nil {
 			s.emitResetSections(persistCtx, stream, run, task)
+		} else if errors.Is(resetErr, domain.ErrIllegalTransition) {
+			// A run that no longer owns a drafting task stops as cancelled
+			// without touching the task or its sections.
+			if fresh, loadErr := s.store.GetGenerationTask(persistCtx, taskID); loadErr == nil &&
+				(fresh.CurrentRunID != run.ID || fresh.Status != domain.GenerationDrafting) {
+				s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+					domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(fresh.Status)})
+				return
+			}
+		} else {
+			cause = resetErr
 		}
 	}
 	s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunFailed,

@@ -54,12 +54,12 @@ func (s *policyChangeStore229) FindPendingApprovalByCall(_ context.Context, runI
 	}
 	return nil, domain.ErrApprovalNotFound
 }
-func (s *policyChangeStore229) ResolveApproval(_ context.Context, id, status, decision string, at time.Time) error {
+func (s *policyChangeStore229) ResolveApprovalWithGrant(_ context.Context, id, decision string, at time.Time, _ *domain.PolicyGrant) error {
 	a, ok := s.byID[id]
 	if !ok {
 		return domain.ErrApprovalNotFound
 	}
-	a.Status, a.Decision, a.ResolvedAt = status, decision, &at
+	a.Status, a.Decision, a.ResolvedAt = domain.ApprovalResolved, decision, &at
 	return nil
 }
 func (s *policyChangeStore229) SupersedeApproval(_ context.Context, id string) error {
@@ -71,7 +71,6 @@ func (s *policyChangeStore229) SupersedeApproval(_ context.Context, id string) e
 	s.superseded = append(s.superseded, id)
 	return nil
 }
-func (s *policyChangeStore229) AddGrant(_ context.Context, _ *domain.PolicyGrant) error { return nil }
 func (s *policyChangeStore229) HasGrant(_ context.Context, _, _, _, _ string) (bool, error) {
 	return false, nil
 }
