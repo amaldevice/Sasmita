@@ -20,7 +20,7 @@ const generationTaskColumns = `id, conversation_id, title, prompt, model_ref, pr
 	artifact_ids_json, current_run_id, project_id, mode_id, created_at, updated_at`
 
 const generationSectionColumns = `id, task_id, outline_id, position, title, requirements,
-	state, content, artifact_id, version, created_at, updated_at`
+	state, content, artifact_id, version, revision, created_at, updated_at`
 
 func encodeStrings(values []string) string {
 	if values == nil {
@@ -93,10 +93,10 @@ func genBoolInt(v bool) int {
 
 func insertGenerationSection(ctx context.Context, tx *sql.Tx, section domain.ReportSection) error {
 	_, err := tx.ExecContext(ctx,
-		`INSERT INTO generation_sections(`+generationSectionColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO generation_sections(`+generationSectionColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		section.ID, section.TaskID, section.OutlineID, section.Position, section.Title,
 		section.Requirements, string(section.State), section.Content, section.ArtifactID,
-		section.Version, stamp(section.CreatedAt), stamp(section.UpdatedAt))
+		section.Version, section.Revision, stamp(section.CreatedAt), stamp(section.UpdatedAt))
 	return err
 }
 
@@ -164,7 +164,7 @@ func scanGenerationSection(row genRowScanner) (*domain.ReportSection, error) {
 	var state, created, updated string
 	if err := row.Scan(&section.ID, &section.TaskID, &section.OutlineID, &section.Position,
 		&section.Title, &section.Requirements, &state, &section.Content, &section.ArtifactID,
-		&section.Version, &created, &updated); err != nil {
+		&section.Version, &section.Revision, &created, &updated); err != nil {
 		return nil, err
 	}
 	section.State = domain.SectionState(state)
@@ -337,19 +337,20 @@ func (s *Store) FindGenerationTaskByRun(ctx context.Context, runID string) (*dom
 }
 
 const upsertGenerationSection = `INSERT INTO generation_sections(` + generationSectionColumns + `)
-	VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 	ON CONFLICT(id) DO UPDATE SET
 		task_id = excluded.task_id, outline_id = excluded.outline_id,
 		position = excluded.position, title = excluded.title,
 		requirements = excluded.requirements, state = excluded.state,
 		content = excluded.content, artifact_id = excluded.artifact_id,
-		version = excluded.version, updated_at = excluded.updated_at`
+		version = excluded.version, revision = excluded.revision,
+		updated_at = excluded.updated_at`
 
 func generationSectionArgs(section domain.ReportSection) []any {
 	return []any{
 		section.ID, section.TaskID, section.OutlineID, section.Position, section.Title,
 		section.Requirements, string(section.State), section.Content, section.ArtifactID,
-		section.Version, stamp(section.CreatedAt), stamp(section.UpdatedAt),
+		section.Version, section.Revision, stamp(section.CreatedAt), stamp(section.UpdatedAt),
 	}
 }
 
@@ -380,7 +381,132 @@ func (s *Store) updateGenerationSectionOnce(ctx context.Context, section *domain
 	if !domain.SectionState(current).CanTransitionTo(section.State) {
 		return domain.ErrIllegalTransition
 	}
+	section.Revision++
 	if _, err := tx.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(*section)...); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UpdateEditedSection commits a user edit or approval that carries the
+// section revision it read (#276). Inside one transaction it checks that the
+// task is editable (approved, not cancelled, not drafting), that the section
+// is still finished, that the stored revision equals expectedRevision, and
+// that the state transition is legal. A stale revision returns
+// ErrSectionConflict with nothing written, so the writer's newer content
+// survives. On success the stored revision is bumped and section.Revision is
+// set to the new value.
+func (s *Store) UpdateEditedSection(ctx context.Context, taskID string, section *domain.ReportSection, expectedRevision int) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.updateEditedSectionOnce(ctx, taskID, section, expectedRevision)
+	})
+}
+
+func (s *Store) updateEditedSectionOnce(ctx context.Context, taskID string, section *domain.ReportSection, expectedRevision int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var status string
+	var approved int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status, outline_approved FROM generation_tasks WHERE id = ?`, taskID,
+	).Scan(&status, &approved); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	if approved == 0 || domain.GenerationStatus(status) == domain.GenerationCancelled ||
+		domain.GenerationStatus(status) == domain.GenerationDrafting {
+		return domain.ErrIllegalTransition
+	}
+	var currentState string
+	var currentRevision int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT state, revision FROM generation_sections WHERE id = ? AND task_id = ?`, section.ID, taskID,
+	).Scan(&currentState, &currentRevision); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	if currentRevision != expectedRevision {
+		return domain.ErrSectionConflict
+	}
+	if !domain.SectionState(currentState).CanTransitionTo(section.State) {
+		return domain.ErrIllegalTransition
+	}
+	section.Revision = currentRevision + 1
+	if _, err := tx.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(*section)...); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AddTaskUsedTokens adds a token delta to the stored task total in one
+// statement, without touching any other column (#276, following #273). It is
+// used for tokens a provider already spent on a section edit that was later
+// rejected as stale, and for the additive part of a committed edit. The delta
+// is clamped at zero.
+func (s *Store) AddTaskUsedTokens(ctx context.Context, taskID string, delta int64) error {
+	if delta == 0 {
+		return nil
+	}
+	return withBusyRetry(ctx, 20, func() error {
+		res, err := s.db.ExecContext(ctx,
+			`UPDATE generation_tasks SET used_tokens = MAX(0, used_tokens + ?) WHERE id = ?`, delta, taskID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return domain.ErrNotFound
+		}
+		return nil
+	})
+}
+
+// AppendTaskArtifactID appends an artifact ID to the task's stored list inside
+// one transaction, skipping duplicates (#276). It reads the current list, so
+// an export marker or section artifact another writer installed meanwhile is
+// never dropped.
+func (s *Store) AppendTaskArtifactID(ctx context.Context, taskID, artifactID string) error {
+	if artifactID == "" {
+		return nil
+	}
+	return withBusyRetry(ctx, 20, func() error {
+		return s.appendTaskArtifactIDOnce(ctx, taskID, artifactID)
+	})
+}
+
+func (s *Store) appendTaskArtifactIDOnce(ctx context.Context, taskID, artifactID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var stored string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT artifact_ids_json FROM generation_tasks WHERE id = ?`, taskID,
+	).Scan(&stored); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	ids := decodeGenStrings(stored)
+	for _, existing := range ids {
+		if existing == artifactID {
+			return tx.Commit()
+		}
+	}
+	ids = append(ids, artifactID)
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE generation_tasks SET artifact_ids_json = ? WHERE id = ?`, encodeStrings(ids), taskID,
+	); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -440,6 +566,7 @@ func (s *Store) beginGenerationSectionOnce(ctx context.Context, taskID, runID st
 	if !domain.SectionState(current).CanTransitionTo(section.State) {
 		return domain.ErrIllegalTransition
 	}
+	section.Revision++
 	if _, err := tx.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(*section)...); err != nil {
 		return err
 	}
@@ -572,6 +699,7 @@ func (s *Store) commitFinishedSectionOnce(ctx context.Context, taskID, runID str
 		return domain.ErrIllegalTransition
 	}
 	section.UpdatedAt = updatedAt
+	section.Revision++
 	if _, err := tx.ExecContext(ctx, upsertGenerationSection, generationSectionArgs(*section)...); err != nil {
 		return err
 	}

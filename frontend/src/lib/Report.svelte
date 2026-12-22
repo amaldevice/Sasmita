@@ -17,8 +17,8 @@
     outline: { id: string; title: string; requirements: string }[];
     budgetTokens: number;
   };
-  type RewriteRequest = { sectionId: string; old: string; next: string };
-  type ContinueRequest = { sectionId: string; instruction: string };
+  type RewriteRequest = { sectionId: string; old: string; next: string; revision: number };
+  type ContinueRequest = { sectionId: string; instruction: string; revision: number };
   type ExtendRequest = { taskId: string; additionalTokens: number };
 
   let {
@@ -88,8 +88,8 @@
     onPause: () => void;
     onResume: () => void;
     onCancel: () => void;
-    onApproveSection: (sectionId: string) => void;
-    onRegenerateSection: (sectionId: string) => void;
+    onApproveSection: (sectionId: string, revision: number) => void;
+    onRegenerateSection: (sectionId: string, revision: number) => void;
     onRewriteSelection: (req: RewriteRequest) => void;
     onContinueSection: (req: ContinueRequest) => void;
     onExport: () => void;
@@ -428,13 +428,13 @@
                 <button
                   data-testid="report-section-approve"
                   disabled={!canMutate(phase) || section.state === 'approved'}
-                  onclick={() => onApproveSection(section.id)}
+                  onclick={() => onApproveSection(section.id, section.revision ?? 0)}
                   >{i18n.t('reportApproveSection')}</button
                 >
                 <button
                   data-testid="report-section-regenerate"
                   disabled={!canMutate(phase)}
-                  onclick={() => onRegenerateSection(section.id)}
+                  onclick={() => onRegenerateSection(section.id, section.revision ?? 0)}
                   >{i18n.t('reportRegenerate')}</button
                 >
                 <label>
@@ -461,6 +461,7 @@
                       sectionId: section.id,
                       old: rewriteOld[section.id] ?? '',
                       next: rewriteNew[section.id] ?? '',
+                      revision: section.revision ?? 0,
                     })}>{i18n.t('reportRewriteSelection')}</button
                 >
                 <label>
@@ -478,6 +479,7 @@
                     onContinueSection({
                       sectionId: section.id,
                       instruction: continueNote[section.id] ?? '',
+                      revision: section.revision ?? 0,
                     })}>{i18n.t('reportContinue')}</button
                 >
               </div>

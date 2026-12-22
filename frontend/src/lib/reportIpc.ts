@@ -10,12 +10,16 @@ export interface RewriteSelectionRequest {
   sectionId: string;
   old: string;
   new: string;
+  /** The section revision the writer read; a stale revision is rejected (#276). */
+  revision: number;
 }
 
 export interface ContinueSectionRequest {
   taskId: string;
   sectionId: string;
   instruction?: string;
+  /** The section revision the writer read; a stale revision is rejected (#276). */
+  revision: number;
 }
 
 const rewriteSelectionBinding = bind<[RewriteSelectionRequest], void>(
@@ -32,14 +36,16 @@ export async function rewriteSelectionCommand(
   sectionId: string,
   old: string,
   next: string,
+  revision: number,
 ): Promise<void> {
-  await rewriteSelectionBinding({ taskId, sectionId, old, new: next });
+  await rewriteSelectionBinding({ taskId, sectionId, old, new: next, revision });
 }
 
 export async function continueSectionCommand(
   taskId: string,
   sectionId: string,
   instruction: string,
+  revision: number,
 ): Promise<void> {
-  await continueSectionBinding({ taskId, sectionId, instruction });
+  await continueSectionBinding({ taskId, sectionId, instruction, revision });
 }

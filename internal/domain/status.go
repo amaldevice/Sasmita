@@ -26,6 +26,13 @@ const (
 var (
 	ErrIllegalTransition = errors.New("illegal run transition")
 
+	// ErrSectionConflict reports that a section edit or approval carried a
+	// version that is no longer current: another write landed first (#276).
+	// It is deliberately distinct from ErrIllegalTransition so the UI can tell
+	// the writer the section changed and reload the newest content. Its text
+	// is the stable sentinel the frontend matches (reportScope.ts).
+	ErrSectionConflict = errors.New("section version conflict")
+
 	// ErrActiveAttempt reports that the origin run already has an active
 	// attempt (#275). It wraps ErrIllegalTransition so a manual Continue
 	// surfaces as a clear transition error, while the approval auto-resume

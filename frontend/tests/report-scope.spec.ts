@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test';
 import {
   forgetReportUI,
   initialReportUI,
+  isSectionConflict,
   nextReportSeq,
+  reportEditFailure,
   reportScopeKey,
   reportUIFor,
   setReportActing,
@@ -94,4 +96,20 @@ test('report history sorts newest-first with a stable tie-break', () => {
   ];
   expect(sortReportsNewest(tasks).map((task) => task.id)).toEqual(['t2', 't3', 't1']);
   expect(tasks.map((task) => task.id)).toEqual(['t1', 't3', 't2']);
+});
+
+/** #276: a stale section edit surfaces the conflict copy and reloads the newest
+ *  content; any other edit failure keeps its own message and does not reload. */
+test('a section conflict shows the conflict copy and reloads the latest content', () => {
+  const conflict = new Error('section version conflict');
+  expect(reportEditFailure(conflict, 'Bagian ini sudah berubah.')).toEqual({
+    message: 'Bagian ini sudah berubah.',
+    reload: true,
+  });
+  expect(reportEditFailure(new Error('old text not found'), 'Bagian ini sudah berubah.')).toEqual({
+    message: 'old text not found',
+    reload: false,
+  });
+  expect(isSectionConflict(conflict)).toBe(true);
+  expect(isSectionConflict(new Error('old text not found'))).toBe(false);
 });

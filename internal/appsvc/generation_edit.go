@@ -134,60 +134,40 @@ func (s *Service) saveSectionVersion(ctx context.Context, section *domain.Report
 	return 1, nil
 }
 
-// persistEditedSection commits the section and recomputes the derived
-// continuity summary. The edit loaded its task snapshot before the LLM call,
-// so this merges into a freshly reloaded task: progress, references and
-// artifact IDs committed concurrently (e.g. an export marker) survive, and an
-// edit that lands after a settle is rejected instead of overwriting it.
+// persistEditedSection commits a section edit that carries the revision it
+// read (#276). The version check and the section write happen in one
+// transaction (Store.UpdateEditedSection): if another edit or approval landed
+// while the model was working, the stored revision no longer matches and the
+// write is rejected with domain.ErrSectionConflict, leaving the newer content
+// intact. Only after the section write succeeds are the edit's token delta
+// and artifact reference folded into the task row; the token delta is added
+// atomically so a concurrent writer's usage is not erased.
 func (s *Service) persistEditedSection(
-	ctx context.Context, taskID string, section *domain.ReportSection, usedDelta int64,
+	ctx context.Context, taskID string, section *domain.ReportSection, expectedRevision int, usedDelta int64,
 ) error {
-	fresh, err := s.store.GetGenerationTask(ctx, taskID)
-	if err != nil {
+	if err := s.store.UpdateEditedSection(ctx, taskID, section, expectedRevision); err != nil {
 		return err
 	}
-	if !fresh.OutlineApproved || fresh.Status == domain.GenerationCancelled ||
-		fresh.Status == domain.GenerationDrafting {
-		return domain.ErrIllegalTransition
-	}
-	found := false
-	for i := range fresh.Sections {
-		if fresh.Sections[i].ID == section.ID {
-			fresh.Sections[i] = *section
-			found = true
-			break
+	if usedDelta != 0 {
+		if err := s.store.AddTaskUsedTokens(ctx, taskID, usedDelta); err != nil {
+			return err
 		}
-	}
-	if !found {
-		return domain.ErrNotFound
-	}
-	// The section row is still committed through its own transition-guarded
-	// write; a concurrent state change rejects here before the task moves.
-	if err := s.store.UpdateGenerationSection(ctx, section); err != nil {
-		return err
 	}
 	// Keep a section artifact this edit seeded (RewriteSelection on a section
 	// whose artifact predates versioning) without dropping references a
 	// concurrent write added.
 	if section.ArtifactID != "" {
-		known := false
-		for _, id := range fresh.ArtifactIDs {
-			if id == section.ArtifactID {
-				known = true
-				break
-			}
-		}
-		if !known {
-			fresh.ArtifactIDs = append(fresh.ArtifactIDs, section.ArtifactID)
+		if err := s.store.AppendTaskArtifactID(ctx, taskID, section.ArtifactID); err != nil {
+			return err
 		}
 	}
-	fresh.UsedTokens += usedDelta
-	fresh.ContinuitySummary = continuitySummary(fresh)
-	fresh.UpdatedAt = s.cfg.Now()
-	if err := s.store.UpdateGenerationTask(ctx, fresh); err != nil {
+	fresh, err := s.store.GetGenerationTask(ctx, taskID)
+	if err != nil {
 		return err
 	}
-	return nil
+	fresh.ContinuitySummary = continuitySummary(fresh)
+	fresh.UpdatedAt = s.cfg.Now()
+	return s.store.UpdateGenerationTask(ctx, fresh)
 }
 
 // recordEditUsage files provider-reported edit tokens into usage_records so a
@@ -202,17 +182,32 @@ func (s *Service) recordEditUsage(ctx context.Context, task *domain.GenerationTa
 	s.persistUsage(ctx, &domain.Run{ID: task.CurrentRunID}, editUsage, 0, 0)
 }
 
+// recordRejectedEditUsage keeps the tokens a model turn already spent even
+// when its result was rejected as a stale edit (#276): the delta is added to
+// the task total and, when the task has a run to hang it off, filed in
+// usage_records. It never touches the section.
+func (s *Service) recordRejectedEditUsage(ctx context.Context, task *domain.GenerationTask, editUsage *model.Usage) {
+	if editUsage == nil {
+		return
+	}
+	_ = s.store.AddTaskUsedTokens(ctx, task.ID, editUsage.InputTokens+editUsage.OutputTokens)
+	s.recordEditUsage(ctx, task, editUsage)
+}
+
 // ApproveSection records the writer's approval of the current version. It
 // never rewrites the version: approval is a state on the section, while the
-// approved bytes stay immutable in the section's artifact (TAD §12).
+// approved bytes stay immutable in the section's artifact (TAD §12). The
+// approval carries the revision the writer saw; a stale revision is rejected
+// with ErrSectionConflict and never restores older content (#276).
 func (s *Service) ApproveSection(ctx context.Context, taskID, sectionID string) (*domain.ReportSection, error) {
-	_, section, err := s.editableSection(ctx, taskID, sectionID)
+	task, section, err := s.editableSection(ctx, taskID, sectionID)
 	if err != nil {
 		return nil, err
 	}
+	expectedRevision := section.Revision
 	section.State = domain.SectionApproved
 	section.UpdatedAt = s.cfg.Now()
-	if err := s.store.UpdateGenerationSection(ctx, section); err != nil {
+	if err := s.store.UpdateEditedSection(ctx, task.ID, section, expectedRevision); err != nil {
 		return nil, err
 	}
 	return section, nil
@@ -220,12 +215,16 @@ func (s *Service) ApproveSection(ctx context.Context, taskID, sectionID string) 
 
 // RegenerateSection writes a fresh model draft as a new version. The section
 // returns to "done" because the new text has not been approved yet; the
-// previously approved version remains readable in the artifact history.
+// previously approved version remains readable in the artifact history. The
+// edit carries the revision it read; if the section changed while the model
+// worked, the result is rejected with ErrSectionConflict but its tokens are
+// still recorded (#276).
 func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID string) (*domain.ReportSection, error) {
 	task, section, err := s.editableSection(ctx, taskID, sectionID)
 	if err != nil {
 		return nil, err
 	}
+	expectedRevision := section.Revision
 	directive := fmt.Sprintf("REGENERATE SECTION %d: %s\nWrite a fresh version that still meets the requirements.",
 		section.Position, section.Title)
 	content, editUsage, err := s.draftSectionText(ctx, task, section, directive)
@@ -244,7 +243,10 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 	if editUsage != nil {
 		usedDelta = editUsage.InputTokens + editUsage.OutputTokens
 	}
-	if err := s.persistEditedSection(ctx, task.ID, section, usedDelta); err != nil {
+	if err := s.persistEditedSection(ctx, task.ID, section, expectedRevision, usedDelta); err != nil {
+		if errors.Is(err, domain.ErrSectionConflict) {
+			s.recordRejectedEditUsage(ctx, task, editUsage)
+		}
 		return nil, err
 	}
 	s.recordEditUsage(ctx, task, editUsage)
@@ -254,7 +256,8 @@ func (s *Service) RegenerateSection(ctx context.Context, taskID, sectionID strin
 // RewriteSelection applies one exact-match replacement as a new version. The
 // old text must occur exactly once; otherwise the artifact edit protocol
 // rejects the call and no version is written, so the writer can retry with a
-// longer unique selection.
+// longer unique selection. Two rewrites from the same revision race at the
+// version check: one commits, the other gets ErrSectionConflict (#276).
 func (s *Service) RewriteSelection(
 	ctx context.Context, taskID, sectionID, old, new string,
 ) (*domain.ReportSection, error) {
@@ -262,6 +265,7 @@ func (s *Service) RewriteSelection(
 	if err != nil {
 		return nil, err
 	}
+	expectedRevision := section.Revision
 	if strings.TrimSpace(old) == "" {
 		return nil, domain.ErrInvalidArgument
 	}
@@ -292,7 +296,7 @@ func (s *Service) RewriteSelection(
 	section.Version = latest.Number
 	section.State = domain.SectionDone
 	section.UpdatedAt = s.cfg.Now()
-	if err := s.persistEditedSection(ctx, task.ID, section, 0); err != nil {
+	if err := s.persistEditedSection(ctx, task.ID, section, expectedRevision, 0); err != nil {
 		return nil, err
 	}
 	return section, nil
@@ -300,6 +304,9 @@ func (s *Service) RewriteSelection(
 
 // ContinueSection appends a model-written continuation as a new version. The
 // existing body is joined on our side, so it is not repeated in active context.
+// The edit carries the revision it read; a section that changed while the
+// model worked is rejected with ErrSectionConflict and its tokens are still
+// recorded (#276).
 func (s *Service) ContinueSection(
 	ctx context.Context, taskID, sectionID, instruction string,
 ) (*domain.ReportSection, error) {
@@ -307,6 +314,7 @@ func (s *Service) ContinueSection(
 	if err != nil {
 		return nil, err
 	}
+	expectedRevision := section.Revision
 	directive := fmt.Sprintf("CONTINUE SECTION %d: %s\nWrite only the text that follows the existing section.",
 		section.Position, section.Title)
 	if text := strings.TrimSpace(instruction); text != "" {
@@ -329,7 +337,10 @@ func (s *Service) ContinueSection(
 	if editUsage != nil {
 		usedDelta = editUsage.InputTokens + editUsage.OutputTokens
 	}
-	if err := s.persistEditedSection(ctx, task.ID, section, usedDelta); err != nil {
+	if err := s.persistEditedSection(ctx, task.ID, section, expectedRevision, usedDelta); err != nil {
+		if errors.Is(err, domain.ErrSectionConflict) {
+			s.recordRejectedEditUsage(ctx, task, editUsage)
+		}
 		return nil, err
 	}
 	s.recordEditUsage(ctx, task, editUsage)
