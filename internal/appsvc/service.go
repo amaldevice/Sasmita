@@ -456,22 +456,17 @@ func (s *Service) ListRuns(ctx context.Context, conversationID string) ([]domain
 	return runs, nil
 }
 
-// HasExecutingRuns reports whether any run could still do work right now.
-// Paused runs have no goroutine (pause cancels it), so they do not block a
-// restore; every other active status is either executing or blocked inside
-// the run loop. Restore closes the live database handle, which would strand
-// such a run on a closed handle, so the shell refuses to swap under it.
+// HasExecutingRuns reports whether any run is still active. Every active
+// status (including paused) blocks a restore: a paused run still owns an
+// active row and can be resumed, and restore closes the live database handle
+// that the run would then be stranded on. The shell refuses to swap while any
+// active run exists.
 func (s *Service) HasExecutingRuns(ctx context.Context) (bool, error) {
 	runs, err := s.store.ListActiveRuns(ctx)
 	if err != nil {
 		return false, err
 	}
-	for _, run := range runs {
-		if run.Status != domain.RunPaused {
-			return true, nil
-		}
-	}
-	return false, nil
+	return len(runs) > 0, nil
 }
 
 // RenameConversation changes only the title; canonical history is untouched.

@@ -246,40 +246,50 @@ func TestRestoreCrashAtEveryStepRecoversOneGeneration(t *testing.T) {
 
 // For every restore crash point, crash again at every recovery step, then
 // open once more: repeated recovery must converge to the same generation.
+// Both the all-paths-present and the artifacts-absent-before variants are
+// covered so the path-absent rollback recovery is exercised too.
 func TestRestoreCrashDuringRecoveryRecoversOneGeneration(t *testing.T) {
-	tpl, archive := crashTemplate(t, false)
-	steps := probeRestoreSteps(t, tpl, archive)
-	commitIdx := commitStepIndex(steps)
-	for i, step := range steps {
-		t.Run(step, func(t *testing.T) {
-			// Probe this crash state's recovery steps.
-			paths, arch := cloneCrashTemplate(t, tpl, archive)
-			if !crashRestoreAt(t, paths, arch, i+1) {
-				t.Fatalf("restore did not crash at step %q", step)
-			}
-			rec := &crashInjector{}
-			title, _ := openRecovered(t, paths, rec)
-			if len(rec.calls) == 0 {
-				// Crash before the journal was written: nothing moved, so
-				// there is no recovery step to crash at; the recovered
-				// generation is still checked.
-				assertCrashedGeneration(t, title, paths, expectedGeneration(i, commitIdx), false)
-				return
-			}
-			want := expectedGeneration(i, commitIdx)
-			for j, recStep := range rec.calls {
-				t.Run("recover-"+recStep, func(t *testing.T) {
-					p2, a2 := cloneCrashTemplate(t, tpl, archive)
-					if !crashRestoreAt(t, p2, a2, i+1) {
+	for _, omit := range []bool{false, true} {
+		name := "all-paths-present"
+		if omit {
+			name = "artifacts-absent-before"
+		}
+		t.Run(name, func(t *testing.T) {
+			tpl, archive := crashTemplate(t, omit)
+			steps := probeRestoreSteps(t, tpl, archive)
+			commitIdx := commitStepIndex(steps)
+			for i, step := range steps {
+				t.Run(step, func(t *testing.T) {
+					// Probe this crash state's recovery steps.
+					paths, arch := cloneCrashTemplate(t, tpl, archive)
+					if !crashRestoreAt(t, paths, arch, i+1) {
 						t.Fatalf("restore did not crash at step %q", step)
 					}
-					crashInj := &crashInjector{crashAt: j + 1}
-					_, crashed := openRecovered(t, p2, crashInj)
-					if !crashed {
-						t.Fatalf("recovery did not crash at step %q after restore crash at %q", recStep, step)
+					rec := &crashInjector{}
+					title, _ := openRecovered(t, paths, rec)
+					if len(rec.calls) == 0 {
+						// Crash before the journal was written: nothing moved, so
+						// there is no recovery step to crash at; the recovered
+						// generation is still checked.
+						assertCrashedGeneration(t, title, paths, expectedGeneration(i, commitIdx), omit)
+						return
 					}
-					title2, _ := openRecovered(t, p2, nil)
-					assertCrashedGeneration(t, title2, p2, want, false)
+					want := expectedGeneration(i, commitIdx)
+					for j, recStep := range rec.calls {
+						t.Run("recover-"+recStep, func(t *testing.T) {
+							p2, a2 := cloneCrashTemplate(t, tpl, archive)
+							if !crashRestoreAt(t, p2, a2, i+1) {
+								t.Fatalf("restore did not crash at step %q", step)
+							}
+							crashInj := &crashInjector{crashAt: j + 1}
+							_, crashed := openRecovered(t, p2, crashInj)
+							if !crashed {
+								t.Fatalf("recovery did not crash at step %q after restore crash at %q", recStep, step)
+							}
+							title2, _ := openRecovered(t, p2, nil)
+							assertCrashedGeneration(t, title2, p2, want, omit)
+						})
+					}
 				})
 			}
 		})

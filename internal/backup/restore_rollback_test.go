@@ -225,7 +225,9 @@ func TestRestoreRollsBackEverySwapStep(t *testing.T) {
 }
 
 // A path that did not exist before the swap must not exist after rollback:
-// the installed new copy is removed again.
+// the installed new copy is removed again. Every pre-commit swap step is
+// failed in turn (like TestRestoreRollsBackEverySwapStep) so the rollback path
+// is covered from every point, not just the commit step.
 func TestRestoreRollbackRemovesPreviouslyAbsentPath(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -237,25 +239,34 @@ func TestRestoreRollbackRemovesPreviouslyAbsentPath(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			steps := probeSwapSteps(t, tc.opts)
-			svc, paths, archive := setupRollbackFixture(t, tc.opts)
-			// Fail the commit step: the last pre-commit step, so the swap
-			// must roll back (#269). Failing a later step would be
-			// post-commit and stay new (#270).
-			inj := &swapFailInjector{failAt: journalCommitIndex(steps) + 1}
-			svc.swapStepHook = inj.hook
-			_, err := svc.Restore(archive)
-			if !errors.Is(err, ErrSwapFailed) {
-				t.Fatalf("restore error = %v, want ErrSwapFailed", err)
-			}
-			if _, err := os.Lstat(tc.path(paths)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("previously absent path %s exists after rollback (stat err = %v)", tc.path(paths), err)
-			}
-			db := svc.DB()
-			if db == nil {
-				t.Fatal("service has no live handle after failed restore")
-			}
-			if got := previousTitle(t, db); got != "old-gen" {
-				t.Fatalf("live title = %q, want %q", got, "old-gen")
+			commitIdx := journalCommitIndex(steps)
+			for i, step := range steps {
+				t.Run(step, func(t *testing.T) {
+					svc, paths, archive := setupRollbackFixture(t, tc.opts)
+					inj := &swapFailInjector{failAt: i + 1}
+					svc.swapStepHook = inj.hook
+					_, err := svc.Restore(archive)
+					if commitIdx >= 0 && i > commitIdx {
+						if err != nil {
+							t.Fatalf("post-commit step %q failure = %v, want committed restore to succeed", step, err)
+						}
+						return
+					}
+					if !errors.Is(err, ErrSwapFailed) {
+						t.Fatalf("restore error = %v, want ErrSwapFailed", err)
+					}
+					if _, err := os.Lstat(tc.path(paths)); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("previously absent path %s exists after rollback (stat err = %v)", tc.path(paths), err)
+					}
+					db := svc.DB()
+					if db == nil {
+						t.Fatal("service has no live handle after failed restore")
+					}
+					if got := previousTitle(t, db); got != "old-gen" {
+						t.Fatalf("live title = %q, want %q", got, "old-gen")
+					}
+					assertNoPreviousCopies(t, paths)
+				})
 			}
 		})
 	}
@@ -325,9 +336,10 @@ func copyFile(t *testing.T, src, dst string) {
 }
 
 // Data that exists only in the WAL must survive a rolled-back restore: the
-// WAL is part of the swap group, never deleted ahead of it.
+// WAL is part of the swap group, never deleted ahead of it. Every pre-commit
+// swap step is failed in turn so the WAL rollback is covered from every point.
 func TestRestoreRollbackKeepsDataOnlyInWAL(t *testing.T) {
-	// Probe the step list on an identical fixture, then fail the last step.
+	// Probe the step list on an identical fixture.
 	probePaths, probeArchive := walFixture(t)
 	probeSvc := NewService(probePaths)
 	probeInj := &swapFailInjector{}
@@ -344,30 +356,40 @@ func TestRestoreRollbackKeepsDataOnlyInWAL(t *testing.T) {
 	if !foundWAL {
 		t.Fatalf("probe steps %v do not include a WAL step; WAL must be in the swap group", probeInj.calls)
 	}
+	commitIdx := journalCommitIndex(probeInj.calls)
 
-	paths, archive := walFixture(t)
-	svc := NewService(paths)
-	// Fail the commit step (last pre-commit step); later steps are
-	// post-commit and would stay new (#270).
-	inj := &swapFailInjector{failAt: journalCommitIndex(probeInj.calls) + 1}
-	svc.swapStepHook = inj.hook
-	_, err := svc.Restore(archive)
-	if !errors.Is(err, ErrSwapFailed) {
-		t.Fatalf("restore error = %v, want ErrSwapFailed", err)
-	}
-	db := svc.DB()
-	if db == nil {
-		t.Fatal("service has no live handle after failed restore")
-	}
-	if got := previousTitle(t, db); got != "wal-gen" {
-		t.Fatalf("live title = %q, want the WAL-only row %q (WAL lost during swap)", got, "wal-gen")
-	}
-	if _, err := db.Exec(`INSERT INTO conversations(id, project_id, title, created_at, updated_at)
-		VALUES('c2', '', 'after-rollback', '2026-11-30T09:00:00Z', '2026-11-30T09:00:00Z')`); err != nil {
-		t.Fatalf("write after failed restore: %v", err)
-	}
-	if got := rollbackReadMarker(t, filepath.Join(paths.Artifacts, "marker.txt")); got != "old-artifact" {
-		t.Fatalf("artifacts marker = %q, want %q", got, "old-artifact")
+	for i, step := range probeInj.calls {
+		t.Run(step, func(t *testing.T) {
+			paths, archive := walFixture(t)
+			svc := NewService(paths)
+			inj := &swapFailInjector{failAt: i + 1}
+			svc.swapStepHook = inj.hook
+			_, err := svc.Restore(archive)
+			if commitIdx >= 0 && i > commitIdx {
+				if err != nil {
+					t.Fatalf("post-commit step %q failure = %v, want committed restore to succeed", step, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrSwapFailed) {
+				t.Fatalf("restore error = %v, want ErrSwapFailed", err)
+			}
+			db := svc.DB()
+			if db == nil {
+				t.Fatal("service has no live handle after failed restore")
+			}
+			if got := previousTitle(t, db); got != "wal-gen" {
+				t.Fatalf("live title = %q, want the WAL-only row %q (WAL lost during swap)", got, "wal-gen")
+			}
+			if _, err := db.Exec(`INSERT INTO conversations(id, project_id, title, created_at, updated_at)
+				VALUES('c2', '', 'after-rollback', '2026-11-30T09:00:00Z', '2026-11-30T09:00:00Z')`); err != nil {
+				t.Fatalf("write after failed restore: %v", err)
+			}
+			if got := rollbackReadMarker(t, filepath.Join(paths.Artifacts, "marker.txt")); got != "old-artifact" {
+				t.Fatalf("artifacts marker = %q, want %q", got, "old-artifact")
+			}
+			assertNoPreviousCopies(t, paths)
+		})
 	}
 }
 
@@ -396,7 +418,8 @@ func TestRestoreValidationFailureIsNotSwapFailure(t *testing.T) {
 }
 
 // When rollback itself fails, the error says so and recovery copies remain
-// on disk for startup recovery instead of being deleted.
+// on disk for startup recovery instead of being deleted. The journal stays so
+// startup recovery knows which paths were mid-swap.
 func TestRestoreRollbackFailureKeepsRecoveryCopies(t *testing.T) {
 	steps := probeSwapSteps(t, rollbackFixtureOpts{})
 	failAt := 0
@@ -421,14 +444,27 @@ func TestRestoreRollbackFailureKeepsRecoveryCopies(t *testing.T) {
 	if svc.DB() != nil {
 		t.Fatal("live handle must stay closed when rollback fails")
 	}
-	found := false
-	for _, live := range []string{paths.DB, paths.Artifacts, paths.Media} {
+	// The journal must survive so startup recovery can settle the swap.
+	journal := filepath.Join(filepath.Dir(paths.DB), "restore.journal.json")
+	if _, err := os.Lstat(journal); err != nil {
+		t.Fatalf("restore journal must survive a failed rollback: %v", err)
+	}
+	// Every path whose rollback step failed still has its ".previous" copy on
+	// disk; the rollback stops at the first failure and continues with the
+	// remaining pairs, so at least one recovery copy must remain.
+	var remaining []string
+	for _, live := range []string{paths.DB, paths.DB + "-wal", paths.DB + "-shm", paths.Artifacts, paths.Media} {
 		if _, err := os.Lstat(live + ".previous"); err == nil {
-			found = true
+			remaining = append(remaining, live+".previous")
 		}
 	}
-	if !found {
+	if len(remaining) == 0 {
 		t.Fatal("no .previous recovery copy survived a failed rollback")
+	}
+	// The failed rollback step is the first pair in reverse order (media);
+	// its .previous must be the one that remains.
+	if _, err := os.Lstat(paths.Media + ".previous"); err != nil {
+		t.Fatalf("media.previous (the pair whose rollback step failed) is missing: %v", err)
 	}
 }
 

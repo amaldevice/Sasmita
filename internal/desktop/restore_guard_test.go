@@ -14,9 +14,9 @@ import (
 	"github.com/amaldevice/sasmita/internal/persistence/repositories"
 )
 
-// A restore closes the live database handle; refusing it while a run could
-// still do work keeps that run from being stranded on a closed handle. Once
-// the run settles (or is merely paused, with no goroutine left), the same
+// A restore closes the live database handle; refusing it while any run is
+// still active (including a paused run, which can be resumed) keeps that run
+// from being stranded on a closed handle. Once the run settles, the same
 // restore proceeds.
 func TestRestoreDataRefusedWhileRunActive(t *testing.T) {
 	ctx := context.Background()
@@ -62,11 +62,26 @@ func TestRestoreDataRefusedWhileRunActive(t *testing.T) {
 		t.Fatal("refused restore disturbed the live handle")
 	}
 
-	// A paused run has no goroutine left, so it must not block the restore.
+	// A paused run still has an active row and can be resumed, so it must
+	// also block the restore (a swap would strand it on a closed handle).
 	if err := store.UpdateRunStatus(ctx, "r1", domain.RunPaused, nil); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := bindings.RestoreData(ctx, archive); !errors.Is(err, backup.ErrRestoreWhileRunActive) {
+		t.Fatalf("restore with a paused run = %v, want ErrRestoreWhileRunActive", err)
+	}
+	if backupSvc.DB() != db {
+		t.Fatal("refused restore disturbed the live handle")
+	}
+
+	// Once the run reaches a terminal state, the restore proceeds.
+	if err := store.UpdateRunStatus(ctx, "r1", domain.RunCancelling, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateRunStatus(ctx, "r1", domain.RunCancelled, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := bindings.RestoreData(ctx, archive); err != nil {
-		t.Fatalf("restore with only a paused run: %v", err)
+		t.Fatalf("restore after run settled: %v", err)
 	}
 }

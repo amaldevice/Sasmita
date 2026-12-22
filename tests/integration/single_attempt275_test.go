@@ -396,3 +396,61 @@ func TestSeam1ContinueAfterApprovalAutoResume275(t *testing.T) {
 		t.Fatalf("auto-resumed attempt terminal = %q, want completed (%+v)", events[len(events)-1].Type, events)
 	}
 }
+
+// Bug 7 (#275): retrying a tool call that is waiting on an approval with a
+// checkpoint keeps the same origin run. The interrupted run's checkpoint is
+// consumed by the resumed attempt, the approval is not asked again, and the
+// attempt is tied to the original run (OriginalRunID) — one active attempt.
+func TestSeam1RetryToolWithApprovalAndCheckpointKeepsOriginRun275(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sasmita.db")
+	svc1, store := newApprovalService(t, path, &twoTurnApprovalProvider{})
+	h1, _, approval := startUntilApproval(t, svc1)
+	originalID := h1.RunID
+
+	// The approval wait wrote a checkpoint for the in-flight tool turn.
+	if _, ok, err := store.LoadCheckpoint(ctx, "approval."+originalID); err != nil || !ok {
+		t.Fatalf("checkpoint after approval wait: found=%v err=%v", ok, err)
+	}
+
+	// New process: the interrupted run and its checkpoint/approval survive.
+	svc2, _ := newApprovalServiceOnDB(t, path, &textOnlyProvider230{}, false)
+	if recovered, err := svc2.RecoverStaleRuns(ctx); err != nil || len(recovered) != 1 || recovered[0].ID != originalID {
+		t.Fatalf("RecoverStaleRuns = %+v (err %v)", recovered, err)
+	}
+
+	// Resolving the approval auto-resumes the tool call as a new attempt.
+	h2, err := svc2.ResolveApproval(ctx, approval.ID, domain.ApprovalAllowOnce, approval.Arguments)
+	if err != nil {
+		t.Fatalf("ResolveApproval: %v", err)
+	}
+	if h2 == nil {
+		t.Fatal("ResolveApproval returned no resumed attempt handle")
+	}
+	events := drain(t, h2)
+	if countEvents230(events, domain.EventToolExecuted) != 1 {
+		t.Fatalf("tool.executed count in %+v, want exactly 1", events)
+	}
+	if countEvents230(events, domain.EventApprovalRequired) != 0 {
+		t.Fatalf("resumed attempt asked for the same approval again: %+v", events)
+	}
+	if events[len(events)-1].Type != domain.EventRunCompleted {
+		t.Fatalf("resumed attempt terminal = %q, want completed (%+v)", events[len(events)-1].Type, events)
+	}
+
+	// The retried attempt still belongs to the same origin run, exactly one
+	// attempt is active, and the checkpoint is consumed (not retained).
+	resumed, err := store.GetRun(ctx, h2.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.OriginalRunID != originalID {
+		t.Fatalf("retried attempt OriginalRunID = %q, want the origin run %q", resumed.OriginalRunID, originalID)
+	}
+	if got := attemptsOf275(t, store, "c1", originalID); len(got) != 1 {
+		t.Fatalf("attempts of origin = %d (%+v), want exactly 1", len(got), got)
+	}
+	if _, ok, err := store.LoadCheckpoint(ctx, "approval."+originalID); err != nil || ok {
+		t.Fatalf("checkpoint after completed retry: found=%v err=%v, want consumed", ok, err)
+	}
+}
