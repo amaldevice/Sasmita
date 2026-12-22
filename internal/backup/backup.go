@@ -48,6 +48,11 @@ var BuildVersion = "dev"
 // tampered archive. Callers map it to one short user-facing message.
 var ErrInvalidArchive = errors.New("backup file is damaged or not a Sasmita backup")
 
+// ErrPreviousRecoveryFailed reports that a stranded ".previous" copy could not
+// be moved back into place at startup. Startup stops instead of opening a
+// fresh database underneath it.
+var ErrPreviousRecoveryFailed = errors.New("failed to recover .previous data copy")
+
 // Paths locates the three pieces of app data. DB lives in the data directory;
 // artifacts and media are siblings so one directory swap replaces all three.
 // AutomaticBackups optionally names the startup snapshot directory; when empty
@@ -109,6 +114,18 @@ type Service struct {
 	handle *handleState
 	liveMu sync.RWMutex
 	live   *sql.DB
+
+	// renamePrevious moves a recovered ".previous" copy into place. Nil means
+	// os.Rename; tests inject a failure here instead of relying on folder
+	// permissions, which do not fail the same way when running as root.
+	renamePrevious func(oldpath, newpath string) error
+}
+
+func (s *Service) renameRecovered(oldpath, newpath string) error {
+	if s.renamePrevious != nil {
+		return s.renamePrevious(oldpath, newpath)
+	}
+	return os.Rename(oldpath, newpath)
 }
 
 func NewService(paths Paths) *Service {
@@ -139,8 +156,73 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
+// recoverPrevious restores a stranded ".previous" copy for every data path
+// whose live copy is missing. A restore interrupted between renaming the live
+// path aside and installing the staged one leaves the database only under
+// ".previous"; opening the live path then would create an empty database and
+// hide the user's data. When the live path exists it stays authoritative and
+// its ".previous" sibling is left untouched for later cleanup decisions.
+//
+// An empty live directory counts as missing: paths.Ensure creates artifacts
+// and media empty before startup ever opens the database. Without a journal
+// this cannot tell which generation each path belongs to; it only recovers
+// paths that are gone.
+func (s *Service) recoverPrevious() error {
+	candidates := []string{
+		s.Paths.DB,
+		s.Paths.DB + "-wal",
+		s.Paths.DB + "-shm",
+		s.Paths.Artifacts,
+		s.Paths.Media,
+	}
+	for _, live := range candidates {
+		previous := live + ".previous"
+		if _, err := os.Lstat(previous); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, previous, err)
+		}
+		liveInfo, err := os.Lstat(live)
+		switch {
+		case err == nil:
+			if !liveInfo.IsDir() {
+				continue
+			}
+			empty, err := dirIsEmpty(live)
+			if err != nil {
+				return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, live, err)
+			}
+			if !empty {
+				continue
+			}
+			if err := os.Remove(live); err != nil {
+				return fmt.Errorf("%w: remove empty %s: %w", ErrPreviousRecoveryFailed, live, err)
+			}
+		case errors.Is(err, os.ErrNotExist):
+		default:
+			return fmt.Errorf("%w: stat %s: %w", ErrPreviousRecoveryFailed, live, err)
+		}
+		if err := s.renameRecovered(previous, live); err != nil {
+			return fmt.Errorf("%w: restore %s to %s: %w", ErrPreviousRecoveryFailed, previous, live, err)
+		}
+	}
+	return nil
+}
+
+func dirIsEmpty(path string) (bool, error) {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false, err
+	}
+	return len(entries) == 0, nil
+}
+
 // Open opens the live database and brings it up to the current schema.
 func (s *Service) Open() (*sql.DB, error) {
+	if err := s.recoverPrevious(); err != nil {
+		return nil, err
+	}
 	db, err := s.openLive()
 	if err != nil {
 		return nil, err
@@ -364,6 +446,29 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 	}
 	manifest.SchemaVersion = version
 
+	pairs := []struct{ live, staged string }{
+		{s.Paths.DB, stagedDB},
+		{s.Paths.DB + "-wal", stagedDB + "-wal"},
+		{s.Paths.DB + "-shm", stagedDB + "-shm"},
+		{s.Paths.Artifacts, filepath.Join(staging, ArtifactsName)},
+		{s.Paths.Media, filepath.Join(staging, MediaName)},
+	}
+	// A ".previous" copy still on disk has not been examined by startup
+	// recovery yet (for example after a crash mid-restore). Refuse before
+	// touching anything instead of letting the swap delete the only copy of
+	// the previous generation. The archive is still validated and the live
+	// handle stays open.
+	for _, pair := range pairs {
+		if _, err := os.Stat(pair.staged); err != nil {
+			continue
+		}
+		if _, err := os.Lstat(pair.live + ".previous"); err == nil {
+			return Manifest{}, fmt.Errorf("refusing to restore over unchecked recovery copy %s.previous", pair.live)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Manifest{}, err
+		}
+	}
+
 	if restoring {
 		if err := s.closeLive(); err != nil {
 			return Manifest{}, err
@@ -385,13 +490,7 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 			_ = os.Remove(s.Paths.DB + suffix)
 		}
 	}
-	for _, pair := range []struct{ live, staged string }{
-		{s.Paths.DB, stagedDB},
-		{s.Paths.DB + "-wal", stagedDB + "-wal"},
-		{s.Paths.DB + "-shm", stagedDB + "-shm"},
-		{s.Paths.Artifacts, filepath.Join(staging, ArtifactsName)},
-		{s.Paths.Media, filepath.Join(staging, MediaName)},
-	} {
+	for _, pair := range pairs {
 		if err := swapPath(pair.live, pair.staged); err != nil {
 			return Manifest{}, err
 		}
@@ -720,7 +819,14 @@ func swapPath(live, staged string) error {
 		return err
 	}
 	previous := live + ".previous"
-	_ = os.RemoveAll(previous)
+	// Never delete a ".previous" copy this swap did not create: startup
+	// recovery owns examining it. The copy created below is this swap's own
+	// and is removed on success.
+	if _, err := os.Lstat(previous); err == nil {
+		return fmt.Errorf("refusing to replace %s: unchecked recovery copy %s.previous exists", live, live)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if _, err := os.Stat(live); err == nil {
 		if err := os.Rename(live, previous); err != nil {
 			return err
