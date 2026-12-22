@@ -71,4 +71,26 @@ open(p, "w").write(s.replace(old, new))
 PY
 expect_fail "WebSearchChain: RefreshToggleEnabled keeps stale state" "$TMP/ws" WebSearchChain.tla WebSearchChain.cfg
 
-echo "✅ All 4 mutation checks caught their broken variants."
+# === #274 block (separate for merger with #267's tightened script) ==========
+# 5. ApprovalBinding: grant persists even when the decision is not "always"
+#    (target invariant: GrantMatchesDecision). The shipped model records the
+#    decision and its project grant in one indivisible step, matching the
+#    single SQLite transaction in ResolveApprovalWithGrant; this mutation
+#    breaks that coupling by minting a grant on every resolution.
+mkdir -p "$TMP/apr274"
+cp "$REPO"/.agents/skills/verify-approval-binding/{ApprovalBinding.tla,ApprovalBinding.cfg,view.js} "$TMP/apr274/"
+python3 - "$TMP/apr274/ApprovalBinding.tla" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = """  /\\ grants' = IF d = "always"
+               THEN grants \\union {Triple(apArgs, apPolicy, apChain)}
+               ELSE grants"""
+new = """  /\\ grants' = grants \\union {Triple(apArgs, apPolicy, apChain)}"""
+assert s.count(old) == 1, "ApprovalBinding grant block not found (model drifted?)"
+open(p, "w").write(s.replace(old, new))
+PY
+expect_fail "ApprovalBinding: grant stored when decision rejected/not always (#274)" "$TMP/apr274" ApprovalBinding.tla ApprovalBinding.cfg
+# === end #274 block =========================================================
+
+echo "✅ All mutation checks caught their broken variants."
