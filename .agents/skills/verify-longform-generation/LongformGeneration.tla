@@ -12,6 +12,13 @@ EXTENDS FiniteSets, Integers
 \* which a stale run must not reset or fail its successor's task. Run writes
 \* (begin section, reset to queued, commit, complete, fail) are guarded by
 \* curRun = r inside the same action, mirroring the repository transaction.
+\* Ticket #272: DeleteGenerationTask reads the active run and deletes the
+\* task in one transaction, then cancels that run's context as a separate
+\* step. Every run exit — including a superseded run or a deleted task
+\* reaching the post-provider live checks — goes through the single finish
+\* funnel, which writes a terminal row (keeping an interrupted one) and
+\* closes the stream. NoLeakedRunRow states that funnel's row half: a run
+\* that exited always has a final row status, interrupted counting final.
 
 CONSTANTS Sections, Runs
 
@@ -103,6 +110,21 @@ CancelRecord ==
   /\ taskStatus \in {"awaiting_outline", "drafting", "paused", "failed"}
   /\ taskStatus' = "cancelled"
   /\ secState' = ResetDraftingSecs
+  /\ draftingBy' = NoDraftingBy
+  /\ cancelOwed' = IF curRun \in Runs THEN [cancelOwed EXCEPT ![curRun] = TRUE] ELSE cancelOwed
+  /\ UNCHANGED <<outlineApproved, pc, ctxState, row, curRun, foreignReset, foreignFail>>
+
+\* DeleteGenerationTask step 1: DeleteGenerationTaskWithRun reads the
+\* current run and removes the task and its sections in one transaction.
+\* The model records the task as deleted and every section row as gone; the
+\* cancellation of that run's context is step 2 (CancelContext below), as a
+\* separate step, so the run's provider may still return in between. A
+\* deleted task cannot be deleted again, which bounds this model to the
+\* single deletion the ticket requires.
+DeleteTask ==
+  /\ taskStatus /= "deleted"
+  /\ taskStatus' = "deleted"
+  /\ secState' = [s \in Sections |-> "gone"]
   /\ draftingBy' = NoDraftingBy
   /\ cancelOwed' = IF curRun \in Runs THEN [cancelOwed EXCEPT ![curRun] = TRUE] ELSE cancelOwed
   /\ UNCHANGED <<outlineApproved, pc, ctxState, row, curRun, foreignReset, foreignFail>>
@@ -224,26 +246,31 @@ LoopExit(r) ==
   /\ TermRow(r)
   /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail>>
 
-\* After the provider, a run whose task settled stops cleanly: the guarded
-\* writes reject, and failGeneration classifies it cancelled (rows in #272's
-\* funnel scope are not modeled here; see SKILL.md assumptions).
+\* After the provider, a run whose task settled or was deleted stops
+\* cleanly through the shared finish funnel: the guarded writes reject (or
+\* the task is gone), failGeneration/the live checks classify it cancelled,
+\* and the funnel writes the terminal row. Before #272 the deleted-task
+\* live check returned bare without that row — the counterexample variant.
 StopWhenSettled(r) ==
   /\ r \in Runs
   /\ pc[r] = "afterProvider"
   /\ taskStatus /= "drafting"
   /\ pc' = [pc EXCEPT ![r] = "exit"]
-  /\ TermRow(r)
+  /\ TermRow(r)   \* EXIT-FUNNEL-STOPWHEN
   /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail>>
 
-\* A superseded run that reaches a live-task check abandons its turn without
-\* writing. (The bare return in today's code is #272's funnel scope; here it
-\* only retires the pc so interleavings can continue.)
+\* A superseded run that reaches a live-task check abandons its turn
+\* without writing, but since #272 that exit still goes through the shared
+\* finish funnel: the row reaches a final status (an interrupted row is
+\* kept) and the stream is closed. Only the pc and the row part of the
+\* funnel are modeled here.
 AbandonRun(r) ==
   /\ r \in Runs
   /\ pc[r] \in {"loop", "afterProvider"}
   /\ curRun /= r
   /\ pc' = [pc EXCEPT ![r] = "exit"]
-  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, row, cancelOwed, foreignReset, foreignFail>>
+  /\ TermRow(r)   \* EXIT-FUNNEL-ABANDON
+  /\ UNCHANGED <<taskStatus, outlineApproved, secState, draftingBy, curRun, ctxState, cancelOwed, foreignReset, foreignFail>>
 
 \* ApproveSection records writer approval on a finished section (edit path,
 \* separate from every run write).
@@ -266,7 +293,7 @@ ReviseSection(s) ==
 
 \* Explicit end-state stutter so TLC checks liveness/deadlock cleanly on terminal states.
 Done ==
-  /\ taskStatus \in {"completed", "cancelled"}
+  /\ taskStatus \in {"completed", "cancelled", "deleted"}
   /\ \A r \in Runs : pc[r] \in {"notStarted", "exit"}
   /\ UNCHANGED vars
 
@@ -275,6 +302,7 @@ Next == ApproveOutline
      \/ ResumeCompleted
      \/ PauseRecord
      \/ CancelRecord
+     \/ DeleteTask
      \/ (\E r \in Runs : CancelContext(r))
      \/ CrashAndRecover
      \/ (\E r \in Runs : \E s \in Sections : BeginSection(r, s))
@@ -324,5 +352,11 @@ NoDraftingSectionWithoutRun ==
 NoForeignReset == ~foreignReset
 
 NoForeignFail == ~foreignFail
+
+\* New for #272: every run that has exited has a final durable row status.
+\* interrupted counts as final (startup recovery's terminal-equivalent);
+\* a run still in the loop/provider has row "running" and has not exited.
+NoLeakedRunRow ==
+  \A r \in Runs : pc[r] = "exit" => row[r] \in {"terminal", "interrupted"}
 
 ====
