@@ -159,17 +159,56 @@ func assertLiveOldGeneration(t *testing.T, svc *Service, paths Paths) {
 	}
 }
 
-// A failure at every single swap step returns database, artifacts and media
-// to the old generation, keeps the app readable/writable, and leaves no
-// recovery copies behind.
+// journalCommitIndex returns the 0-based index of the commit step in a
+// probed step list, or -1. Steps after it are post-commit (#270): failing one
+// no longer rolls back, because a committed swap stays new and startup
+// recovery finishes its cleanup instead.
+func journalCommitIndex(steps []string) int {
+	for i, step := range steps {
+		if step == "journal-commit" {
+			return i
+		}
+	}
+	return -1
+}
+
+func assertLiveNewGeneration(t *testing.T, svc *Service, paths Paths) {
+	t.Helper()
+	db := svc.DB()
+	if db == nil {
+		t.Fatal("service has no live handle after committed restore")
+	}
+	if got := previousTitle(t, db); got != "new-gen" {
+		t.Fatalf("live title = %q, want new generation %q", got, "new-gen")
+	}
+	if got := rollbackReadMarker(t, filepath.Join(paths.Artifacts, "marker.txt")); got != "new-artifact" {
+		t.Fatalf("artifacts marker = %q, want %q", got, "new-artifact")
+	}
+	if got := rollbackReadMarker(t, filepath.Join(paths.Media, "marker.txt")); got != "new-media" {
+		t.Fatalf("media marker = %q, want %q", got, "new-media")
+	}
+}
+
+// A failure at every single pre-commit swap step returns database, artifacts
+// and media to the old generation, keeps the app readable/writable, and
+// leaves no recovery copies behind. A failure at a post-commit step
+// (cleanup, journal removal) keeps the new generation live instead (#270).
 func TestRestoreRollsBackEverySwapStep(t *testing.T) {
 	steps := probeSwapSteps(t, rollbackFixtureOpts{})
+	commitIdx := journalCommitIndex(steps)
 	for i, step := range steps {
 		t.Run(step, func(t *testing.T) {
 			svc, paths, archive := setupRollbackFixture(t, rollbackFixtureOpts{})
 			inj := &swapFailInjector{failAt: i + 1}
 			svc.swapStepHook = inj.hook
 			_, err := svc.Restore(archive)
+			if commitIdx >= 0 && i > commitIdx {
+				if err != nil {
+					t.Fatalf("post-commit step %q failure = %v, want committed restore to succeed", step, err)
+				}
+				assertLiveNewGeneration(t, svc, paths)
+				return
+			}
 			if !errors.Is(err, ErrSwapFailed) {
 				t.Fatalf("restore error = %v, want ErrSwapFailed", err)
 			}
@@ -199,7 +238,10 @@ func TestRestoreRollbackRemovesPreviouslyAbsentPath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			steps := probeSwapSteps(t, tc.opts)
 			svc, paths, archive := setupRollbackFixture(t, tc.opts)
-			inj := &swapFailInjector{failAt: len(steps)} // fail the final step
+			// Fail the commit step: the last pre-commit step, so the swap
+			// must roll back (#269). Failing a later step would be
+			// post-commit and stay new (#270).
+			inj := &swapFailInjector{failAt: journalCommitIndex(steps) + 1}
 			svc.swapStepHook = inj.hook
 			_, err := svc.Restore(archive)
 			if !errors.Is(err, ErrSwapFailed) {
@@ -305,7 +347,9 @@ func TestRestoreRollbackKeepsDataOnlyInWAL(t *testing.T) {
 
 	paths, archive := walFixture(t)
 	svc := NewService(paths)
-	inj := &swapFailInjector{failAt: len(probeInj.calls)}
+	// Fail the commit step (last pre-commit step); later steps are
+	// post-commit and would stay new (#270).
+	inj := &swapFailInjector{failAt: journalCommitIndex(probeInj.calls) + 1}
 	svc.swapStepHook = inj.hook
 	_, err := svc.Restore(archive)
 	if !errors.Is(err, ErrSwapFailed) {
@@ -357,8 +401,8 @@ func TestRestoreRollbackFailureKeepsRecoveryCopies(t *testing.T) {
 	steps := probeSwapSteps(t, rollbackFixtureOpts{})
 	failAt := 0
 	for i, step := range steps {
-		if strings.Contains(step, "artifacts") {
-			failAt = i + 1 // last artifacts step wins in probe order
+		if strings.HasPrefix(step, "install-") && strings.Contains(step, "artifacts") {
+			failAt = i + 1 // last pre-commit artifacts step; cleanup steps are post-commit (#270)
 		}
 	}
 	if failAt == 0 {
