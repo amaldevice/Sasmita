@@ -96,4 +96,10 @@ If a step in the path cannot happen in the code, fix the model or config. If eve
 - `internal/appsvc/generation_edit.go`
 - `internal/domain/generation.go`
 - `internal/persistence/repositories/generation.go`
-- Last synced commit: `c7d5263`
+- Last synced commit: `d127b46`
+
+Note: the section revision counter and stale-edit conflict (#276) are not
+modeled — a rejected edit leaves `secState` unchanged and records its tokens;
+the conflict check is a single-row SQLite transaction, covered by Go tests.
+The model's `ApproveSection`/`ReviseSection` steps stay state-only (no
+revision).
