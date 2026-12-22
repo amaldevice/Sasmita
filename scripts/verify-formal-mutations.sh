@@ -71,4 +71,35 @@ open(p, "w").write(s.replace(old, new))
 PY
 expect_fail "WebSearchChain: RefreshToggleEnabled keeps stale state" "$TMP/ws" WebSearchChain.tla WebSearchChain.cfg
 
-echo "✅ All 4 mutation checks caught their broken variants."
+# 5. LongformGeneration: ResetSection ignores the owner guard (#271, bug 3).
+# Must be caught by NoForeignReset. The replacement is strict: a missing
+# guard line fails the script instead of silently testing the unmutated model.
+mkdir -p "$TMP/lf-reset"
+cp "$REPO"/.agents/skills/verify-longform-generation/{LongformGeneration.tla,LongformGeneration.cfg,view.js} "$TMP/lf-reset/"
+python3 - "$TMP/lf-reset/LongformGeneration.tla" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "  /\\ curRun = r   \\* OWNER-GUARD-RESET\n"
+if old not in s:
+    sys.exit("mutation 'LongformGeneration: ResetSection owner guard' did not apply: guard text not found")
+open(p, "w").write(s.replace(old, "", 1))
+PY
+expect_fail "LongformGeneration: ResetSection ignores owner guard" "$TMP/lf-reset" LongformGeneration.tla LongformGeneration.cfg
+
+# 6. LongformGeneration: FailTask ignores the owner guard (#271, bug 4).
+# Must be caught by NoForeignFail (and, as a consequence, NoActiveRunWhenSettled).
+mkdir -p "$TMP/lf-fail"
+cp "$REPO"/.agents/skills/verify-longform-generation/{LongformGeneration.tla,LongformGeneration.cfg,view.js} "$TMP/lf-fail/"
+python3 - "$TMP/lf-fail/LongformGeneration.tla" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "  /\\ curRun = r   \\* OWNER-GUARD-FAIL\n"
+if old not in s:
+    sys.exit("mutation 'LongformGeneration: FailTask owner guard' did not apply: guard text not found")
+open(p, "w").write(s.replace(old, "", 1))
+PY
+expect_fail "LongformGeneration: FailTask ignores owner guard" "$TMP/lf-fail" LongformGeneration.tla LongformGeneration.cfg
+
+echo "✅ All 6 mutation checks caught their broken variants."
