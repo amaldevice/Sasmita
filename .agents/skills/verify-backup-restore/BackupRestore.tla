@@ -107,8 +107,23 @@ RestoreBeginSwap ==
   /\ restorePhase' = "swapping"
   /\ UNCHANGED <<snapshotActive, restoreStartedOpen>>
 
-\* Mirrors swap failure: deferred reset moves swapping -> closed with liveDB nil.
-RestoreSwapFail ==
+\* Mirrors swap failure whose rollback succeeds (#269): every path is put
+\* back from its ".previous" copy and openLive() moves swapping -> open
+\* with a fresh handle over the old data. The file renames inside the
+\* rollback are not steps here (see Bounds); the handle transition is.
+RestoreSwapFailRolledBack ==
+  /\ restorePhase = "swapping"
+  /\ handleState = "swapping"
+  /\ illegalAttempt' = ~LegalEdge("swapping", "open")
+  /\ handleState' = "open"
+  /\ liveDB' = TRUE
+  /\ restorePhase' = "idle"
+  /\ restoreStartedOpen' = FALSE
+  /\ UNCHANGED snapshotActive
+
+\* Mirrors swap failure whose rollback also fails: the deferred reset moves
+\* swapping -> closed with liveDB nil and recovery copies stay on disk.
+RestoreSwapFailRollbackFailed ==
   /\ restorePhase = "swapping"
   /\ handleState = "swapping"
   /\ illegalAttempt' = ~LegalEdge("swapping", "closed")
@@ -137,7 +152,8 @@ Next ==
   \/ RestoreStartValidate
   \/ RestoreValidateFail
   \/ RestoreBeginSwap
-  \/ RestoreSwapFail
+  \/ RestoreSwapFailRolledBack
+  \/ RestoreSwapFailRollbackFailed
   \/ RestoreComplete
 
 Spec ==
@@ -146,7 +162,8 @@ Spec ==
   /\ WF_vars(SnapshotEnd)
   /\ WF_vars(RestoreValidateFail)
   /\ WF_vars(RestoreBeginSwap)
-  /\ WF_vars(RestoreSwapFail)
+  /\ WF_vars(RestoreSwapFailRolledBack)
+  /\ WF_vars(RestoreSwapFailRollbackFailed)
   /\ WF_vars(RestoreComplete)
 
 \* ---- Invariants ----
