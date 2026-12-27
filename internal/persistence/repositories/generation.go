@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -506,6 +507,41 @@ func (s *Store) appendTaskArtifactIDOnce(ctx context.Context, taskID, artifactID
 	ids = append(ids, artifactID)
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE generation_tasks SET artifact_ids_json = ? WHERE id = ?`, encodeStrings(ids), taskID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RefreshContinuitySummary recomputes the derived continuity summary from the
+// stored task and writes only that column and updated_at, in one transaction
+// (#277). summarize must be pure: it may run again on a busy retry.
+func (s *Store) RefreshContinuitySummary(ctx context.Context, taskID string, summarize func(*domain.GenerationTask) string, updatedAt time.Time) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.refreshContinuitySummaryOnce(ctx, taskID, summarize, updatedAt)
+	})
+}
+
+func (s *Store) refreshContinuitySummaryOnce(ctx context.Context, taskID string, summarize func(*domain.GenerationTask) string, updatedAt time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	task, err := scanGenerationTask(tx.QueryRowContext(ctx,
+		`SELECT `+generationTaskColumns+` FROM generation_tasks WHERE id = ?`, taskID))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		return err
+	}
+	if task.Sections, err = generationSectionsTx(ctx, tx, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE generation_tasks SET continuity_summary = ?, updated_at = ? WHERE id = ?`,
+		summarize(task), stamp(updatedAt), taskID,
 	); err != nil {
 		return err
 	}

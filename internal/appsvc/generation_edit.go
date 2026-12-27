@@ -161,13 +161,9 @@ func (s *Service) persistEditedSection(
 			return err
 		}
 	}
-	fresh, err := s.store.GetGenerationTask(ctx, taskID)
-	if err != nil {
-		return err
-	}
-	fresh.ContinuitySummary = continuitySummary(fresh)
-	fresh.UpdatedAt = s.cfg.Now()
-	return s.store.UpdateGenerationTask(ctx, fresh)
+	// Only the derived summary is written: a full-row write from a snapshot
+	// would erase a budget addition or export marker landing meanwhile (#277).
+	return s.store.RefreshContinuitySummary(ctx, taskID, continuitySummary, s.cfg.Now())
 }
 
 // recordEditUsage files provider-reported edit tokens into usage_records so a
