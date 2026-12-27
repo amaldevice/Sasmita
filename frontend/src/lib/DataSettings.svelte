@@ -67,6 +67,7 @@
         invalid: i18n.t('dataRestoreInvalid'),
         swapFailed: i18n.t('dataRestoreSwapFailed'),
         runActive: i18n.t('dataRestoreRunActive'),
+        needsRestart: i18n.t('dataRestoreNeedsRestart'),
       });
     } finally {
       busy = false;

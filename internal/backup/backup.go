@@ -71,6 +71,10 @@ var ErrRollbackFailed = errors.New("restore rollback failed")
 // still do work; swapping files under it would close its database.
 var ErrRestoreWhileRunActive = errors.New("cannot restore while a run is active")
 
+// ErrRestoreNeedsRestart reports a restore refused because an earlier one is
+// not settled yet; startup recovery settles it. The archive is not at fault.
+var ErrRestoreNeedsRestart = errors.New("restart the app before restoring again")
+
 // ErrRestoreJournalCorrupt reports that the restore journal on disk could not
 // be parsed or failed validation. Startup stops instead of guessing which
 // generation each path belongs to; recovery copies are left untouched.
@@ -713,26 +717,10 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 			return Manifest{}, err
 		}
 	}
-	// A ".previous" copy still on disk has not been examined by startup
-	// recovery yet (for example after a crash mid-restore). Refuse before
-	// touching anything instead of letting the swap delete the only copy of
-	// the previous generation. The archive is still validated and the live
-	// handle stays open. Rollback consumes this restore's own copies, so a
-	// rolled-back restore leaves none for the next attempt to refuse on.
-	for _, pair := range pairs {
-		if !pair.stagedExists {
-			continue
-		}
-		if _, err := os.Lstat(pair.live + ".previous"); err == nil {
-			return Manifest{}, fmt.Errorf("refusing to restore over unchecked recovery copy %s.previous", pair.live)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return Manifest{}, err
-		}
-	}
-	// An unfinished journal from a crashed restore likewise refuses a new
-	// swap until startup recovery has examined it.
+	// An unfinished journal owns the ".previous" copies on disk: refuse a new
+	// swap until startup recovery has settled it.
 	if _, err := os.Lstat(s.journalPath()); err == nil {
-		return Manifest{}, fmt.Errorf("refusing to restore over unchecked restore journal %s", s.journalPath())
+		return Manifest{}, fmt.Errorf("%w: unsettled restore journal %s", ErrRestoreNeedsRestart, s.journalPath())
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Manifest{}, err
 	}
@@ -740,6 +728,14 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 		if err := s.restoreGuard(); err != nil {
 			return Manifest{}, err
 		}
+	}
+
+	// Without a journal, a ".previous" copy beside a live database is left over
+	// from an older version's interrupted restore. Startup already chose the
+	// live data, so keep the copy under another name instead of refusing every
+	// future restore or letting the swap delete it.
+	if err := s.setAsideLeftovers(pairs); err != nil {
+		return Manifest{}, err
 	}
 
 	if restoring {
@@ -813,6 +809,51 @@ func (s *Service) Restore(archive string) (Manifest, error) {
 	}
 	swapOK = true
 	return manifest, nil
+}
+
+// setAsideLeftovers renames ".previous" copies to ".kept-<time>" so they stay
+// on disk but out of the swap's way. The database and its sidecars share one
+// new base name, so the kept copy still opens with its WAL. If the live
+// database is missing, its copy may be the only one startup recovery can use,
+// so nothing is renamed.
+func (s *Service) setAsideLeftovers(pairs []*swapPair) error {
+	var leftovers []*swapPair
+	for _, pair := range pairs {
+		exists, err := pathExists(pair.previous())
+		if err != nil {
+			return err
+		}
+		if exists {
+			leftovers = append(leftovers, pair)
+		}
+	}
+	if len(leftovers) == 0 {
+		return nil
+	}
+	if exists, err := pathExists(s.Paths.DB); err != nil {
+		return err
+	} else if !exists {
+		return fmt.Errorf("%w: unchecked recovery copy %s", ErrRestoreNeedsRestart, leftovers[0].previous())
+	}
+	suffix := ".kept-" + s.now().UTC().Format("20060102T150405.000000000")
+	for _, pair := range leftovers {
+		kept := pair.live + suffix
+		if pair.sidecar {
+			kept = s.Paths.DB + suffix + strings.TrimPrefix(pair.live, s.Paths.DB)
+		}
+		if exists, err := pathExists(kept); err != nil {
+			return err
+		} else if exists {
+			return fmt.Errorf("keep recovery copy: %s already exists", kept)
+		}
+		if err := os.Rename(pair.previous(), kept); err != nil {
+			return fmt.Errorf("keep recovery copy: %w", err)
+		}
+		if err := syncDir(filepath.Dir(kept)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // swapPair is one path exchanged by a restore. movedAside/installed track

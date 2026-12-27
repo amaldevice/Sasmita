@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/amaldevice/sasmita/internal/persistence/migrations"
@@ -205,38 +204,95 @@ func TestPreviousRecoveryRestoresArtifactsAndMediaWithoutActiveDirs(t *testing.T
 	}
 }
 
-func TestRestoreRefusesToDeleteUncheckedPrevious(t *testing.T) {
+// A leftover copy beside a live database must neither block restores forever
+// nor be deleted: the restore sets it aside under a name that still opens as a
+// database, sidecar included.
+func TestRestoreKeepsLeftoverPreviousAndProceeds(t *testing.T) {
 	paths := previousTestPaths(t)
+	seedPreviousDB(t, paths.DB, "archived")
 	svc := NewService(paths)
-	db, err := svc.Open()
+	db, err := svc.OpenWithAutoSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	if _, err := db.Exec(`INSERT INTO conversations(id, project_id, title, created_at, updated_at)
-		VALUES('c1', '', 'active', '2026-11-30T09:00:00Z', '2026-11-30T09:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
 	archive := filepath.Join(t.TempDir(), "backup.tar.gz")
 	if _, err := svc.Snapshot(db, archive); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(paths.DB+".previous", []byte("precious-old-copy"), 0o600); err != nil {
+	if _, err := db.Exec(`UPDATE conversations SET title = 'newer' WHERE id = 'c1'`); err != nil {
 		t.Fatal(err)
 	}
+	seedPreviousDB(t, paths.DB+".previous", "leftover")
+	writePreviousTestFile(t, filepath.Join(paths.Artifacts+".previous", "a.txt"), "leftover artifact")
 
-	if _, err := svc.Restore(archive); err == nil || !strings.Contains(err.Error(), ".previous") {
-		t.Fatalf("restore error = %v, want a refusal naming the unchecked .previous copy", err)
+	if _, err := svc.Restore(archive); err != nil {
+		t.Fatalf("restore with a leftover .previous copy: %v", err)
 	}
-	raw, err := os.ReadFile(paths.DB + ".previous")
+	if got := previousTitle(t, svc.DB()); got != "archived" {
+		t.Fatalf("live title = %q, want %q", got, "archived")
+	}
+	kept, err := filepath.Glob(paths.DB + ".kept-*")
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("kept database copies = %v (%v), want exactly one", kept, err)
+	}
+	old, err := sqlite.Open(kept[0])
 	if err != nil {
-		t.Fatalf("unchecked .previous copy was deleted by restore: %v", err)
+		t.Fatal(err)
 	}
-	if string(raw) != "precious-old-copy" {
-		t.Fatalf(".previous copy = %q, want it untouched", raw)
+	defer old.Close()
+	if got := previousTitle(t, old); got != "leftover" {
+		t.Fatalf("kept copy title = %q, want %q", got, "leftover")
 	}
-	if got := previousTitle(t, svc.DB()); got != "active" {
-		t.Fatalf("live title after refused restore = %q, want %q", got, "active")
+	files, _ := filepath.Glob(filepath.Join(paths.Artifacts+".kept-*", "a.txt"))
+	if len(files) != 1 {
+		t.Fatalf("kept artifact files = %v, want exactly one", files)
+	}
+	if _, err := svc.Restore(archive); err != nil {
+		t.Fatalf("second restore: %v", err)
+	}
+}
+
+// While a restore journal is unsettled, or the live database is gone, the
+// ".previous" copy may be the only way back: a new restore is refused with an
+// error distinct from a damaged archive, and the copy is not touched.
+func TestRestoreRefusesUntilStartupRecoveryRan(t *testing.T) {
+	for name, strand := range map[string]func(t *testing.T, paths Paths){
+		"unsettled journal": func(t *testing.T, paths Paths) {
+			writePreviousTestFile(t, filepath.Join(filepath.Dir(paths.DB), JournalName), "{}")
+		},
+		"live database missing": func(t *testing.T, paths Paths) {
+			if err := os.Remove(paths.DB); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			paths := previousTestPaths(t)
+			seedPreviousDB(t, paths.DB, "active")
+			svc := NewService(paths)
+			db, err := svc.OpenWithAutoSnapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive := filepath.Join(t.TempDir(), "backup.tar.gz")
+			if _, err := svc.Snapshot(db, archive); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Close(); err != nil {
+				t.Fatal(err)
+			}
+			writePreviousTestFile(t, paths.DB+".previous", "precious-old-copy")
+			strand(t, paths)
+
+			if _, err := NewService(paths).Restore(archive); !errors.Is(err, ErrRestoreNeedsRestart) {
+				t.Fatalf("restore error = %v, want ErrRestoreNeedsRestart", err)
+			}
+			raw, err := os.ReadFile(paths.DB + ".previous")
+			if err != nil || string(raw) != "precious-old-copy" {
+				t.Fatalf(".previous copy = %q (%v), want it untouched", raw, err)
+			}
+		})
 	}
 }
 

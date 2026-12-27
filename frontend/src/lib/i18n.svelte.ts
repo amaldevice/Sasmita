@@ -449,6 +449,8 @@ const strings = {
       'Pemulihan gagal saat menukar file. Data sebelumnya dikembalikan; mulai ulang aplikasi bila masih bermasalah.',
     dataRestoreRunActive:
       'Pemulihan tidak dapat dilakukan saat run masih aktif. Hentikan run terlebih dahulu.',
+    dataRestoreNeedsRestart:
+      'Pemulihan sebelumnya belum tuntas. Mulai ulang aplikasi, lalu coba lagi. File cadangan Anda tidak bermasalah.',
     dataBusy: 'Memproses…',
     dataNoBackup: 'Belum ada cadangan untuk dipulihkan.',
     dataNoAutoDelete: 'Riwayat tidak pernah dihapus otomatis.',
@@ -930,6 +932,8 @@ const strings = {
     dataRestoreSwapFailed:
       'Restore failed while swapping files. Your previous data was put back; restart the app if problems persist.',
     dataRestoreRunActive: 'Restore cannot run while a run is active. Stop the run first.',
+    dataRestoreNeedsRestart:
+      'An earlier restore has not finished. Restart the app, then try again. Your backup file is fine.',
     dataBusy: 'Working…',
     dataNoBackup: 'There is no backup to restore yet.',
     dataNoAutoDelete: 'History is never deleted automatically.',
