@@ -303,8 +303,8 @@ func (s *acpBindingStore) FindApproval(_ context.Context, _, _, _, _ string) (*d
 	return &copy, nil
 }
 
-func (s *acpBindingStore) ResolveApproval(_ context.Context, _, status, decision string, at time.Time) error {
-	s.approval.Status = status
+func (s *acpBindingStore) ResolveApprovalWithGrant(_ context.Context, _, decision string, at time.Time, _ *domain.PolicyGrant) error {
+	s.approval.Status = domain.ApprovalResolved
 	s.approval.Decision = decision
 	s.approval.ResolvedAt = &at
 	return nil
@@ -314,8 +314,6 @@ func (s *acpBindingStore) SupersedeApproval(_ context.Context, _ string) error {
 	s.approval.Status = domain.ApprovalSuperseded
 	return nil
 }
-
-func (s *acpBindingStore) AddGrant(_ context.Context, _ *domain.PolicyGrant) error { return nil }
 
 func (s *acpBindingStore) HasGrant(_ context.Context, _, _, _, _ string) (bool, error) {
 	return false, nil

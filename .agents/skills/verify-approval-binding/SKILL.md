@@ -57,6 +57,7 @@ If a step in the path cannot happen in the code, the model is wrong: fix the mod
 - Three decisions: `allow_once`, `allow_conversation` (websearch only) and `always`. `deny` is left out of the default config to keep the chart small.
 - The provider chain is a second invalidation dimension: a chain change revokes a websearch grant without a policy deployment.
 - `allow_conversation` is process-local and conversation-keyed, so it bypasses the exact-argument and policy checks for later websearch calls in the same process. This is modelled as an explicit authority class, not as a pair-bound decision. A restart clears it; the evidence that a call ran under it lives in canonical history and persists.
+- The persisted decision and its project grant commit in **one** SQLite transaction (`ResolveApprovalWithGrant`), so `ResolveCard` correctly models them as one indivisible step: a grant exists only if the `always` decision committed, and a failed grant write rolls the decision back. The conversation allowance, by contrast, is in-memory state activated as a **separate step after** the decision has committed — the model folds that activation into `ResolveCard`, which is safe because the allowance is only ever set once the decision is durable; if the app dies between the commit and the activation, the allowance is simply lost and the user is asked again.
 - History sets (`shown`, `resolved`, `grants`, `executed`, `convExec`, `convExecHistory`) are bounded to one pair each by `StateBound`. TLC still checks invariants past that bound.
 - Modeled as indivisible code steps: card creation, supersede, resolve, execute, conversation-allow use, request change, tool change, policy change, chain change, restart. Not modeled: Go channel wake-ups, filesystem/symlink races, real SQLite locking, and the frontend approval card.
 
@@ -65,4 +66,4 @@ If a step in the path cannot happen in the code, the model is wrong: fix the mod
 - `internal/runtime/approvals.go`
 - `internal/policy/policy.go`
 - `internal/domain/approval.go`
-- Last synced commit: `dba7eae`
+- Last synced commit: `1ef72e1`

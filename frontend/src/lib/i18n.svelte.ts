@@ -432,6 +432,7 @@ const strings = {
     reportPromptHint: 'Cukup isi permintaan saja, kerangka akan disusun otomatis.',
     reportNewReport: 'Laporan baru',
     rewriteSelectionMismatch: 'teks yang dipilih harus cocok tepat satu kali',
+    reportSectionConflict: 'Bagian ini sudah berubah. Isi terbaru sudah dimuat; coba lagi.',
     dataSection: 'Data',
     dataHistory: 'Riwayat',
     dataArtifacts: 'Artifact',
@@ -444,6 +445,12 @@ const strings = {
     dataRestoreDone: 'Data dipulihkan.',
     dataRestoreInvalid:
       'File cadangan tidak dapat dipulihkan. File mungkin rusak atau tidak lengkap.',
+    dataRestoreSwapFailed:
+      'Pemulihan gagal saat menukar file. Data sebelumnya dikembalikan; mulai ulang aplikasi bila masih bermasalah.',
+    dataRestoreRunActive:
+      'Pemulihan tidak dapat dilakukan saat run masih aktif. Hentikan run terlebih dahulu.',
+    dataRestoreNeedsRestart:
+      'Pemulihan sebelumnya belum tuntas. Mulai ulang aplikasi, lalu coba lagi. File cadangan Anda tidak bermasalah.',
     dataBusy: 'Memproses…',
     dataNoBackup: 'Belum ada cadangan untuk dipulihkan.',
     dataNoAutoDelete: 'Riwayat tidak pernah dihapus otomatis.',
@@ -910,6 +917,7 @@ const strings = {
     reportPromptHint: 'Just fill in the request; the outline is drafted automatically.',
     reportNewReport: 'New report',
     rewriteSelectionMismatch: 'The selected text must match exactly once.',
+    reportSectionConflict: 'This section changed. The latest content is loaded; try again.',
     dataSection: 'Data',
     dataHistory: 'History',
     dataArtifacts: 'Artifacts',
@@ -921,6 +929,11 @@ const strings = {
     dataBackupInvalid: 'The backup could not be created.',
     dataRestoreDone: 'Data restored.',
     dataRestoreInvalid: 'This backup cannot be restored. The file may be damaged or incomplete.',
+    dataRestoreSwapFailed:
+      'Restore failed while swapping files. Your previous data was put back; restart the app if problems persist.',
+    dataRestoreRunActive: 'Restore cannot run while a run is active. Stop the run first.',
+    dataRestoreNeedsRestart:
+      'An earlier restore has not finished. Restart the app, then try again. Your backup file is fine.',
     dataBusy: 'Working…',
     dataNoBackup: 'There is no backup to restore yet.',
     dataNoAutoDelete: 'History is never deleted automatically.',

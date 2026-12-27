@@ -23,6 +23,8 @@ on:
       - '.agents/skills/verify-*/**'
       - '.agents/skills/statechart/**'
       - 'scripts/verify-formal.sh'
+      - 'scripts/verify-formal-mutations.sh'
+      - '.github/workflows/formal-verify.yml'
   workflow_dispatch:
 
 permissions:
@@ -36,3 +38,5 @@ jobs:
       - uses: jdx/mise-action@v2
       - name: Run TLA+ verification skills
         run: bash scripts/verify-formal.sh
+      - name: Run TLA+ mutation checks
+        run: bash scripts/verify-formal-mutations.sh

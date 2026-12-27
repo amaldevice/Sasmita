@@ -54,14 +54,17 @@ func (s *propertyApprovalStore) FindApproval(_ context.Context, runID, callID, a
 	return best, nil
 }
 
-func (s *propertyApprovalStore) ResolveApproval(_ context.Context, id, status, decision string, at time.Time) error {
+func (s *propertyApprovalStore) ResolveApprovalWithGrant(_ context.Context, id, decision string, at time.Time, g *domain.PolicyGrant) error {
 	a, ok := s.approvals[id]
 	if !ok || a.Status != domain.ApprovalPending {
 		return domain.ErrNotFound
 	}
-	a.Status = status
+	a.Status = domain.ApprovalResolved
 	a.Decision = decision
 	a.ResolvedAt = &at
+	if g != nil {
+		s.grants = append(s.grants, *g)
+	}
 	return nil
 }
 
@@ -71,11 +74,6 @@ func (s *propertyApprovalStore) SupersedeApproval(_ context.Context, id string) 
 		return domain.ErrNotFound
 	}
 	a.Status = domain.ApprovalSuperseded
-	return nil
-}
-
-func (s *propertyApprovalStore) AddGrant(_ context.Context, g *domain.PolicyGrant) error {
-	s.grants = append(s.grants, *g)
 	return nil
 }
 

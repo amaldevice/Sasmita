@@ -50,7 +50,7 @@ func TestCommitFinishedSectionAtomic(t *testing.T) {
 	section.Content = "finished body"
 	section.ArtifactID = "art1"
 	progress := repositories.GenerationProgress{
-		UsedTokens: 120, ArtifactIDs: []string{"art1"},
+		UsedDelta: 120, ArtifactIDs: []string{"art1"},
 		References: []string{"1. Intro (art1)"}, ContinuitySummary: "summary",
 	}
 	if err := store.CommitFinishedSection(ctx, "task-commit", "run-1", &section, progress, now); err != nil {
@@ -81,7 +81,7 @@ func TestCommitFinishedSectionAtomic(t *testing.T) {
 	stale := got.Sections[0]
 	stale.Content = "abandoned write"
 	staleProgress := progress
-	staleProgress.UsedTokens = 999
+	staleProgress.UsedDelta = 999
 	if err := store.CommitFinishedSection(ctx, "task-commit", "run-1", &stale, staleProgress, now); err != domain.ErrIllegalTransition {
 		t.Fatalf("settled commit err = %v, want ErrIllegalTransition", err)
 	}

@@ -331,24 +331,15 @@ func (s *Service) CancelGeneration(ctx context.Context, taskID string) error {
 
 // ExtendBudget adds tokens to a paused or failed task's budget so drafting can
 // resume after a budget pause. Only settled-but-resumable tasks may grow; a
-// drafting task already owns its budget and terminal tasks never resume.
+// drafting task already owns its budget and terminal tasks never resume. The
+// addition is one atomic UPDATE with the maximum cap and the paused/failed
+// status guard, so concurrent additions are never lost and other Report
+// columns are not rewritten from a stale snapshot (#277).
 func (s *Service) ExtendBudget(ctx context.Context, taskID string, additionalTokens int64) (*domain.GenerationTask, error) {
 	if additionalTokens <= 0 {
 		return nil, domain.ErrInvalidArgument
 	}
-	task, err := s.store.GetGenerationTask(ctx, taskID)
-	if err != nil {
-		return nil, err
-	}
-	if task.Status != domain.GenerationPaused && task.Status != domain.GenerationFailed {
-		return nil, domain.ErrIllegalTransition
-	}
-	task.BudgetTokens = min(task.BudgetTokens+additionalTokens, maxGenerationBudget)
-	task.UpdatedAt = s.cfg.Now()
-	if err := s.store.UpdateGenerationTask(ctx, task); err != nil {
-		return nil, err
-	}
-	return task, nil
+	return s.store.ExtendGenerationBudget(ctx, taskID, additionalTokens, maxGenerationBudget, s.cfg.Now())
 }
 
 func (s *Service) GetGenerationTask(ctx context.Context, taskID string) (*domain.GenerationTask, error) {
@@ -366,9 +357,22 @@ func (s *Service) ListAllGenerationTasks(ctx context.Context) ([]domain.Generati
 }
 
 // DeleteGenerationTask removes one Report and its sections. A linked
-// conversation is untouched: deleting a Report never deletes a chat.
+// conversation is untouched: deleting a Report never deletes a chat. The
+// active run is read and the task deleted in one transaction, then that run
+// is cancelled (#272, bug 5): a drafting provider stops instead of burning
+// tokens on a Report that no longer exists, and the run exits through the
+// single finish funnel with a final status and a closed stream. Deleting a
+// paused or completed Report cancels a run that has already wound down, so
+// it succeeds with no effect on any other run.
 func (s *Service) DeleteGenerationTask(ctx context.Context, taskID string) error {
-	return s.store.DeleteGenerationTask(ctx, taskID)
+	runID, err := s.store.DeleteGenerationTaskWithRun(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if runID != "" {
+		_ = s.runtime.Cancel(runID)
+	}
+	return nil
 }
 
 // beginGenerationRun starts a drafting attempt from a state the caller has
@@ -520,7 +524,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		index, section := nextGenerationSection(task)
 		if section == nil {
 			now := s.cfg.Now()
-			if err := s.store.CompleteGenerationTask(persistCtx, taskID, task.Status, now); err != nil {
+			if err := s.store.CompleteGenerationTaskForRun(persistCtx, taskID, run.ID, task.Status, now); err != nil {
 				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 				return
 			}
@@ -531,7 +535,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 			return
 		}
 		if ctx.Err() != nil {
-			if err := s.store.ResetDraftingSections(persistCtx, taskID, s.cfg.Now()); err != nil {
+			if err := s.store.ResetDraftingSectionsForRun(persistCtx, taskID, run.ID, s.cfg.Now()); err != nil {
 				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 				return
 			}
@@ -559,7 +563,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		// leaves a section that resume can safely draft again.
 		section.State = domain.SectionDrafting
 		section.UpdatedAt = s.cfg.Now()
-		if err := s.store.UpdateGenerationSection(persistCtx, section); err != nil {
+		if err := s.store.BeginGenerationSection(persistCtx, taskID, run.ID, section); err != nil {
 			s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 			return
 		}
@@ -578,7 +582,7 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		})
 
 		if ctx.Err() != nil || errors.Is(streamErr, context.Canceled) {
-			if err := s.store.ResetDraftingSections(persistCtx, taskID, s.cfg.Now()); err != nil {
+			if err := s.store.ResetDraftingSectionsForRun(persistCtx, taskID, run.ID, s.cfg.Now()); err != nil {
 				s.failGeneration(ctx, persistCtx, run, stream, taskID, err)
 				return
 			}
@@ -592,10 +596,22 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		// section or stale progress over the durable state.
 		live, err := s.store.GetRun(persistCtx, run.ID)
 		if err != nil || live.Status != domain.RunRunning {
+			// Not running (interrupted by recovery, already final, or the
+			// row is gone): exit through the shared funnel, which writes a
+			// final status only if the run has none yet and always closes
+			// the stream exactly once (#272).
+			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(domain.GenerationCancelled)})
 			return
 		}
 		liveTask, err := s.store.GetGenerationTask(persistCtx, taskID)
 		if err != nil || liveTask.Status != domain.GenerationDrafting || liveTask.CurrentRunID != run.ID {
+			// The task is gone (deleted while drafting), settled, or owned
+			// by a successor run. Nothing may be written back; exit through
+			// the shared funnel so the run still reaches a final status and
+			// its stream is closed (#272).
+			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(domain.GenerationCancelled)})
 			return
 		}
 		if streamErr != nil {
@@ -629,16 +645,18 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		section.Version = 1
 		section.UpdatedAt = s.cfg.Now()
 		task.Sections[index] = *section
+		var usedDelta int64
 		if usage != nil {
-			task.UsedTokens += usage.InputTokens + usage.OutputTokens
+			usedDelta = usage.InputTokens + usage.OutputTokens
 			// Record provider-reported Report tokens in usage_records against
 			// this run, like chat turns do via persistUsage.
 			s.persistUsage(persistCtx, run, usage, 0, 0)
 		} else {
-			task.UsedTokens += modes.EstimateSwitch([]domain.Message{{
+			usedDelta = modes.EstimateSwitch([]domain.Message{{
 				Role: domain.RoleAssistant, Content: domain.TextContent(section.Content),
 			}}).EstimatedTokens
 		}
+		task.UsedTokens += usedDelta
 		task.ArtifactIDs = append(task.ArtifactIDs, section.ArtifactID)
 		task.References = append(task.References,
 			fmt.Sprintf("%d. %s (%s)", section.Position, section.Title, section.ArtifactID))
@@ -651,8 +669,12 @@ func (s *Service) executeGeneration(ctx context.Context, run *domain.Run, taskID
 		// the durable drafting state and run. A pause/cancel/resume that
 		// landed first rejects with ErrIllegalTransition: that is a normal
 		// stop, not a failure, so the run is cancelled without RunFailed.
+		// Additive progress (#273): only this section's delta and artifact ID
+		// travel to the commit; the repository adds them to the stored task
+		// row, so an export marker installed mid-draft is not overwritten by
+		// this loop's pre-provider snapshot.
 		progress := repositories.GenerationProgress{
-			UsedTokens: task.UsedTokens, ArtifactIDs: task.ArtifactIDs,
+			UsedDelta: usedDelta, ArtifactIDs: []string{section.ArtifactID},
 			References: task.References, ContinuitySummary: task.ContinuitySummary,
 		}
 		if err := s.store.CommitFinishedSection(persistCtx, taskID, run.ID, section, progress, task.UpdatedAt); err != nil {
@@ -749,7 +771,17 @@ func (s *Service) emitGenerationBudget(ctx context.Context, stream *eventStream,
 	s.emit(ctx, stream, runID, domain.EventGenerationBudget, payload)
 }
 
+// finishGenerationRun is the single exit funnel for every executeGeneration
+// path (#272): it writes the run's final status and closes the stream via
+// emitTerminal. A run that already has a final status, or was interrupted
+// by startup recovery, is never overwritten — only its stream is closed, with
+// no extra terminal event appended (the run already has its terminal row).
 func (s *Service) finishGenerationRun(ctx context.Context, stream *eventStream, runID string, status domain.RunStatus, eventType string, payload any) {
+	if live, err := s.store.GetRun(ctx, runID); err == nil &&
+		(live.Status.Terminal() || live.Status == domain.RunInterrupted) {
+		stream.close()
+		return
+	}
 	if status == domain.RunCancelled {
 		_ = s.store.UpdateRunStatus(ctx, runID, domain.RunCancelling, nil)
 		s.emit(ctx, stream, runID, domain.EventRunCancelling,
@@ -765,13 +797,36 @@ func (s *Service) failGeneration(ctx, persistCtx context.Context, run *domain.Ru
 	// Failure settles the task exactly like pause/cancel: status and section
 	// reset are one durable transition, guarded by the state the store owns.
 	task, err := s.store.GetGenerationTask(persistCtx, taskID)
+	if errors.Is(err, domain.ErrNotFound) {
+		// The task was deleted (#272): there is nothing to settle and
+		// nothing to fail. The run still exits through the shared funnel
+		// as cancelled, with its stream closed.
+		s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+			domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(domain.GenerationCancelled)})
+		return
+	}
 	if err == nil {
-		resetErr := s.store.SettleGenerationTask(persistCtx, taskID, task.Status, domain.GenerationFailed, task.CurrentRunID, now)
-		if resetErr != nil && !errors.Is(resetErr, domain.ErrIllegalTransition) {
-			cause = resetErr
-		}
+		// The settle is tied to this run's own ID (#271, bug 4): passing the
+		// task's current run would let a stale run fail its successor's task
+		// whenever that successor is the recorded owner.
+		resetErr := s.store.SettleGenerationTask(persistCtx, taskID, task.Status, domain.GenerationFailed, run.ID, now)
 		if resetErr == nil {
 			s.emitResetSections(persistCtx, stream, run, task)
+		} else if errors.Is(resetErr, domain.ErrIllegalTransition) {
+			// A run that no longer owns a drafting task stops as cancelled
+			// without touching the task or its sections.
+			if fresh, loadErr := s.store.GetGenerationTask(persistCtx, taskID); loadErr == nil &&
+				(fresh.CurrentRunID != run.ID || fresh.Status != domain.GenerationDrafting) {
+				s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+					domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(fresh.Status)})
+				return
+			}
+		} else if errors.Is(resetErr, domain.ErrNotFound) {
+			s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunCancelled,
+				domain.EventRunCancelled, domain.ErrorPayload{Envelope: envelope(), Message: stoppedGenerationMessage(domain.GenerationCancelled)})
+			return
+		} else {
+			cause = resetErr
 		}
 	}
 	s.finishGenerationRun(persistCtx, stream, run.ID, domain.RunFailed,

@@ -1,6 +1,9 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // RunStatus follows the state machine in TAD §8.3. Interrupted is the
 // recovery state added by ticket #21: an active run whose process went away.
@@ -22,6 +25,20 @@ const (
 
 var (
 	ErrIllegalTransition = errors.New("illegal run transition")
+
+	// ErrSectionConflict reports that a section edit or approval carried a
+	// version that is no longer current: another write landed first (#276).
+	// It is deliberately distinct from ErrIllegalTransition so the UI can tell
+	// the writer the section changed and reload the newest content. Its text
+	// is the stable sentinel the frontend matches (reportScope.ts).
+	ErrSectionConflict = errors.New("section version conflict")
+
+	// ErrActiveAttempt reports that the origin run already has an active
+	// attempt (#275). It wraps ErrIllegalTransition so a manual Continue
+	// surfaces as a clear transition error, while the approval auto-resume
+	// path can tell it apart with errors.Is and swallow it (the recorded
+	// decision stands; the UI must not see an error).
+	ErrActiveAttempt = fmt.Errorf("origin run already has an active attempt: %w", ErrIllegalTransition)
 
 	// legalTransitions is the TAD §8.3 graph. Cancellation edges from waiting
 	// states are included so a user can always stop a run; interrupted has no

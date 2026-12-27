@@ -396,16 +396,16 @@ func TestGenerationEditRejectedWhileDrafting(t *testing.T) {
 	if err := store.CreateGenerationTaskTx(ctx, task, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RegenerateSection(ctx, "t-drafting", "s-draft"); !errors.Is(err, domain.ErrIllegalTransition) {
+	if _, err := svc.RegenerateSection(ctx, "t-drafting", "s-draft", 0); !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("RegenerateSection while drafting err = %v, want ErrIllegalTransition", err)
 	}
-	if _, err := svc.ContinueSection(ctx, "t-drafting", "s-draft", "more"); !errors.Is(err, domain.ErrIllegalTransition) {
+	if _, err := svc.ContinueSection(ctx, "t-drafting", "s-draft", "more", 0); !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("ContinueSection while drafting err = %v, want ErrIllegalTransition", err)
 	}
-	if _, err := svc.RewriteSelection(ctx, "t-drafting", "s-draft", "done", "new"); !errors.Is(err, domain.ErrIllegalTransition) {
+	if _, err := svc.RewriteSelection(ctx, "t-drafting", "s-draft", "done", "new", 0); !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("RewriteSelection while drafting err = %v, want ErrIllegalTransition", err)
 	}
-	if _, err := svc.ApproveSection(ctx, "t-drafting", "s-draft"); !errors.Is(err, domain.ErrIllegalTransition) {
+	if _, err := svc.ApproveSection(ctx, "t-drafting", "s-draft", 0); !errors.Is(err, domain.ErrIllegalTransition) {
 		t.Fatalf("ApproveSection while drafting err = %v, want ErrIllegalTransition", err)
 	}
 }
@@ -437,11 +437,12 @@ func TestGenerationEditPreservesConcurrentExport(t *testing.T) {
 	if done.Sections[0].ArtifactID == "" {
 		t.Fatal("completed section has no artifact")
 	}
+	revision := done.Sections[0].Revision
 
 	// The edit loads its snapshot first, then blocks inside the LLM call.
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := svc.RegenerateSection(ctx, taskID, sectionID)
+		_, err := svc.RegenerateSection(ctx, taskID, sectionID, revision)
 		errCh <- err
 	}()
 	select {
@@ -502,7 +503,7 @@ func TestGenerationSecondExportVersionsSameArtifact(t *testing.T) {
 	}
 	taskID := handle.Task.ID
 	sectionID := handle.Task.Sections[0].ID
-	waitForTaskStatus(t, svc, taskID, domain.GenerationCompleted)
+	completed := waitForTaskStatus(t, svc, taskID, domain.GenerationCompleted)
 
 	first, err := svc.ExportReport(ctx, taskID)
 	if err != nil {
@@ -514,7 +515,7 @@ func TestGenerationSecondExportVersionsSameArtifact(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := svc.RegenerateSection(ctx, taskID, sectionID)
+		_, err := svc.RegenerateSection(ctx, taskID, sectionID, completed.Sections[0].Revision)
 		errCh <- err
 	}()
 	select {

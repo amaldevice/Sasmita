@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO="$(git -C "$SKILL_DIR" rev-parse --show-toplevel)"
+REPO="$(cd "$SKILL_DIR/../../.." && pwd)"
 STATECHART="$REPO/.agents/skills/statechart/scripts/statechart"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/sasmita-verify-longform-XXXXXX")"
 trap 'rm -rf "$SCRATCH"' EXIT

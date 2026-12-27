@@ -3,6 +3,7 @@ package appsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/amaldevice/sasmita/internal/agent"
@@ -69,6 +70,13 @@ func (s *Service) PendingApprovals(ctx context.Context, conversationID string) (
 // gate below: without proven native continuation the decision stays bound
 // to its exact session/call/policy, no Turn is replayed against a new
 // agent, and the run stays interrupted (no Continue is offered either).
+//
+// Bug 7 (#275) adds one more deliberate no-resume case: if another attempt
+// of the same origin is already active (e.g. a manual Continue won the
+// race), the auto-resume's ErrActiveAttempt is swallowed — the decision
+// stands, no second attempt starts, and the UI sees no error. A manual
+// Continue in the same situation still surfaces ErrActiveAttempt (which
+// wraps ErrIllegalTransition).
 func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision string, arguments json.RawMessage) (*RunHandle, error) {
 	approval, err := s.store.GetApproval(ctx, approvalID)
 	if err != nil {
@@ -108,6 +116,11 @@ func (s *Service) ResolveApproval(ctx context.Context, approvalID, decision stri
 	}
 	handle, err := s.ResumeRun(ctx, rootID)
 	if err != nil {
+		if errors.Is(err, domain.ErrActiveAttempt) {
+			// Another attempt of this origin is already active (#275):
+			// the decision stands and the caller sees no error.
+			return nil, nil
+		}
 		return nil, fmt.Errorf("approval %s decision recorded; auto-resume of run %s failed: %w", approvalID, rootID, err)
 	}
 	return handle, nil

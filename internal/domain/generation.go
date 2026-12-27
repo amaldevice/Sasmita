@@ -93,8 +93,16 @@ type ReportSection struct {
 	Content      string       `json:"content"`
 	ArtifactID   string       `json:"artifactId,omitempty"`
 	Version      int          `json:"version"`
-	CreatedAt    time.Time    `json:"createdAt"`
-	UpdatedAt    time.Time    `json:"updatedAt"`
+	// Revision is the section's own optimistic-concurrency counter (#276):
+	// every committed change to the section's content or state bumps it by
+	// one. It is deliberately separate from Version, which is the artifact
+	// version number and can move non-monotonically (a missing artifact
+	// re-creates at version 1). Edits and approvals carry the Revision they
+	// read; a write whose Revision is no longer current is rejected with
+	// ErrSectionConflict.
+	Revision  int       `json:"revision"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // GenerationTask owns the plan and the budget of one long-form job. An empty

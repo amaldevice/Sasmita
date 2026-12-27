@@ -3,7 +3,9 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -120,24 +122,24 @@ func TestSeam1LongFormEditingKeepsEveryVersion(t *testing.T) {
 	originalArtifactID := section.ArtifactID
 
 	// Approve version 1, then revise it three different ways.
-	if _, err := svc.ApproveSection(ctx, taskID, section.ID); err != nil {
+	if _, err := svc.ApproveSection(ctx, taskID, section.ID, section.Revision); err != nil {
 		t.Fatalf("ApproveSection: %v", err)
 	}
-	approved, err := svc.RegenerateSection(ctx, taskID, section.ID)
+	approved, err := svc.RegenerateSection(ctx, taskID, section.ID, section.Revision+1)
 	if err != nil {
 		t.Fatalf("RegenerateSection: %v", err)
 	}
 	if approved.Content != "Fresh regenerated body." || approved.Version != 2 || approved.State != domain.SectionDone {
 		t.Fatalf("regenerated section = %+v", approved)
 	}
-	rewritten, err := svc.RewriteSelection(ctx, taskID, section.ID, "Fresh", "Revised")
+	rewritten, err := svc.RewriteSelection(ctx, taskID, section.ID, "Fresh", "Revised", approved.Revision)
 	if err != nil {
 		t.Fatalf("RewriteSelection: %v", err)
 	}
 	if rewritten.Content != "Revised regenerated body." || rewritten.Version != 3 {
 		t.Fatalf("rewritten section = %+v", rewritten)
 	}
-	continued, err := svc.ContinueSection(ctx, taskID, section.ID, "add a case study")
+	continued, err := svc.ContinueSection(ctx, taskID, section.ID, "add a case study", rewritten.Revision)
 	if err != nil {
 		t.Fatalf("ContinueSection: %v", err)
 	}
@@ -204,7 +206,7 @@ func TestSeam1DesktopEditingBindsDTOPayloads(t *testing.T) {
 
 	var rewrite desktop.RewriteSelectionRequestDTO
 	payload := `{"taskId":"` + taskID + `","sectionId":"` + sectionID +
-		`","old":"Original","new":"Revised"}`
+		`","old":"Original","new":"Revised","revision":` + strconv.Itoa(task.Sections[0].Revision) + `}`
 	if err := json.Unmarshal([]byte(payload), &rewrite); err != nil {
 		t.Fatalf("rewrite-selection payload: %v", err)
 	}
@@ -218,7 +220,7 @@ func TestSeam1DesktopEditingBindsDTOPayloads(t *testing.T) {
 
 	var continued desktop.ContinueSectionRequestDTO
 	payload = `{"taskId":"` + taskID + `","sectionId":"` + sectionID +
-		`","instruction":"add a case study"}`
+		`","instruction":"add a case study","revision":` + strconv.Itoa(rewritten.Revision) + `}`
 	if err := json.Unmarshal([]byte(payload), &continued); err != nil {
 		t.Fatalf("continue-section payload: %v", err)
 	}
@@ -228,6 +230,76 @@ func TestSeam1DesktopEditingBindsDTOPayloads(t *testing.T) {
 	}
 	if !strings.Contains(next.Content, "continued tail") || next.Version != 3 {
 		t.Fatalf("continued section = %+v", next)
+	}
+}
+
+// Seam 1 (#276): a stale revision sent through the desktop shell (the same
+// path the renderer uses) is rejected with ErrSectionConflict for every edit
+// and approval, and the newer content stays intact.
+func TestSeam1DesktopEditingRejectsStaleRevision(t *testing.T) {
+	ctx := context.Background()
+	// Each operation gets a fresh section so an earlier rejected edit cannot
+	// leave an artifact version behind for the next one.
+	cases := []struct {
+		name string
+		run  func(t *testing.T, shell *desktop.Service, taskID, sectionID string, stale int)
+	}{
+		{"approve", func(t *testing.T, shell *desktop.Service, taskID, sectionID string, stale int) {
+			if _, err := shell.ApproveSection(ctx, taskID, sectionID, stale); !errors.Is(err, domain.ErrSectionConflict) {
+				t.Fatalf("stale ApproveSection err = %v, want ErrSectionConflict", err)
+			}
+		}},
+		{"regenerate", func(t *testing.T, shell *desktop.Service, taskID, sectionID string, stale int) {
+			if _, err := shell.RegenerateSection(ctx, taskID, sectionID, stale); !errors.Is(err, domain.ErrSectionConflict) {
+				t.Fatalf("stale RegenerateSection err = %v, want ErrSectionConflict", err)
+			}
+		}},
+		{"rewrite", func(t *testing.T, shell *desktop.Service, taskID, sectionID string, stale int) {
+			if _, err := shell.RewriteSelection(ctx, desktop.RewriteSelectionRequestDTO{
+				TaskID: taskID, SectionID: sectionID, Old: "Revised", New: "Again", Revision: stale,
+			}); !errors.Is(err, domain.ErrSectionConflict) {
+				t.Fatalf("stale RewriteSelection err = %v, want ErrSectionConflict", err)
+			}
+		}},
+		{"continue", func(t *testing.T, shell *desktop.Service, taskID, sectionID string, stale int) {
+			if _, err := shell.ContinueSection(ctx, desktop.ContinueSectionRequestDTO{
+				TaskID: taskID, SectionID: sectionID, Instruction: "more", Revision: stale,
+			}); !errors.Is(err, domain.ErrSectionConflict) {
+				t.Fatalf("stale ContinueSection err = %v, want ErrSectionConflict", err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := editingTestService(t, &editingProvider{}, t.TempDir())
+			shell := desktop.NewService(svc)
+			taskID := draftOneSection(t, svc)
+			task, err := svc.GetGenerationTask(ctx, taskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sectionID := task.Sections[0].ID
+			stale := task.Sections[0].Revision
+
+			// Move the section to the next revision through the shell.
+			rewritten, err := shell.RewriteSelection(ctx, desktop.RewriteSelectionRequestDTO{
+				TaskID: taskID, SectionID: sectionID, Old: "Original", New: "Revised", Revision: stale,
+			})
+			if err != nil {
+				t.Fatalf("RewriteSelection: %v", err)
+			}
+
+			tc.run(t, shell, taskID, sectionID, stale)
+
+			// The newer content is intact.
+			final, err := svc.GetGenerationTask(ctx, taskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if final.Sections[0].Content != rewritten.Content || final.Sections[0].Revision != rewritten.Revision {
+				t.Fatalf("section = %+v, want newer content at revision %d", final.Sections[0], rewritten.Revision)
+			}
+		})
 	}
 }
 
@@ -245,12 +317,12 @@ func TestSeam1LongFormExportIsVersionedAndPreservesApprovedWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	sectionID := task.Sections[0].ID
-	if _, err := svc.ApproveSection(ctx, taskID, sectionID); err != nil {
+	if _, err := svc.ApproveSection(ctx, taskID, sectionID, task.Sections[0].Revision); err != nil {
 		t.Fatal(err)
 	}
 	// An approved section is revised afterwards; the export must still show
 	// that the approved version survived in the section's artifact history.
-	if _, err := svc.RegenerateSection(ctx, taskID, sectionID); err != nil {
+	if _, err := svc.RegenerateSection(ctx, taskID, sectionID, task.Sections[0].Revision+1); err != nil {
 		t.Fatal(err)
 	}
 

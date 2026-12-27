@@ -142,6 +142,51 @@ func (s *Store) ResolveApproval(ctx context.Context, id, status, decision string
 	return s.TransitionApproval(ctx, id, domain.ApprovalStatusResolved, domain.ApprovalDecision(decision), &at)
 }
 
+// ResolveApprovalWithGrant persists a first decision and, when grant is
+// non-nil (an "always" decision), its project grant in ONE transaction
+// (#274). The grant row exists only if the decision committed: a lost race
+// (card already resolved/superseded) or a failing grant INSERT rolls the
+// decision back with it, so no orphan grant can outlive a rejected decision.
+func (s *Store) ResolveApprovalWithGrant(ctx context.Context, id, decision string, at time.Time, grant *domain.PolicyGrant) error {
+	if !domain.ValidDecision(decision) {
+		return domain.ErrInvalidDecision
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var current string
+	if err := tx.QueryRowContext(ctx, `SELECT status FROM approvals WHERE id = ?`, id).Scan(&current); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.ErrApprovalNotFound
+		}
+		return err
+	}
+	if !domain.ApprovalStatus(current).CanTransitionTo(domain.ApprovalStatusResolved) {
+		return domain.ErrIllegalApprovalTransition
+	}
+	res, err := tx.ExecContext(ctx,
+		`UPDATE approvals SET status = ?, decision = ?, resolved_at = ?
+		 WHERE id = ? AND status = ?`,
+		string(domain.ApprovalStatusResolved), decision, stamp(at), id, current)
+	if err != nil {
+		return err
+	}
+	if err := changed(res); err != nil {
+		return domain.ErrIllegalApprovalTransition
+	}
+	if grant != nil {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO policy_grants(id, project_id, tool_id, resource_hash, policy_hash, created_at)
+			VALUES(?,?,?,?,?,?)`, grant.ID, grant.ProjectID, grant.ToolID, grant.ResourceHash, grant.PolicyHash, stamp(grant.CreatedAt)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // SupersedeApproval marks a pending approval unusable when its request changed.
 // A resolved card is terminal; the runtime opens a fresh card for a resumed
 // allow_conversation call instead of overwriting the persisted decision.

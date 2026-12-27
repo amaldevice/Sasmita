@@ -20,9 +20,11 @@ type ApprovalStore interface {
 	CreateApproval(ctx context.Context, a *domain.Approval) error
 	GetApproval(ctx context.Context, id string) (*domain.Approval, error)
 	FindApproval(ctx context.Context, runID, callID, argsHash, policyHash string) (*domain.Approval, error)
-	ResolveApproval(ctx context.Context, id, status, decision string, at time.Time) error
+	// ResolveApprovalWithGrant persists the decision and, for "always", its
+	// project grant atomically: the grant exists only if the decision committed
+	// (#274). grant is nil for every other decision.
+	ResolveApprovalWithGrant(ctx context.Context, id, decision string, at time.Time, grant *domain.PolicyGrant) error
 	SupersedeApproval(ctx context.Context, id string) error
-	AddGrant(ctx context.Context, g *domain.PolicyGrant) error
 	HasGrant(ctx context.Context, projectID, toolID, resourceHash, policyHash string) (bool, error)
 }
 
@@ -275,37 +277,40 @@ func (c *ApprovalCoordinator) Resolve(ctx context.Context, approvalID, decision 
 	if err := c.canResolve(a, decision, arguments); err != nil {
 		return err
 	}
+	// Key the grant exactly the way Authorize looks it up. The card's
+	// Resource is display text (e.g. "artifact baru" for a nameless
+	// write_artifact); resourceOf is the stable identifier shared with the
+	// HasGrant query, so an always decision cannot be stored under a key
+	// the next evaluation never asks for. The grant is only prepared here;
+	// it is persisted in the same transaction as the decision below, so a
+	// rejected decision can never leave an orphan grant behind (#274).
+	var grant *domain.PolicyGrant
 	if decision == domain.ApprovalAlways {
-		// Key the grant exactly the way Authorize looks it up. The card's
-		// Resource is display text (e.g. "artifact baru" for a nameless
-		// write_artifact); resourceOf is the stable identifier shared with the
-		// HasGrant query, so an always decision cannot be stored under a key
-		// the next evaluation never asks for.
 		resourceHash := hashString(resourceOf(a.ToolID, a.Arguments))
 		if a.ToolID == "websearch" {
 			resourceHash = c.webSearchGrantHash(a.ToolID)
 		}
-		g := &domain.PolicyGrant{
+		grant = &domain.PolicyGrant{
 			ID: c.newID(), ProjectID: a.ProjectID, ToolID: a.ToolID,
 			ResourceHash: resourceHash, PolicyHash: a.PolicyHash, CreatedAt: c.now(),
 		}
-		if err := c.store.AddGrant(ctx, g); err != nil {
-			return err
-		}
 	}
+	now := c.now()
+	if err := c.store.ResolveApprovalWithGrant(ctx, approvalID, decision, now, grant); err != nil {
+		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrIllegalApprovalTransition) ||
+			errors.Is(err, domain.ErrApprovalResolved) || errors.Is(err, domain.ErrApprovalNotFound) {
+			return domain.ErrApprovalResolved
+		}
+		return err
+	}
+	// The conversation allowance is process-local and only activated once the
+	// decision is durably recorded (#274): a rejected decision must not let
+	// the next websearch call bypass approval.
 	if decision == domain.ApprovalAllowConversation && a.ToolID == "websearch" && a.ConversationID != "" {
 		scope := c.conversationScope(a.PolicyHash)
 		c.mu.Lock()
 		c.conversationAllow[a.ConversationID] = scope
 		c.mu.Unlock()
-	}
-	now := c.now()
-	if err := c.store.ResolveApproval(ctx, approvalID, domain.ApprovalResolved, decision, now); err != nil {
-		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrIllegalApprovalTransition) ||
-			errors.Is(err, domain.ErrApprovalResolved) {
-			return domain.ErrApprovalResolved
-		}
-		return err
 	}
 	c.mu.Lock()
 	ch := c.waiters[approvalID]

@@ -16,8 +16,13 @@ type webSearchGrantStore struct {
 	grantHash string
 }
 
-func (f *webSearchGrantStore) AddGrant(_ context.Context, g *domain.PolicyGrant) error {
-	f.grantHash = g.ResourceHash
+func (f *webSearchGrantStore) ResolveApprovalWithGrant(ctx context.Context, id, decision string, at time.Time, g *domain.PolicyGrant) error {
+	if err := f.approvalStoreFake.ResolveApprovalWithGrant(ctx, id, decision, at, g); err != nil {
+		return err
+	}
+	if g != nil {
+		f.grantHash = g.ResourceHash
+	}
 	return nil
 }
 

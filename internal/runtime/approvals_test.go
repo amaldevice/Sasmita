@@ -32,18 +32,17 @@ func (f *approvalStoreFake) GetApproval(_ context.Context, _ string) (*domain.Ap
 func (f *approvalStoreFake) FindApproval(_ context.Context, _, _, _, _ string) (*domain.Approval, error) {
 	return f.GetApproval(context.Background(), "")
 }
-func (f *approvalStoreFake) ResolveApproval(_ context.Context, _, status, decision string, at time.Time) error {
-	f.approval.Status = status
+func (f *approvalStoreFake) ResolveApprovalWithGrant(_ context.Context, _, decision string, at time.Time, g *domain.PolicyGrant) error {
+	f.approval.Status = domain.ApprovalResolved
 	f.approval.Decision = decision
 	f.approval.ResolvedAt = &at
+	if g != nil {
+		f.grants = append(f.grants, g)
+	}
 	return nil
 }
 func (f *approvalStoreFake) SupersedeApproval(_ context.Context, _ string) error {
 	f.approval.Status = domain.ApprovalSuperseded
-	return nil
-}
-func (f *approvalStoreFake) AddGrant(_ context.Context, g *domain.PolicyGrant) error {
-	f.grants = append(f.grants, g)
 	return nil
 }
 func (f *approvalStoreFake) HasGrant(_ context.Context, _, _, _, _ string) (bool, error) {
@@ -58,8 +57,13 @@ type grantMatchingStore struct {
 	granted string
 }
 
-func (f *grantMatchingStore) AddGrant(_ context.Context, g *domain.PolicyGrant) error {
-	f.granted = g.ResourceHash
+func (f *grantMatchingStore) ResolveApprovalWithGrant(ctx context.Context, id, decision string, at time.Time, g *domain.PolicyGrant) error {
+	if err := f.approvalStoreFake.ResolveApprovalWithGrant(ctx, id, decision, at, g); err != nil {
+		return err
+	}
+	if g != nil {
+		f.granted = g.ResourceHash
+	}
 	return nil
 }
 

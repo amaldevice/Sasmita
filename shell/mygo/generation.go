@@ -68,12 +68,12 @@ func (s *shellService) ExtendBudget(ctx context.Context, taskID string, addition
 // Long-form editing and export are synchronous pass-throughs. Storage and the
 // immutable-version rules live in appsvc/artifacts, never in the shell (ADR-0002).
 
-func (s *shellService) ApproveSection(ctx context.Context, taskID, sectionID string) (desktop.ReportSectionDTO, error) {
-	return s.bindings.ApproveSection(ctx, taskID, sectionID)
+func (s *shellService) ApproveSection(ctx context.Context, taskID, sectionID string, revision int) (desktop.ReportSectionDTO, error) {
+	return s.bindings.ApproveSection(ctx, taskID, sectionID, revision)
 }
 
-func (s *shellService) RegenerateSection(ctx context.Context, taskID, sectionID string) (desktop.ReportSectionDTO, error) {
-	return s.bindings.RegenerateSection(ctx, taskID, sectionID)
+func (s *shellService) RegenerateSection(ctx context.Context, taskID, sectionID string, revision int) (desktop.ReportSectionDTO, error) {
+	return s.bindings.RegenerateSection(ctx, taskID, sectionID, revision)
 }
 
 func (s *shellService) RewriteSelection(ctx context.Context, req desktop.RewriteSelectionRequestDTO) (desktop.ReportSectionDTO, error) {

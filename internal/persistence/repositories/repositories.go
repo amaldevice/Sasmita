@@ -519,12 +519,62 @@ func (s *Store) queryRuns(ctx context.Context, query string, args ...any) ([]dom
 
 // StartRetryTx starts a new attempt tied to an original run without appending
 // the user message again: the original turn stays canonical (TAD §8.3).
+//
+// When the attempt names an origin run, the guard runs in the same
+// transaction as the INSERT (#275, following StartGenerationRunTx): the
+// origin must still be interrupted and must have no other active attempt, so
+// at most one attempt per origin is ever active and a rejected resume stores
+// no run row. Attempts are one level deep in practice (the checkpoint
+// identity), so an active sibling pointing at the origin's parent also
+// blocks. A run without an origin keeps the legacy unconditional insert.
 func (s *Store) StartRetryTx(ctx context.Context, run *domain.Run, touchedAt time.Time) error {
+	return withBusyRetry(ctx, 20, func() error {
+		return s.startRetryTxOnce(ctx, run, touchedAt)
+	})
+}
+
+func (s *Store) startRetryTxOnce(ctx context.Context, run *domain.Run, touchedAt time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if run.OriginalRunID != "" {
+		var originStatus, originParent string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT status, COALESCE(original_run_id, '') FROM runs WHERE id = ?`, run.OriginalRunID,
+		).Scan(&originStatus, &originParent); err != nil {
+			if err == sql.ErrNoRows {
+				return domain.ErrNotFound
+			}
+			return err
+		}
+		if domain.RunStatus(originStatus) != domain.RunInterrupted {
+			return domain.ErrIllegalTransition
+		}
+		rootID := run.OriginalRunID
+		if originParent != "" {
+			rootID = originParent
+		}
+		active := domain.ActiveStatuses()
+		placeholders := make([]string, len(active))
+		args := make([]any, 0, len(active)+2)
+		for i, status := range active {
+			placeholders[i] = "?"
+			args = append(args, string(status))
+		}
+		args = append(args, run.OriginalRunID, rootID)
+		var hasActive bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM runs WHERE status IN (`+strings.Join(placeholders, ",")+`) AND original_run_id IN (?, ?))`,
+			args...,
+		).Scan(&hasActive); err != nil {
+			return err
+		}
+		if hasActive {
+			return domain.ErrActiveAttempt
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO runs(id, conversation_id, status, model_ref, harness_id, provider_id, attachments_json, started_at, finished_at, original_run_id, provider_kind)
 		 VALUES(?,?,?,?,?,?,?,?,NULL,?,?)`,
