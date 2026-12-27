@@ -70,6 +70,7 @@ If a reported step cannot happen in the code, fix the model; if every step can h
 - `RestoreBeginSwap` guards against `~snapshotActive` only so TLC reports the earliest violation in `SnapshotOnlyWhenOpen`; the real code does not enforce that guard either.
 - File-swap bounds (#270): 3 paths (`db`, `art`, `med`), 2 generations (`old`/`new`, plus `none` = absent), at most 2 crashes per behavior, and two initial variants (all paths present; `art` initially absent). A new restore may start only from the baseline generation, so two labels cover one baseline→archive swap (a rolled-back swap may be retried); a second restore over the new generation would need a third label and is covered by Go tests, not this model.
 - The database path stands for the DB+WAL+SHM group swapped as one unit (one modeled rename per path). The individual sidecar renames and WAL-only survival are covered by Go tests in `internal/backup/restore_rollback_test.go`.
+- Not modeled: `setAsideLeftovers`, which renames journal-less `.previous` copies left by older versions to `.kept-<time>` before the journal is written. It runs only while the live database exists and never deletes; the model starts without such copies. Covered by `TestRestoreKeepsLeftoverPreviousAndProceeds` and `TestRestoreRefusesUntilStartupRecoveryRan`.
 - Not modeled: archive contents/checksums, the staged DB's validation and migration, journal corruption (startup refusal is covered by a Go test), `fsync` durability on real power loss (crash mode simulates process death, not hardware failure), legacy-marker migration in `paths.Ensure`, `OpenWithAutoSnapshot` pruning, or a second process touching the files.
 
 ## Coverage and sync commit
@@ -77,6 +78,6 @@ If a reported step cannot happen in the code, fix the model; if every step can h
 - `internal/backup/handle.go` (`HandleState`, `legalHandleTransitions`, `handleState`)
 - `internal/backup/backup.go` (`openLive`, `closeLive`, `Close`, `Snapshot`, `Restore`, `writeJournal`, `removeJournal`, `recoverAtStartup`, `recoverPrevious`)
 - `internal/backup/autosnapshot.go` (`OpenWithAutoSnapshot`)
-- Last synced commit: `6e47963`
+- Last synced commit: `b63a857`
 
 Move the sync commit forward only after confirming the model still describes these files at the new commit.
